@@ -185,7 +185,7 @@ export default function HomeScreen() {
       <section id="quickPane" className={styles.pane} aria-labelledby="quickPaneLabel">
         <h2 id="quickPaneLabel" className={styles.visuallyHidden}>메모</h2>
         <form id="quickForm" className={styles.quickForm} aria-busy={saving} onSubmit={submit}
-          data-align-group="pane:left,right">
+          data-align-group="pane:left,right;tools-left:left">
           <label htmlFor="quickInput" className={styles.visuallyHidden}>빠른 메모</label>
           <textarea id="quickInput" ref={input} className={styles.input}
             placeholder="아이디어를 적거나 붙여넣기" autoComplete="off" enterKeyHint="done"
@@ -199,7 +199,7 @@ export default function HomeScreen() {
             }}
           />
           <div id="quickTools" role="toolbar" aria-label="빠른 입력 도구" className={styles.quickTools}
-            data-align-group="pane:left">
+            data-align-group="tools-left:left">
             {/* 누르는 동안 입력창 포커스를 유지해 도구 바가 닫히지 않게 한다. */}
             <button id="quickAttach" type="button" aria-label="첨부" className={styles.toolButton}
               disabled={status === 'error'} onPointerDown={(event) => event.preventDefault()}
