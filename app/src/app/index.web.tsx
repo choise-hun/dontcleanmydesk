@@ -4,12 +4,29 @@ import '@/styles/tokens.css';
 import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { type Book, displayTitle, formatMemoDate, notes, NotesError, shelfBooks, useNotes } from '@/data/notes';
+import { proceduralFace } from '@/data/capture';
+import { type Book, displayTitle, formatMemoDate, type Item, notes, NotesError, shelfBooks, useNotes } from '@/data/notes';
 import BookSheet, { coverClass, CoverTitle } from '@/features/books/BookSheet.web';
+import { useCapture } from '@/features/capture/useCapture.web';
 // @ts-expect-error Expo web CSS Module import (no global *.module.css d.ts in repo)
 import rawStyles from '@/features/home/home.module.css';
+import { useFileUrl } from '@/platform/media.web';
 
 const styles = rawStyles as Record<string, string>;
+
+function MemoThumb({ item, alignment }: { item: Item; alignment: string }) {
+  const { pattern, glyph } = proceduralFace(item);
+  const url = useFileUrl(item.thumbnailLocalUri);
+  const [broken, setBroken] = useState<string | null>(null);
+  return (
+    <span className={`${styles.memoThumb} ${styles[`face${pattern}`]}`} aria-hidden="true"
+      style={{ backgroundColor: item.color }} data-align-group={alignment}
+      data-layout-ignore="G5b: 메모 본문에서 결정한 썸네일 색">
+      <span className={styles.faceGlyph}>{glyph}</span>
+      {url && broken !== url && <img className={styles.thumbImg} src={url} alt="" onError={() => setBroken(url)} />}
+    </span>
+  );
+}
 
 function saveMessage(error: unknown): string {
   if (error instanceof NotesError) {
@@ -53,6 +70,8 @@ export default function HomeScreen() {
   const menu = useRef<HTMLDivElement>(null);
   const firstReady = useRef(true);
   const latestShare = useRef(shared);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const capture = useCapture({ enabled: status !== 'error' && !sheet, targetBookId: effectiveFilter });
 
   useEffect(initialize, []);
   useLayoutEffect(() => { latestShare.current = shared; }, [shared]);
@@ -165,7 +184,8 @@ export default function HomeScreen() {
       )}
       <section id="quickPane" className={styles.pane} aria-labelledby="quickPaneLabel">
         <h2 id="quickPaneLabel" className={styles.visuallyHidden}>메모</h2>
-        <form id="quickForm" aria-busy={saving} onSubmit={submit} data-align-group="pane:left,right">
+        <form id="quickForm" className={styles.quickForm} aria-busy={saving} onSubmit={submit}
+          data-align-group="pane:left,right;tools-left:left">
           <label htmlFor="quickInput" className={styles.visuallyHidden}>빠른 메모</label>
           <textarea id="quickInput" ref={input} className={styles.input}
             placeholder="아이디어를 적거나 붙여넣기" autoComplete="off" enterKeyHint="done"
@@ -178,6 +198,25 @@ export default function HomeScreen() {
               event.currentTarget.form?.requestSubmit();
             }}
           />
+          <div id="quickTools" role="toolbar" aria-label="빠른 입력 도구" className={styles.quickTools}
+            data-align-group="tools-left:left">
+            {/* 누르는 동안 입력창 포커스를 유지해 도구 바가 닫히지 않게 한다. */}
+            <button id="quickAttach" type="button" aria-label="첨부" className={styles.toolButton}
+              disabled={status === 'error'} onPointerDown={(event) => event.preventDefault()}
+              onClick={() => fileInput.current?.click()}>
+              <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M20.5 11.5 12.6 19.4a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" />
+              </svg>
+            </button>
+          </div>
+          <input id="quickFile" ref={fileInput} type="file" multiple accept="image/*,video/*,audio/*" hidden
+            tabIndex={-1} aria-hidden="true" onChange={(event) => {
+              const files = Array.from(event.currentTarget.files ?? []);
+              // 같은 파일을 다시 고를 수 있게 값을 비운다.
+              event.currentTarget.value = '';
+              capture.captureFiles(files);
+            }} />
         </form>
         <p id="quickError" role="alert" className={styles.error}>{status !== 'error' && saveError}</p>
         {(status === 'idle' || status === 'loading') && <p id="homeLoading" role="status">불러오는 중…</p>}
@@ -196,9 +235,9 @@ export default function HomeScreen() {
             {shown.map((item) => {
               const alignment = `row-${item.id}:center-y`;
               return (
-                <li key={item.id} className={styles.memoRow} data-item-id={item.id} data-align-group={alignment}>
-                  <span className={styles.memoThumb} aria-hidden="true" style={{ backgroundColor: item.color }}
-                    data-align-group={alignment} data-layout-ignore="G5b: 메모 본문에서 결정한 썸네일 색" />
+                <li key={item.id} className={styles.memoRow} data-item-id={item.id} data-type={item.type}
+                  data-align-group={alignment}>
+                  <MemoThumb item={item} alignment={alignment} />
                   <div className={styles.memoText} data-align-group={alignment}>
                     <p className={styles.memoTitle} data-layout-ignore="G3: 메모 제목은 한 줄로 표시">{displayTitle(item)}</p>
                     <p className={styles.memoMeta}>
@@ -211,6 +250,12 @@ export default function HomeScreen() {
           </ul>
         ))}
       </section>
+      {capture.dragging && (
+        <div id="dropOverlay" className={styles.dropOverlay} aria-hidden="true">
+          <p>여기에 놓으면 메모로 저장돼요</p>
+        </div>
+      )}
+      <div id="captureToast" role="status" aria-live="polite" className={styles.toast}>{capture.toast}</div>
       {sheet && <BookSheet open book={sheet.book} books={books}
         itemCount={sheet.book ? items.filter((item) => item.bookId === sheet.book?.id).length : 0}
         onClose={({ deletedId }) => {

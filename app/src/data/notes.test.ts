@@ -4,19 +4,22 @@ import {
   bookRecentAt, CONTENT_COLORS, contentColor, createNotesRepo, displayTitle, formatMemoDate,
   normalizeBookInput, NotesError, pickCoverPreset, shelfBooks,
 } from './notes';
-import type { Book, LocalDb, TxGot, TxRead, TxWrite } from './notes';
+import type { Book, LocalDb, StoredFile, TxGot, TxRead, TxWrite } from './notes';
 
 const NOW = new Date(2026, 10, 30, 12).getTime();
 const deps = { now: () => NOW, random: (bytes: Uint8Array) => bytes.fill(0x55) };
 
-function memoryDb(seed: Partial<TxGot> = {}) {
-  let data: TxGot = { books: [], items: [], meta: {}, ...structuredClone(seed) };
+function memoryDb(seed: Partial<TxGot> = {}, seedFiles: StoredFile[] = []) {
+  let data: TxGot = { books: [], items: [], attachments: [], meta: {}, ...structuredClone(seed) };
+  // Blob은 structuredClone 대상이 아니므로 files는 참조 그대로 보관한다.
+  let files = new Map(seedFiles.map((file) => [file.key, file]));
   let queue = Promise.resolve();
   const db = {
     open: vi.fn(async () => undefined),
     loadAll: vi.fn(() => queue.then(() => structuredClone(data))),
     transact,
     requestPersist: vi.fn(),
+    readFile: vi.fn(async (key: string) => files.get(key) ?? null),
   };
   const calls = vi.fn<(stores: Parameters<LocalDb['transact']>[0]) => void>();
   let failWrite: DOMException | null = null;
@@ -30,10 +33,11 @@ function memoryDb(seed: Partial<TxGot> = {}) {
       const got = structuredClone({
         books: data.books.filter(({ id }) => read.books === 'all' || read.books?.includes(id)),
         items: data.items.filter(({ id }) => read.items === 'all' || read.items?.includes(id)),
+        attachments: data.attachments.filter(({ id }) => read.attachments === 'all' || read.attachments?.includes(id)),
         meta: Object.fromEntries(Object.entries(data.meta).filter(([key]) => read.meta?.includes(key))),
       });
       const { write, result } = decide(got);
-      if (failWrite && (write.items?.length || write.books?.length)) {
+      if (failWrite && (write.items?.length || write.books?.length || write.files?.length)) {
         const error = failWrite;
         failWrite = null;
         throw new NotesError('quota', undefined, error);
@@ -41,8 +45,10 @@ function memoryDb(seed: Partial<TxGot> = {}) {
       data = {
         books: put(data.books, write.books),
         items: put(data.items, write.items),
+        attachments: put(data.attachments, write.attachments),
         meta: { ...data.meta, ...structuredClone(write.meta) },
       };
+      if (write.files?.length) files = new Map([...files, ...write.files.map((file) => [file.key, file] as const)]);
       return result;
     });
     queue = next.then(() => undefined, () => undefined);
@@ -56,7 +62,10 @@ function memoryDb(seed: Partial<TxGot> = {}) {
     open: db.open,
     transact: calls,
     requestPersist: db.requestPersist,
+    loadAll: db.loadAll,
+    readFileCalls: db.readFile,
     read: () => structuredClone(data),
+    files: () => files,
     failNextWrite: () => { failWrite = new DOMException('Full', 'QuotaExceededError'); },
   };
 }
@@ -121,7 +130,7 @@ describe('WP-2-1 notes', () => {
     const db = memoryDb({ books, meta: { defaultBookId: dead.id } });
     await db.repo.init();
     expect(db.repo.getSnapshot().defaultBookId).toBe(first.id);
-    expect(db.read()).toEqual({ books, meta: { defaultBookId: first.id }, items: [] });
+    expect(db.read()).toEqual({ books, meta: { defaultBookId: first.id }, items: [], attachments: [] });
   });
 
   it('U-05 정리한 본문과 D11 기본값을 UUID v7로 저장한다', async () => {
@@ -232,6 +241,7 @@ describe('WP-2-2 notes', () => {
     expect(read()).toEqual({
       books: [a, { ...b, deletedAt: NOW, updatedAt: NOW }],
       items: [deleted, other, ...moved],
+      attachments: [],
       meta: { defaultBookId: a.id },
     });
     expect(repo.getSnapshot().books).toEqual([a]);
@@ -371,5 +381,234 @@ describe('WP-2-2 notes', () => {
     expect(shelfBooks(books, items)).toEqual([a, c, b]);
     expect(books).toEqual([a, b, c, gone]);
     expect(pickCoverPreset(books)).toBe('cover-3');
+  });
+});
+
+function counterDeps() {
+  let seq = 0;
+  return { now: deps.now, random: (bytes: Uint8Array) => bytes.fill(++seq) };
+}
+
+async function fileFixture() {
+  const a = book('a');
+  const b = book('b', { isDefault: false });
+  const db = memoryDb({ books: [a, b], meta: { defaultBookId: a.id } });
+  const repo = createNotesRepo(db.adapter, counterDeps());
+  await repo.init();
+  db.transact.mockClear();
+  return { ...db, repo, a, b };
+}
+
+describe('WP-2-3 notes', () => {
+  it('U-22 URL 단독 입력은 유형·sourceUrl·색을 분류하고 문장 속 URL은 text로 저장한다', async () => {
+    const { repo, read } = await fileFixture();
+    const urlItem = await repo.addTextItem('https://youtu.be/x');
+    expect(urlItem).toMatchObject({
+      type: 'video',
+      sourceUrl: 'https://youtu.be/x',
+      content: 'https://youtu.be/x',
+      color: contentColor('https://youtu.be/x'),
+    });
+
+    const textItem = await repo.addTextItem('보기 https://a.com');
+    expect(textItem).toMatchObject({
+      type: 'text',
+      sourceUrl: null,
+      content: '보기 https://a.com',
+      color: contentColor('보기 https://a.com'),
+    });
+    expect(read().items).toHaveLength(2);
+  });
+
+  it('U-23 파일 하나를 원본 blob·첨부·메모와 함께 한 트랜잭션에 저장한다', async () => {
+    const { repo, b, read, files, transact } = await fileFixture();
+    const blob = new File([new Uint8Array([1, 2, 3])], ' a.png ', { type: 'image/PNG' });
+    const { item, attachment } = await repo.addFileItem(blob, b.id);
+    expect(transact).toHaveBeenCalledOnce();
+    expect(transact.mock.calls[0][0]).toEqual(['books', 'items', 'attachments', 'files']);
+    const key = attachment.localUri!.slice('idb-file:'.length);
+    expect(new Set([key, attachment.id, item.id]).size).toBe(3);
+    expect(item).toMatchObject({
+      bookId: b.id, type: 'image', typeLocked: false, title: 'a.png', content: `![[${attachment.id}]]`,
+      sourceUrl: null, thumbnailLocalUri: null, thumbnailSource: 'procedural', createdAt: NOW, updatedAt: NOW, deletedAt: null,
+    });
+    expect(item.color).toBe(contentColor('a.png\nimage/png\n3'));
+    expect(attachment).toEqual({
+      id: attachment.id, itemId: item.id, kind: 'image', mimeType: 'image/png', localUri: `idb-file:${key}`,
+      remoteKey: null, bytes: 3, width: null, height: null, durationMs: null, uploadState: 'local',
+      createdAt: NOW, updatedAt: NOW, deletedAt: null,
+    });
+    expect(read().items).toEqual([item]);
+    expect(read().attachments).toEqual([attachment]);
+    expect(files().get(key)).toEqual({ key, blob, mimeType: 'image/png', bytes: 3, createdAt: NOW });
+    expect(files().get(key)?.blob).toBe(blob);
+    expect(repo.getSnapshot().items[0]).toEqual(item);
+    expect(repo.getSnapshot().attachments).toEqual([attachment]);
+    expect(displayTitle({ ...item, title: null })).toBe('사진');
+    await expect(repo.readFile(attachment.localUri!)).resolves.toBe(blob);
+  });
+
+  it('U-25 후처리 반영은 삭제·사용자 썸네일·다른 메모의 첨부를 덮어쓰지 않는다', async () => {
+    const thumb = new Blob([new Uint8Array([9])], { type: 'image/webp' });
+    const info = { width: 800, height: 600, durationMs: null, thumbnail: { blob: thumb, source: 'resize' as const } };
+    const png = () => new File([new Uint8Array([1])], 'a.png', { type: 'image/png' });
+
+    // (a) 정상 반영
+    const ok = await fileFixture();
+    const saved = await ok.repo.addFileItem(png(), ok.b.id);
+    const before = ok.files().size;
+    await expect(ok.repo.applyMedia(saved.item.id, saved.attachment.id, info)).resolves.toBe(true);
+    const item = ok.read().items[0];
+    expect(item).toMatchObject({ thumbnailSource: 'resize', updatedAt: NOW, type: 'image', typeLocked: false });
+    expect(item.thumbnailLocalUri).toMatch(/^idb-file:/);
+    expect(ok.files().size).toBe(before + 1);
+    expect(ok.files().get(item.thumbnailLocalUri!.slice('idb-file:'.length))).toMatchObject({ blob: thumb, mimeType: 'image/webp', bytes: 1 });
+    expect(ok.read().attachments[0]).toMatchObject({ width: 800, height: 600, durationMs: null });
+    expect(ok.repo.getSnapshot().items[0]).toEqual(item);
+
+    // (b) 노트 함께 삭제 뒤에는 쓰지 않고 삭제 상태를 유지한다
+    const gone = await fileFixture();
+    const doomed = await gone.repo.addFileItem(png(), gone.b.id);
+    await gone.repo.deleteBook(gone.b.id, 'delete');
+    const deleted = gone.read();
+    gone.transact.mockClear();
+    await expect(gone.repo.applyMedia(doomed.item.id, doomed.attachment.id, info)).resolves.toBe(false);
+    expect(gone.read()).toEqual(deleted);
+    expect(deleted.items[0].deletedAt).toBe(NOW);
+    expect(deleted.attachments[0].deletedAt).toBe(NOW);
+    expect(gone.files().size).toBe(1);
+
+    // (c) 사용자 썸네일이면 치수만 쓴다
+    const user = await fileFixture();
+    const own = await user.repo.addFileItem(png(), user.b.id);
+    const seeded = memoryDb({
+      ...user.read(), items: [{ ...user.read().items[0], thumbnailSource: 'user', thumbnailLocalUri: 'idb-file:mine' }],
+    });
+    const repo = createNotesRepo(seeded.adapter, counterDeps());
+    await repo.init();
+    await expect(repo.applyMedia(own.item.id, own.attachment.id, info)).resolves.toBe(true);
+    expect(seeded.read().items[0]).toMatchObject({ thumbnailSource: 'user', thumbnailLocalUri: 'idb-file:mine', updatedAt: NOW });
+    expect(seeded.read().attachments[0]).toMatchObject({ width: 800, height: 600 });
+    expect(seeded.files().size).toBe(0);
+
+    // (d) 다른 메모의 첨부 ID면 거부한다
+    const other = await fileFixture();
+    const first = await other.repo.addFileItem(png(), other.b.id);
+    const second = await other.repo.addFileItem(png(), other.b.id);
+    const snapshot = other.read();
+    await expect(other.repo.applyMedia(first.item.id, second.attachment.id, info)).resolves.toBe(false);
+    expect(other.read()).toEqual(snapshot);
+  });
+
+  it('U-24 파일 거부·노트 없음·용량 초과는 DB·snapshot 변화와 emit 없이 실패한다', async () => {
+    const a = book('a');
+    const deleted = book('gone', { isDefault: false, deletedAt: NOW });
+    const db = memoryDb({ books: [a, deleted], meta: { defaultBookId: a.id } });
+    let seq = 0;
+    const now = vi.fn(() => NOW);
+    const random = vi.fn((bytes: Uint8Array) => bytes.fill(++seq));
+    const repo = createNotesRepo(db.adapter, { now, random });
+    await repo.init();
+    db.transact.mockClear();
+    now.mockClear();
+    random.mockClear();
+
+    const listener = vi.fn();
+    repo.subscribe(listener);
+    const beforeDb = db.read();
+    const beforeSnapshot = repo.getSnapshot();
+
+    const tooLarge = new File([new Uint8Array([1])], 'big.png', { type: 'image/png' });
+    Object.defineProperty(tooLarge, 'size', { value: 25 * 1024 * 1024 });
+    await expect(repo.addFileItem(tooLarge)).rejects.toMatchObject({ code: 'invalid', message: 'file_too_large' });
+    await expect(repo.addFileItem(new File([new Uint8Array([1])], 'doc.pdf', { type: 'application/pdf' })))
+      .rejects.toMatchObject({ code: 'invalid', message: 'file_unsupported' });
+    await expect(repo.addFileItem(new File([], 'empty.png', { type: 'image/png' })))
+      .rejects.toMatchObject({ code: 'invalid', message: 'file_empty' });
+    expect(now).not.toHaveBeenCalled();
+    expect(random).not.toHaveBeenCalled();
+    expect(db.transact).not.toHaveBeenCalled();
+
+    await expect(repo.addFileItem(new File([new Uint8Array([1])], 'ok.png', { type: 'image/png' }), deleted.id))
+      .rejects.toMatchObject({ code: 'book_unavailable' });
+
+    db.failNextWrite();
+    await expect(repo.addFileItem(new File([new Uint8Array([1])], 'ok.png', { type: 'image/png' })))
+      .rejects.toMatchObject({ code: 'quota' });
+
+    expect(db.read()).toEqual(beforeDb);
+    expect(db.files().size).toBe(0);
+    expect(repo.getSnapshot()).toEqual(beforeSnapshot);
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('U-26 노트 함께 삭제는 그 노트의 활성 첨부만 연쇄 소프트 삭제하고 이동은 건드리지 않는다', async () => {
+    const png = (name: string) => new File([new Uint8Array([1])], name, { type: 'image/png' });
+
+    const del = await fileFixture();
+    const bFile = await del.repo.addFileItem(png('b.png'), del.b.id);
+    const bText = await del.repo.addTextItem('b text', del.b.id);
+    const aFile = await del.repo.addFileItem(png('a.png'), del.a.id);
+
+    await del.repo.deleteBook(del.b.id, 'delete');
+    const afterDel = del.read();
+    expect(afterDel.items.find((row) => row.id === bFile.item.id)?.deletedAt).toBe(NOW);
+    expect(afterDel.items.find((row) => row.id === bText.id)?.deletedAt).toBe(NOW);
+    expect(afterDel.attachments.find((row) => row.id === bFile.attachment.id)).toMatchObject({
+      deletedAt: NOW, updatedAt: NOW,
+    });
+    expect(afterDel.attachments.find((row) => row.id === aFile.attachment.id)?.deletedAt).toBeNull();
+    expect(del.repo.getSnapshot().attachments).toEqual([aFile.attachment]);
+    expect(del.files().size).toBe(2);
+
+    const mov = await fileFixture();
+    const movFile = await mov.repo.addFileItem(png('m.png'), mov.b.id);
+    await mov.repo.addTextItem('m text', mov.b.id);
+    mov.transact.mockClear();
+    await mov.repo.deleteBook(mov.b.id, 'move');
+    expect(mov.transact.mock.calls[0][0]).not.toContain('attachments');
+    expect(mov.read().attachments.find((row) => row.id === movFile.attachment.id)?.deletedAt).toBeNull();
+    expect(mov.repo.getSnapshot().attachments).toEqual([movFile.attachment]);
+  });
+
+  it('U-27 displayTitle은 첨부 토큰을 제거하고 유형 기본 이름을 반환한다', () => {
+    expect(displayTitle({ title: null, content: '![[att-1]]', type: 'image' })).toBe('사진');
+    expect(displayTitle({ title: null, content: '![[att-1]]', type: 'video' })).toBe('영상');
+    expect(displayTitle({ title: null, content: '![[att-1]]', type: 'music' })).toBe('음악');
+    expect(displayTitle({ title: null, content: '![[att-1]]\n둘째 줄 본문', type: 'image' })).toBe('둘째 줄 본문');
+    expect(displayTitle({ title: null, content: '![[att-1]] 같은 줄 설명', type: 'image' })).toBe('같은 줄 설명');
+    expect(displayTitle({ title: null, content: '   ', type: 'text' })).toBe('제목 없음');
+    expect(displayTitle({ title: '파일명.png', content: '![[att-1]]', type: 'image' })).toBe('파일명.png');
+  });
+
+  it('U-28 초기화 snapshot은 활성 첨부만 담고 files는 readFile로만 읽는다', async () => {
+    const a = book('a');
+    const blob1 = new Blob([new Uint8Array([1, 2])], { type: 'image/png' });
+    const blob2 = new Blob([new Uint8Array([3, 4])], { type: 'image/png' });
+    const activeAtt = {
+      id: 'att-active', itemId: 'item-1', kind: 'image' as const, mimeType: 'image/png',
+      localUri: 'idb-file:k', remoteKey: null, bytes: 2, width: null, height: null, durationMs: null,
+      uploadState: 'local' as const, createdAt: NOW, updatedAt: NOW, deletedAt: null,
+    };
+    const deletedAtt = { ...activeAtt, id: 'att-deleted', localUri: 'idb-file:k2', deletedAt: NOW };
+    const db = memoryDb(
+      { books: [a], meta: { defaultBookId: a.id }, attachments: [activeAtt, deletedAtt] },
+      [
+        { key: 'k', blob: blob1, mimeType: 'image/png', bytes: 2, createdAt: NOW },
+        { key: 'k2', blob: blob2, mimeType: 'image/png', bytes: 2, createdAt: NOW },
+      ],
+    );
+
+    await db.repo.init();
+    expect(db.repo.getSnapshot().attachments).toEqual([activeAtt]);
+    expect(db.loadAll).toHaveBeenCalledOnce();
+    const loaded = await db.loadAll.mock.results[0].value;
+    expect(Object.keys(loaded).sort()).toEqual(['attachments', 'books', 'items', 'meta']);
+    expect(db.readFileCalls).not.toHaveBeenCalled();
+
+    await expect(db.repo.readFile('idb-file:k')).resolves.toBe(blob1);
+    await expect(db.repo.readFile('x')).resolves.toBeNull();
+    expect(db.readFileCalls).toHaveBeenCalledTimes(1);
+    expect(db.readFileCalls).toHaveBeenCalledWith('k');
   });
 });

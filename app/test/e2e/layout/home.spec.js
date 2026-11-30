@@ -165,7 +165,7 @@ test('E-07 새 홈과 레거시 저장소 격리', async ({ page }) => {
 });
 
 for (const width of [320, ...WIDTHS]) {
-  for (const state of ['empty', 'five', 'error', 'shelf', ...(width === 390 ? ['dark', 'shelf-dark'] : [])]) {
+  for (const state of ['empty', 'five', 'tools', 'error', 'shelf', ...(width === 390 ? ['dark', 'shelf-dark'] : [])]) {
     test(`E-08 홈 배치 ${width}px ${state}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       if (state.endsWith('dark')) await page.emulateMedia({ colorScheme: 'dark' });
@@ -175,6 +175,10 @@ for (const width of [320, ...WIDTHS]) {
         await expect(page.locator('#homeInitError')).toBeVisible();
       } else {
         await start(page);
+      }
+      if (state === 'tools') {
+        await input(page).focus();
+        await expect(page.locator('#quickTools')).toBeVisible();
       }
       if (state === 'five' || state === 'dark') {
         for (const text of ['첫 줄', '둘째 줄', '긴 메모 '.repeat(48), '넷째 줄', '다섯째 줄']) await save(page, text);

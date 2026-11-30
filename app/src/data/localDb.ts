@@ -7,5 +7,6 @@ export const localDb: LocalDb = {
   open: unavailable,
   loadAll: unavailable,
   transact: unavailable,
+  readFile: unavailable,
   requestPersist() {},
 };
