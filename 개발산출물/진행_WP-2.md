@@ -4,7 +4,7 @@
 
 - **계획 ID:** `계획/상용_서비스_계획.md`의 `WP-2`
 - **근거:** [요구사항](../docs/requirements.md) §3(S-01·S-02·S-05)·§4(CAP·CLS·TAG·THM·BOOK·EDT·SYN)·§6·§8(NFR-01·02·05·06)·§9 WP-2·§10, [WP-2 전체 개요 초안](명세/WP-2_구현명세.md)(2026-11-24 Windows/Codex — Step 분할·결정은 이 파일이 우선), [WP-2 시안](시안/WP-2_시안.html), [WP-1 완료](완료/진행_WP-1.md)
-- **현재 상태:** WP-2-1 PR #7 머지(`0ec19ae`). WP-2-2 시니어 구현 및 주니어 4단계 검증 완료. `step/WP-2-2` PR 리뷰·머지 대기.
+- **현재 상태:** WP-2-3 시니어 구현 완료·`step/WP-2-3` push(2026-11-30, §4.7). Q-04·Q-12·Q-13 추천안 확정. **주니어 4단계(전체 회귀·E2E E-16~22·스크린샷·결과 파일·PR·CI) 대기.**
 - **승인 범위:** 2026-11-25 D-01·D-03·D-04·Q-01/Q-09, 2026-11-30 D-02·D-04·S-01 B·S-02 A·S-05 C 확정. WP-2-1 시니어 0단계(`cfb7eb9`)와 주니어 4단계 완료. 2026-11-30 사용자 지시로 WP-2-2 명세 및 Q-10·Q-11 확정, 이 세션은 명세 §2 구현·표적 검증·진행 기록·커밋·작업 브랜치 push 승인. 전체 회귀·신규 PR·CI/리뷰·결과 파일은 주니어 4단계 범위이며 머지는 사용자 담당.
 - **담당·충돌 파일:** 모든 Step [시니어] 기본 배정(§3). WP-2-2 착수 시 열린 PR 0건. 기존 진행 파일 변경과 로컬 명세 원본을 보존했다.
 
@@ -18,6 +18,7 @@
 | 첫 화면 번들 | WP-1 DEF-001로 홈 `/`의 Skia 미포함·gzip ≤500KB 검사가 있다 | `app/test/e2e/layout/collage-preview.spec.js:331-334` | 2026-11-25 |
 | 실행 환경(mac) | `app/node_modules` 없음 → 구현 세션 첫 단계에 `cd app && npm ci`. 웹 실행은 `docker compose up -d --build`(웹 8081) | 디렉터리 확인, 메모리 `run-with-docker` | 2026-11-25 |
 | P6 확인 | (a) `index.web.tsx` 웹 선택 확인 완료, (b) Chromium CDP IME(`isComposing`·`keyCode 229`) 차단 확인 완료. macOS Safari 한글 IME 실기기는 Windows 환경 제약으로 미실행 | `결과/WP-2-1_빠른_메모.md` §4 | 2026-11-30 |
+| P9 확인 | (a) Chromium 134(Playwright 1.51 번들) `toBlob('image/webp')` → `image/webp`. Safari는 출처 불일치(WebKit 버그 226950은 PNG 반환 보고, 최근 고침 기록 미확인) → D15 JPEG 대체 규칙 유지, 실기기 미실행. (b) Chromium 134에서 `MediaRecorder` webm 1초(1,099B) → `loadedmetadata` 도달, `duration=Infinity`, `currentTime=0`으로 `seeked` 도달 → `media.web.ts`가 무한 길이면 0초 프레임·`durationMs=null`로 처리. (c) 합성 `ClipboardEvent('paste', { clipboardData: DataTransfer })`의 `clipboardData.files.length === 1` → E-19는 합성 이벤트로 검증 가능 | 실행 스크립트(scratchpad `p9.cjs`, 로컬 `PLAYWRIGHT_BROWSERS_PATH=%LOCALAPPDATA%\ms-playwright`), [WebKit 226950](https://bugs.webkit.org/show_bug.cgi?id=226950), [caniuse toBlob webp](https://caniuse.com/mdn-api_htmlcanvaselement_toblob_type_parameter_webp) | 2026-11-30 win |
 | P7 확인 | (a) Expo 웹 export에서 Chrome 158의 네이티브 모달, `::backdrop`, 배경 입력 차단, Escape·바깥 클릭·저장/삭제 뒤 포커스 복귀 확인. (b) 390px 화면에서 40자 제목이 `vertical-rl`로 표시되고 넘치는 끝에 말줄임표가 그려짐을 PNG로 확인(스크롤 높이 333px, 표시 높이 128px). Safari는 표준과 지원 문서 대조까지 확인, 실기기 렌더링은 미실행 | [HTML dialog 표준](https://html.spec.whatwg.org/multipage/interactive-elements.html#dom-dialog-showmodal), [CSS 말줄임 표준](https://www.w3.org/TR/css-overflow-3/#text-overflow), [브라우저 지원](https://developer.mozilla.org/en-US/docs/Web/API/HTMLDialogElement/showModal), §4.4 | 2026-11-30 |
 
 ## 2. 범위와 결정
@@ -33,7 +34,9 @@
 | S-05 C 수정 | 큰 3:4 표지 미리보기 + 중심 대칭 Cover-Flow 30% 겹침 표지 스택(선택 표지 최상단 `z=20`, 양옆 거리순 `z = 20 - |i - selected|`·바깥쪽 비킴·살짝 축소로 왼쪽 표지 잘림 방지 + 큰 미리보기 애니메이션 전환) | `Apple Books·밀리의서재·리디 커버플로우 표지 스택 UI 기반` | **확정 2026-11-30 사용자** |
 | Q-10 | `DESIGN.md` §2의 `#1f1d1b` 차콜 2단 그림자와 나무색을 뺀 저채도 표지 8색. 이 결정을 명세 D5·D7 및 시안·`CLAUDE.md` 불변식 4의 갈색 그림자보다 우선한다. | 2026-11-30 사용자 지시. 시안의 프리셋 구조와 스택 배치 유지 | **확정 2026-11-30 사용자** |
 | Q-11 | 웹에서 표지 위 44×44 편집 버튼을 사용한다. 모바일 조작과 길게 누르기는 후속 단계에서 판단한다. | 2026-11-30 사용자 지시, D8 기본안 | **확정 2026-11-30 사용자** |
-| Q-04 | 파일과 명시적 링크 카드 합계 10개, 파일만 `Attachment` 행, 첫 유효 블록이 유형 결정 | 개요 초안 §1 | 결정 전 — WP-2-3 명세 때 확인 |
+| Q-04 | (A) 파일과 명시적 링크 카드 합계 10개, 파일만 `Attachment` 행, 첫 유효 블록이 유형 결정 | 개요 초안 §1, WP-2-3 명세 §1.1·D4. WP-2-3 구현은 A·B가 같고 차이는 WP-2-4 | **확정 2026-11-30 사용자(추천안)** |
+| Q-12 | (A) WP-2-3 = 수집 코어(7파일), 클립보드 제안·PWA/Share Target·사용자 표지 이미지는 새 대기능 `WP-2B`(1 Step, WP-2-4 뒤·WP-2 관문 전) | WP-2-3 명세 §1.2, 협업 §1.2 상한 | **확정 2026-11-30 사용자(추천안)** — 계획 파일 반영은 다음 시니어 작업 PR |
+| Q-13 | (a) 확정 시안 압축 도구 바를 도입하되 `첨부`만 노출 | WP-2-3 명세 D21, 시안 S-01 B, §2 원칙 | **확정 2026-11-30 사용자(추천안)** |
 | 원칙 | 뒤 Step 기능의 버튼·영역은 동작하는 Step에서 노출한다 | 가짜 진입점 방지 | 기본값(AI) |
 
 ## 3. 단계 표
@@ -43,12 +46,12 @@
 | step | 내용 | 담당(§1.2 ①②③) | 입력 파일 | 결과 파일 | 완료 기준 | 권장 effort / 모델 | 상태 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | WP-2-1 | 빠른 메모 저장: 로컬 저장소 `collage-notes`·기본 노트·S-01 빠른 작성·메모 목록·레거시 `/legacy` 분리. FR-CAP-01·02, FR-BOOK-03, FR-SYN-01·02 | [시니어] 예·예·예 | [WP-2-1 명세](명세/WP-2-1_구현명세.md), 이 파일 | `결과/WP-2-1_빠른_메모.md` | 명세 §7 U-01~11·E-01~08·W1-04 통과, 4폭+다크 스크린샷 | 높음 / Claude(구현), Gemini(4단계) | 완료 — PR #7 머지 2026-11-30 |
-| WP-2-2 | 노트 책장과 S-05: 표지 카드(프리셋 8종·세로 제목·그림자)·최근 수정순(D8 파생), S-05 C 수정(큰 표지+중심 대칭 Cover-Flow 30% 겹침 스택) 생성·편집, 노트 삭제(기본 노트로 옮기기/함께 삭제, 원자적), 표지 탭 → 홈 내 필터(재탭·`내 노트` 탭으로 전체 복귀, D-02 확정). FR-BOOK-01·02(프리셋)·03(편집)·04 | [시니어] 아니오·예(QuickPane 공유)·예(삭제와 진행 중 저장 경합) | [WP-2-2 명세](명세/WP-2-2_구현명세.md), 이 파일 §2·§4.4 | `결과/WP-2-2_노트_책장.md` | 명세 §7 U-12~19·E-08~15 통과, 4폭+다크 스크린샷, 로컬 조작 확인 | 높음 / Codex(구현), 중간 / Gemini(4단계) | 리뷰 대기 — 4단계 검증 완료, PR 머지 대기 |
-| WP-2-3 | 다중 입력·분류·썸네일·PWA: URL 단독 분류, 파일 선택·드롭·붙여넣기·클립보드 제안, 상한, `Attachment`·파일 store(v2), 절차 썸네일 512 WebP, 사용자 표지 3:4, 서비스 워커 오프라인 셸·Share Target. FR-CAP-03~08, FR-CLS-01~03, FR-THM-01~04, FR-BOOK-02(이미지) | [시니어] 아니오·예·예 | WP-2-2 결과 | `결과/WP-2-3_다중_입력.md` | 5유형 저장 직후 썸네일, 오프라인 재방문에 S-01 열림 | 높음 / Claude | 대기 |
+| WP-2-2 | 노트 책장과 S-05: 표지 카드(프리셋 8종·세로 제목·그림자)·최근 수정순(D8 파생), S-05 C 수정(큰 표지+중심 대칭 Cover-Flow 30% 겹침 스택) 생성·편집, 노트 삭제(기본 노트로 옮기기/함께 삭제, 원자적), 표지 탭 → 홈 내 필터(재탭·`내 노트` 탭으로 전체 복귀, D-02 확정). FR-BOOK-01·02(프리셋)·03(편집)·04 | [시니어] 아니오·예(QuickPane 공유)·예(삭제와 진행 중 저장 경합) | [WP-2-2 명세](명세/WP-2-2_구현명세.md), 이 파일 §2·§4.4 | `결과/WP-2-2_노트_책장.md` | 명세 §7 U-12~19·E-08~15 통과, 4폭+다크 스크린샷, 로컬 조작 확인 | 높음 / Codex(구현), 중간 / Gemini(4단계) | 완료 — PR #8 머지 2026-11-30 |
+| WP-2-3 | 다중 입력·분류·썸네일(수집 코어, Q-12 A 전제): URL 단독 분류, 첨부(압축 도구 바)·드롭·붙여넣기, 상한·토스트, `Attachment`·`files` store(v2), 절차 얼굴(렌더 시 계산) + 저장 썸네일 긴 변 512 WebP(resize·frame·cover). FR-CAP-03·05·06·07, FR-CLS-01~03, FR-THM-01~04. (클립보드 제안·PWA·사용자 표지 → `WP-2B` 제안) | [시니어] 아니오·예·예 | [WP-2-3 명세](명세/WP-2-3_구현명세.md), 이 파일 §2 | `결과/WP-2-3_다중_입력.md` | 명세 §7 U-20~28·E-16~22·E-08 확장 통과, 4폭+다크 스크린샷, 로컬 조작 확인 | 높음 / Claude(구현), 중간 / Gemini(4단계) | 진행 — 시니어 구현 push 완료(§4.7), 주니어 4단계 대기 |
 | WP-2-4 | 편집·정리: S-02(500ms 자동 저장·첨부 블록·재생·Markdown 4종), 태그 정규화·자동완성·S-01 태그 탭, 노트 이동, 삭제 5초 실행 취소·30일 정리. FR-EDT-01~06, FR-TAG-01~04, FR-BOOK-05 | [시니어] 예·예·예 | WP-2-3 결과 | `결과/WP-2-4_편집_정리.md` | 편집→태그 필터→이동→삭제 취소→새로고침 최종 상태 | 높음 / Claude | 대기 |
 | WP-2 관문 | 대기능 적대적 리뷰(하네스 §5) + 여정 E2E(노트 생성→오프라인 저장→태그 필터→편집→새로고침) + NFR-01·02 계측 | 리뷰어 Codex/GPT | 네 Step 결과·PR | `결과/WP-2_관문.md` | S1 0건·S2 처리 또는 기한 | 높음 / Codex | 대기 |
 
-크기 위험: WP-2-3·WP-2-4는 상한(7파일·700줄)을 넘을 가능성이 있다. 각 명세 작성 때 실제 파일 목록으로 다시 재고, 넘으면 Step을 더 늘리지 않고 사용자에게 계획 수준 분리(예: S-02 첨부 블록·재생을 별도 대기능으로)를 제안한다.
+크기 위험: WP-2-3·WP-2-4는 상한(7파일·700줄)을 넘을 가능성이 있다. 각 명세 작성 때 실제 파일 목록으로 다시 재고, 넘으면 Step을 더 늘리지 않고 사용자에게 계획 수준 분리(예: S-02 첨부 블록·재생을 별도 대기능으로)를 제안한다. **2026-11-30 WP-2-3 명세:** 원래 범위가 13~14파일·1,050~1,150줄로 초과 → Q-12로 `WP-2B` 분리 제안. WP-2-4 명세 때도 같은 방식으로 다시 잰다.
 
 ## 4. 실행·검증 기록
 
@@ -94,20 +97,41 @@
 - **W1-04 · 스크린샷:** `homeGzipBytes` 314,853B(≤500KB)·`skia: []` 통과(`coldMs` 22,908ms / `warmMs` 17,952ms `PEND-01` 제약). `LAYOUT_SHOTS=1` 4폭+다크 스크린샷 Q1~Q9 검토 완료(`○`).
 - **미실행 및 사용자 대기:** Docker 웹 8081 사용자 수동 조작 확인 대기, macOS/iOS Safari 실기기는 Windows 11 환경 제약으로 미실행. 상세는 [결과 파일](결과/WP-2-2_노트_책장.md)에 기록.
 
+### 4.6 WP-2-3 시니어 명세 (2026-11-30 / Windows / Claude)
+
+- 선행 확인: `gh pr view 8` → `MERGED`(2026-11-30T07:19:17Z). `step/WP-2-2`에서 `git switch main` → `git pull --ff-only`(`0ec19ae..b7ba05c`). 미추적 `명세/WP-2-2_구현명세.md`는 main에 없어 그대로 보존.
+- 읽은 것: `AGENTS.md`, 이 파일, `결과/WP-2-2_노트_책장.md`, 요구사항 §1~§4.4·§4.9·§6·§8~§10, `명세/WP-2_구현명세.md`, `명세/WP-2-2_구현명세.md`, 시안 S-01 B(압축 도구 바)·Q-04 행, 코드 `notes.ts`·`localDb.web.ts`·`localDb.ts`·`index.web.tsx`·`core/classify.ts`·`core/id3.ts`·`thumbs/*`·`pwa.web.ts`·`public/sw.js`·`manifest.webmanifest`·`nginx.conf`·`design_rules.test.js`, 규칙 `frontend-state.md`·`testing-security.md` §2.
+- 한 일: [WP-2-3 명세](명세/WP-2-3_구현명세.md) 작성 — 전제 P1~P9, D1~D25, 사용자 결정 Q-04·Q-12·Q-13(§2에 추가), 크기 검토·분리안(§1.2), 파일 7개(+테스트 4), 시그니처, DOM·상태, 에러 표, 처리 순서, 테스트 U-20~28·E-16~22.
+- 계약 변경(승인 필요, 명세 §3): IndexedDB `collage-notes` v1→v2(store `attachments`·`files` 추가), `StoreName`·`TxRead`·`TxGot`·`TxWrite`·`LocalDb`(`readFile`)·`NotesSnapshot`(`attachments`) 확장, `NotesRepo`에 `addFileItem`·`applyMedia`·`readFile` 추가, `addTextItem` 분류 동작 변경(URL 단독 → 유형), `deleteBook('delete')` 첨부 연쇄, `displayTitle` 토큰 제거. 서버 API는 바뀌지 않는다.
+- 레거시 판단: `core/classify.ts`는 요구사항 표와 달라(도메인 추가·확장자 추정·스킴 없는 URL) 재사용하지 않고, `core/id3.ts`만 import한다. 서비스 워커는 `localhost`에서 등록되지 않아(`pwa.web.ts:10`) Docker 8081 E2E로 오프라인을 검증할 수 없다 → `WP-2B` 명세 때 처리.
+- 미실행: 소스·테스트 구현, 빌드·테스트(명세 단계 금지). P9 (a)(b)(c)는 착수 시 확인. 명세·진행 파일은 커밋하지 않았다(사용자 결정 반영 후 구현 브랜치에서 함께 커밋 예정).
+
+### 4.7 WP-2-3 시니어 구현 (2026-11-30 / Windows / Claude)
+
+- 선행 확인: 사용자 입력으로 Q-04·Q-12·Q-13 추천안 확정(명세 수정 불필요). `main`에서 `git pull --ff-only` → `b7ba05c` 최신, `git switch -c step/WP-2-3`. 착수 시 열린 PR 0건.
+- 구현(명세 §2 제품 7파일 + 네이티브 stub 1줄): `capture.ts`(신규, 분류·검사·절차 얼굴), `notes.ts`(`Attachment`·`StoredFile`·`MediaInfo`, `addTextItem` 분류, `addFileItem`·`applyMedia`·`readFile`, `deleteBook('delete')` 첨부 연쇄, `displayTitle` 토큰 제거·유형 이름), `localDb.web.ts`(v2 업그레이드, `attachments`·`files`, `loadAll`이 files 제외, `readFile`), `localDb.ts`(`readFile: unavailable` 1줄), `media.web.ts`(신규, `inspectMedia`·`useFileUrl`), `useCapture.web.ts`(신규, paste·drag 리스너·저장/후처리 직렬 큐·토스트), `index.web.tsx`(`#quickTools`·`#quickAttach`·`#quickFile`·`#dropOverlay`·`#captureToast`, `MemoThumb`, `li[data-type]`), `home.module.css`.
+- 명세와 다르게 한 점: `deleteBook('move')`는 `attachments` store를 열지 않는다(D23 "move는 첨부를 건드리지 않음", 기존 U-12 트랜잭션 단언 유지). 첨부 버튼은 `pointerdown` 기본 동작을 막아 입력창 포커스를 유지한다(누르는 순간 `:focus-within`이 풀려 도구 바가 사라지는 것 방지). 토스트는 비었을 때 `padding: 0`으로 안 보이게만 하고 DOM·live 영역은 유지한다. 오버레이는 `enabled`가 꺼지면 바로 숨긴다.
+- 크기: 제품 추가 약 798줄·삭제 50줄(신규 3파일 430줄 + 수정 368줄)로 명세 예상 620~720줄 초과. 초과분 대부분은 DR-7(정의 안 된 CSS 변수 금지)로 얼굴 무늬를 풀어 쓴 CSS(113줄)와 주석이다. 명세 §1.2 빼기 후보(D20·D22·D16 ID3)는 합쳐 약 25줄이라 빼지 않았다.
+- 검증(PowerShell, `C:\` 경로): `npx vitest run src/data` **21/21**(기존 U-01~19 + 표적 U-23·U-25), `npm run typecheck` 0, `npm run lint` 0, `node --test test/design_rules.test.js test/guardrail_checklist.test.js` **9/9**, 명세 §8 경계·네트워크·레거시 무수정 grep 출력 없음, `git diff --check` 출력 없음. 기존 단언 2건(U-04·U-12의 `read()` 전체 비교)에 메모리 DB 새 필드 `attachments: []`를 추가했다(동작 단언 완화 없음).
+- 미실행(주니어 4단계): U-20~22·U-24·U-26~28 작성, `npm test` 전체, `export:web`, E2E E-16~22·E-08 확장·회귀, W1-04, 4폭+다크 스크린샷, 사용자 로컬 조작 확인, 결과 파일, PR·CI. 브라우저에서 화면을 실제로 열어 보지 않았다.
+- 한계 기록: 탭을 닫아 후처리가 못 돈 아이템은 절차 얼굴로 남고 재시도하지 않는다(D13). 참조 없는 blob 정리는 WP-2-4 30일 정리(D2).
+
 ## 5. 겪은 문제
 
 | 날짜 | 문제 | 원인 | 처리 | DEF·H-ENV 연결 |
 | --- | --- | --- | --- | --- |
+| 2026-11-30 | Git Bash(`/c/...`)에서 `npx vitest`가 모든 파일에서 `Cannot read properties of undefined (reading 'config')` | 소문자 드라이브 경로로 vitest 모듈이 두 번 로드됨 | PowerShell(`C:\...`)에서 실행하면 정상. Playwright는 전역 `PLAYWRIGHT_BROWSERS_PATH=D:\ms-playwright`에 브라우저가 없어 `%LOCALAPPDATA%\ms-playwright`로 덮어써 실행 | — |
 | 2026-11-30 | Windows 로컬 `main`에서 `git pull --ff-only`가 "no tracking information"으로 거부 | 로컬 main에 upstream 미설정 | 조상 관계 확인 후 `git branch --set-upstream-to=origin/main main` → ff | — |
 | 2026-11-25 | Windows 작업 산출물이 `~/config`가 아니라 wip 브랜치에 강제 추가돼 넘어옴 | `개발산출물/`·`계획/`은 `.gitignore` 대상이고 `~/config/dontcleanmydesk/` 복사·`.sync-map` 등록이 빠짐 | mac에서 config로 옮기고 `.sync-map`에 새 파일 등록, 인수인계 메모 §4에 방법 기록 | — |
 
 ## 6. 다음 세션 시작 지시
 
 ```text
-# Claude (시니어) — WP-2-3 세부 명세 작성 (권장 effort: 높음)
-AGENTS.md, 개발산출물/진행_WP-2.md, 개발산출물/결과/WP-2-2_노트_책장.md, docs/requirements.md를 읽고 WP-2-3 세부 명세를 작성한다.
-- 선행 조건: WP-2-2 PR이 main에 머지되었는지 확인하고, main으로 전환 후 git pull --ff-only로 최신 동기화한다.
-- 이번 세션 범위: WP-2-3(다중 입력·분류·썸네일·PWA, Q-04 결정 포함) 구현 명세 작성 및 파일 크기 상한(7파일·700줄) 초과 여부 검토.
-- 금지 범위: 명세 단계에서 소스/테스트 구현 및 빌드·테스트 실행 금지.
-- 완료 조건: 개발산출물/명세/WP-2-3_구현명세.md 작성, 진행_WP-2.md 갱신, 미확정 결정(Q-04 등) 분리 보고.
+# Gemini (주니어) — WP-2-3 4단계 최종 테스트·문서·PR/CI 정리 (권장 effort: 중간)
+.team_docs/프롬프트_템플릿_4단계.md §4 지시를 따른다. 먼저 읽어: AGENTS.md, 개발산출물/진행_WP-2.md(§1 P9·§4.7), 개발산출물/명세/WP-2-3_구현명세.md §7·§8.
+- 목표: 시니어 구현(step/WP-2-3)을 명세 §7 기준으로 전부 검증하고 결과 파일·PR·CI까지 정리한다.
+- 선행 조건: git fetch 후 step/WP-2-3 체크아웃(새 브랜치 만들지 않음). vitest는 PowerShell C:\ 경로에서 실행.
+- 범위: 테스트 U-20~22·U-24·U-26~28(notes.test.ts·capture.test.ts), E-16~22(capture.spec.js)·E-08 tools 상태(home.spec.js), 테스트 중 발견한 결함만 최소 수정. 금지: 명세 §9, WP-2B 범위.
+- 완료 기준: 명세 §8 체크리스트 전부(skip 0), 4폭+다크 스크린샷 Q1~Q9, 결과/WP-2-3_다중_입력.md, 진행 파일 §3·§4 갱신, 사용자 Docker 8081 조작 확인 요청.
+- Git: 테스트·문서 커밋 분리 → push → main 대상 PR 생성 → gh pr checks --watch → 리뷰 처리. 머지는 사용자.
 ```
