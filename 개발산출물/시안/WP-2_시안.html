@@ -530,7 +530,7 @@ function mount(host, kind, mode='B', state='normal') {
   });
   frame.addEventListener('submit',e=>{e.preventDefault();saveQuick();});
   frame.addEventListener('keydown',e=>{
-    if(e.key==='Enter'&&(e.isComposing||e.keyCode===229))e.preventDefault();
+    if(e.key==='Enter'&&(e.isComposing||e.keyCode===229)){e.preventDefault();return;}
     /* S-01 작은 입력창: Enter로 즉시 저장 (개행은 S-02 전체화면에서 지원) */
     if(e.key==='Enter'&&e.target.matches('.quick-box textarea')){e.preventDefault();saveQuick();}
   });
