@@ -1,0 +1,264 @@
+import { useSyncExternalStore } from 'react';
+
+import type { ItemType } from '@/core/types';
+
+import { localDb } from './localDb';
+
+export type { ItemType } from '@/core/types';
+export type ThumbnailSource =
+  | 'user' | 'og' | 'oembed' | 'frame' | 'cover' | 'waveform' | 'resize' | 'procedural' | 'generated';
+
+export interface Book {
+  id: string;
+  name: string;
+  period: string | null;
+  coverPreset: string | null;
+  coverLocalUri: string | null;
+  coverRemoteKey: string | null;
+  themeId: string | null;
+  isDefault: boolean;
+  lastView: 'collage' | 'list';
+  createdAt: number;
+  updatedAt: number;
+  deletedAt: number | null;
+}
+
+export interface Item {
+  id: string;
+  bookId: string;
+  type: ItemType;
+  typeLocked: boolean;
+  title: string | null;
+  content: string;
+  sourceUrl: string | null;
+  linkMeta: LinkMeta | null;
+  thumbnailLocalUri: string | null;
+  thumbnailRemoteKey: string | null;
+  thumbnailSource: ThumbnailSource;
+  tags: string[];
+  color: string;
+  lastSeenAt: number | null;
+  seenCount: number;
+  embedding: number[] | null;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt: number | null;
+}
+
+export interface LinkMeta {
+  title?: string;
+  description?: string;
+  siteName?: string;
+  imageUrl?: string;
+  fetchedAt?: number;
+}
+
+export const LIMITS = { bookName: 40, bookPeriod: 80, itemTitle: 120 } as const;
+export const DEFAULT_BOOK_NAME = '첫 노트';
+export const COVER_PRESET_IDS = ['cover-1', 'cover-2', 'cover-3', 'cover-4', 'cover-5', 'cover-6', 'cover-7', 'cover-8'] as const;
+export const CONTENT_COLORS: readonly string[] = [
+  '#c8a88b', '#aab1a0', '#c5ac95', '#ac99a0', '#a9b8bd', '#cebb87', '#c5a29a', '#b2a9a0',
+];
+
+export type NotesErrorCode = 'unavailable' | 'quota' | 'book_unavailable' | 'empty' | 'write_failed';
+
+export class NotesError extends Error {
+  constructor(readonly code: NotesErrorCode, message: string = code, readonly cause?: unknown) {
+    super(message, { cause });
+    this.name = 'NotesError';
+  }
+}
+
+export type StoreName = 'books' | 'items' | 'meta';
+export interface TxRead {
+  books?: 'all' | string[];
+  items?: 'all' | string[];
+  meta?: string[];
+}
+export interface TxGot { books: Book[]; items: Item[]; meta: Record<string, unknown> }
+export interface TxWrite { books?: Book[]; items?: Item[]; meta?: Record<string, unknown> }
+export interface LocalDb {
+  open(): Promise<void>;
+  loadAll(): Promise<TxGot>;
+  transact<R>(stores: StoreName[], read: TxRead, decide: (got: TxGot) => { write: TxWrite; result: R }): Promise<R>;
+  requestPersist(): void;
+}
+export interface NotesSnapshot {
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  error: NotesError | null;
+  books: Book[];
+  items: Item[];
+  defaultBookId: string | null;
+}
+export interface NotesRepo {
+  init(): Promise<void>;
+  getSnapshot(): NotesSnapshot;
+  subscribe(listener: () => void): () => void;
+  addTextItem(content: string, bookId?: string): Promise<Item>;
+}
+
+export function uuidv7(now: number, random: (bytes: Uint8Array<ArrayBuffer>) => void): string {
+  const bytes = new Uint8Array(16);
+  random(bytes);
+  for (let offset = 5; offset >= 0; offset--) {
+    bytes[offset] = now % 256;
+    now = Math.floor(now / 256);
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x70;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export function contentColor(content: string): string {
+  const normalized = content.normalize('NFC');
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < normalized.length; i++) {
+    hash = Math.imul(hash ^ normalized.charCodeAt(i), 0x01000193);
+  }
+  return CONTENT_COLORS[(hash >>> 0) % CONTENT_COLORS.length];
+}
+
+export function displayTitle(item: Pick<Item, 'title' | 'content'>): string {
+  return item.title?.trim()
+    || item.content.split(/\r\n?|\n/).map((line) => line.trim()).find(Boolean)
+    || '제목 없음';
+}
+
+export function formatMemoDate(ts: number, now: number): string {
+  const date = new Date(ts);
+  const today = new Date(now);
+  const year = date.getFullYear();
+  const month = date.getMonth() + 1;
+  const day = date.getDate();
+  if (year !== today.getFullYear()) return `${year}년 ${month}월 ${day}일`;
+  return month === today.getMonth() + 1 && day === today.getDate() ? '오늘' : `${month}월 ${day}일`;
+}
+
+function byId(a: { id: string }, b: { id: string }): number {
+  return a.id < b.id ? -1 : Number(a.id > b.id);
+}
+
+function newestItem(a: Item, b: Item): number {
+  return b.createdAt - a.createdAt || byId(b, a);
+}
+
+function decideDefault(got: TxGot, candidate: Book): { write: TxWrite; result: string } {
+  const defaults = got.books.filter((book) => book.deletedAt == null && book.isDefault);
+  const current = defaults.find((book) => book.id === got.meta.defaultBookId);
+  if (current) return { write: {}, result: current.id };
+
+  const first = defaults.sort((a, b) => a.createdAt - b.createdAt || byId(a, b))[0];
+  const defaultBookId = first?.id ?? candidate.id;
+  const write: TxWrite = { meta: { defaultBookId } };
+  if (!first) write.books = [candidate];
+  return { write, result: defaultBookId };
+}
+
+export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes: Uint8Array<ArrayBuffer>): void }): NotesRepo {
+  const listeners = new Set<() => void>();
+  let snapshot: NotesSnapshot = { status: 'idle', error: null, books: [], items: [], defaultBookId: null };
+  let inflight: Promise<void> | null = null;
+  let persistAsked = false;
+
+  function emit() {
+    for (const listener of listeners) listener();
+  }
+
+  function init(): Promise<void> {
+    if (inflight) return inflight;
+    snapshot = { ...snapshot, status: 'loading', error: null };
+    inflight = Promise.resolve().then(async () => {
+      await db.open();
+      const now = deps.now();
+      const candidate: Book = {
+        id: uuidv7(now, deps.random),
+        name: DEFAULT_BOOK_NAME,
+        period: null,
+        coverPreset: COVER_PRESET_IDS[0],
+        coverLocalUri: null,
+        coverRemoteKey: null,
+        themeId: null,
+        isDefault: true,
+        lastView: 'collage',
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      };
+      const defaultBookId = await db.transact(['books', 'meta'], { books: 'all', meta: ['defaultBookId'] },
+        (got) => decideDefault(got, candidate));
+      const all = await db.loadAll();
+      snapshot = {
+        status: 'ready',
+        error: null,
+        books: all.books.filter((book) => book.deletedAt == null).sort((a, b) => b.updatedAt - a.updatedAt || byId(b, a)),
+        items: all.items.filter((item) => item.deletedAt == null).sort(newestItem),
+        defaultBookId,
+      };
+    }).catch((cause: unknown) => {
+      const error = cause instanceof NotesError ? cause : new NotesError('unavailable', undefined, cause);
+      snapshot = { ...snapshot, status: 'error', error };
+      throw error;
+    }).finally(() => {
+      if (snapshot.status === 'error') inflight = null;
+      emit();
+    });
+    emit();
+    return inflight;
+  }
+
+  return {
+    init,
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    async addTextItem(content, bookId) {
+      const text = content.trim();
+      if (!text) throw new NotesError('empty');
+      await init();
+      const target = bookId ?? snapshot.defaultBookId;
+      if (target === null) throw new NotesError('book_unavailable');
+      const now = deps.now();
+      const item: Item = {
+        id: uuidv7(now, deps.random),
+        bookId: target,
+        type: 'text',
+        typeLocked: false,
+        title: null,
+        content: text,
+        sourceUrl: null,
+        linkMeta: null,
+        thumbnailLocalUri: null,
+        thumbnailRemoteKey: null,
+        thumbnailSource: 'procedural',
+        tags: [],
+        color: contentColor(text),
+        lastSeenAt: null,
+        seenCount: 0,
+        embedding: null,
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      };
+      await db.transact(['books', 'items'], { books: [target] }, ({ books }) => {
+        if (!books[0] || books[0].deletedAt != null) throw new NotesError('book_unavailable');
+        return { write: { items: [item] }, result: item };
+      });
+      snapshot = { ...snapshot, items: [item, ...snapshot.items].sort(newestItem) };
+      emit();
+      if (!persistAsked) {
+        persistAsked = true;
+        db.requestPersist();
+      }
+      return item;
+    },
+  };
+}
+
+export const notes = createNotesRepo(localDb, { now: Date.now, random: (bytes) => globalThis.crypto.getRandomValues(bytes) });
+
+export function useNotes(): NotesSnapshot {
+  return useSyncExternalStore(notes.subscribe, notes.getSnapshot, notes.getSnapshot);
+}
