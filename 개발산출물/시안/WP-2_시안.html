@@ -6,8 +6,8 @@
 <meta name="명세" content="WP-2_구현명세.md">
 <title>dontcleanmydesk · WP-2 화면 시안</title>
 <style>
-:root {color-scheme:light;--bg:#f0eeea;--paper:#faf9f6;--raised:#e6e4df;--ink:#1d1d1f;--muted:#5c5a55;--line:#d8d5ce;--point:#c4622d;--bad:#9b2226;--scrim:#1d1d1f6b;--pill:9999px;--corner:16px;--thumb:8px;--shadow:#5a3a2233;--art1:#c8a88b;--art2:#aab1a0;--art3:#c5ac95;--art4:#ac99a0;--art5:#a9b8bd;--art6:#cebb87;--art7:#c5a29a;--art8:#b2a9a0}
-:root[data-theme=dark] {color-scheme:dark;--bg:#1c1c1e;--paper:#262629;--raised:#323236;--ink:#f4f3ef;--muted:#b5b3ad;--line:#45454a;--point:#e07a45;--bad:#f28482;--scrim:#0a0a0cb8;--shadow:#5a3a226b}
+:root {color-scheme:light;--bg:#f0eeea;--paper:#faf9f6;--raised:#e6e4df;--ink:#1d1d1f;--muted:#5c5a55;--line:#d8d5ce;--point:#c4622d;--bad:#9b2226;--scrim:#1d1d1f6b;--pill:9999px;--corner:0px;--thumb:0px;--shadow:#5a3a2233;--art1:#c8a88b;--art2:#aab1a0;--art3:#c5ac95;--art4:#ac99a0;--art5:#a9b8bd;--art6:#cebb87;--art7:#c5a29a;--art8:#b2a9a0;--kbd-bg:#dcdad4;--kbd-key:#faf9f6;--kbd-bar:#eceae4}
+:root[data-theme=dark] {color-scheme:dark;--bg:#1c1c1e;--paper:#262629;--raised:#323236;--ink:#f4f3ef;--muted:#b5b3ad;--line:#45454a;--point:#e07a45;--bad:#f28482;--scrim:#0a0a0cb8;--shadow:#5a3a226b;--kbd-bg:#141416;--kbd-key:#343438;--kbd-bar:#2a2a2e}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,"Malgun Gothic",sans-serif}
 main,.page-head{width:min(100%,1440px);margin:auto;padding:0 24px}
@@ -27,20 +27,29 @@ section{margin:32px 0} section>p{margin:8px 0 12px}
 .controls{margin:8px 0 12px}
 .cands{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
 .cand{border:1px solid var(--line);background:var(--paper);min-width:0;padding:12px}
-.cand.recommended{border-color:var(--point)} .cand>h3{margin-bottom:8px}
+.cand.recommended{border-color:var(--point);border-width:2px}
+.cand>h3{margin-bottom:4px;display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 .cand>p{margin:8px 0 0;font-size:14px}
-.badge{font-size:13px;border-bottom:2px solid var(--point);margin-left:6px}
-.frame{max-width:480px;margin:auto;min-height:522px;background:var(--bg);border:1px solid var(--line);position:relative;isolation:isolate;color:var(--ink);min-width:0}
-.bar{display:flex;align-items:center;gap:4px;padding:12px;min-height:64px}
+.source-tag{display:inline-block;font-size:12px;color:var(--muted);background:var(--raised);padding:2px 8px;margin-bottom:8px}
+.badge{font-size:12px;background:var(--point);color:#faf9f6;padding:1px 8px;border-radius:var(--pill);font-weight:700}
+.frame{max-width:430px;margin:auto;min-height:600px;background:var(--bg);border:1px solid var(--line);position:relative;isolation:isolate;color:var(--ink);min-width:0;display:flex;flex-direction:column;overflow:hidden}
+.bar{display:flex;align-items:center;gap:4px;padding:10px 12px;min-height:56px}
 .bar strong,.bar h3{margin-right:auto;overflow-wrap:anywhere}
-.bar button{padding:4px 8px;background:transparent;border-color:transparent}
+.bar button{padding:4px 8px;background:transparent;border-color:transparent;display:inline-flex;align-items:center;justify-content:center}
+.bar button:hover{border-color:transparent;color:var(--point)}
+.bar .title-btn{margin-right:auto;padding:4px 4px;font-size:18px;font-weight:700;border-radius:0;justify-content:flex-start;text-align:left;min-width:auto}
+.bar .title-btn.is-filtered{color:var(--point)}
+.bar .title-btn small{font-weight:400;margin-left:6px;font-size:12px;color:var(--muted)}
 .bar .book-name{margin-right:auto;text-align:left;line-height:1.2;font-weight:700}
+.bar .done-btn{background:var(--point);color:#faf9f6;border-color:var(--point);border-radius:var(--pill);min-width:40px;min-height:40px;width:40px;height:40px;padding:0;margin-left:4px}
+.bar .done-btn:hover{color:#faf9f6;opacity:.9}
 .compact{padding:4px 10px;font-size:14px}
 .primary,.is-selected{background:var(--ink);color:var(--paper);border-color:var(--ink)}
-.shelf,.tabs,.covers{display:flex;gap:8px;overflow-x:auto;scrollbar-width:thin;padding:4px 12px 12px}
+.shelf,.tabs{display:flex;gap:8px;overflow-x:auto;scrollbar-width:thin;padding:4px 12px 12px}
 .book-tile{flex:none;width:108px;position:relative}
 .book-cover,.swatch{background-color:var(--art1);background-image:linear-gradient(155deg,transparent 40%,var(--art2) 40% 62%,transparent 62%),linear-gradient(27deg,var(--art3) 27%,transparent 27%);color:var(--ink)}
-.book-cover{width:100%;aspect-ratio:3/4;display:flex;align-items:flex-end;justify-content:flex-end;padding:12px 6px;border-radius:0;box-shadow:0 5px 7px var(--shadow)}
+.book-cover{width:100%;aspect-ratio:3/4;display:flex;align-items:flex-end;justify-content:flex-end;padding:12px 6px;border-radius:0;box-shadow:0 5px 7px var(--shadow);transition:transform .2s ease,box-shadow .2s ease,outline-color .2s ease}
+.book-cover[aria-pressed=true]{outline:3px solid var(--point);outline-offset:-3px;transform:translateY(-3px);box-shadow:0 8px 14px var(--shadow)}
 .book-cover b{display:block;writing-mode:vertical-rl;background:var(--paper);padding:6px 3px;font-size:13px}
 .art2{--art1:var(--art4);--art2:var(--art5);--art3:var(--art8)}
 .art3{--art1:var(--art6);--art2:var(--art7);--art3:var(--raised)}
@@ -49,23 +58,28 @@ section{margin:32px 0} section>p{margin:8px 0 12px}
 .art6{--art1:var(--art7);--art2:var(--art4);--art3:var(--art5)}
 .art7{--art1:var(--art4);--art2:var(--art6);--art3:var(--art5)}
 .art8{--art1:var(--art8);--art2:var(--art7);--art3:var(--art6)}
-.edit-cover{position:absolute;left:2px;top:2px;padding:2px;background:var(--paper);font-size:13px}
-.memo{background:var(--paper);padding:12px 12px 16px;border-radius:var(--corner) var(--corner) 0 0;min-height:288px;border-top:1px solid var(--line)}
-.square .memo,.square .thumb{border-radius:0}
+.edit-cover{position:absolute;left:2px;top:2px;padding:2px;background:var(--paper);font-size:13px;min-width:30px;min-height:30px;border-radius:0}
+.memo{background:var(--paper);padding:12px 12px 16px;border-radius:0;flex:1;border-top:1px solid var(--line)}
 .quick{display:flex;gap:4px;align-items:center}
-.quick input{width:100%;min-width:0;padding:8px;background:var(--bg);font-size:16px}
+.quick input{width:100%;min-width:0;padding:8px 10px;background:var(--bg);font-size:16px}
 .quick button{padding:4px}
+/* S-01 B 채택안: 넓은 직각 사각형 박스 + 내부 우측 상단 전체화면 확장 아이콘 */
+.quick-box{position:relative;display:block;width:100%}
+.quick-box textarea{display:block;width:100%;min-height:86px;padding:12px 46px 12px 12px;background:var(--bg);border:1px solid var(--line);border-radius:0;font-size:15px;line-height:1.5;resize:none;transition:border-color .15s ease,background .15s ease}
+.quick-box textarea:focus{border-color:var(--point);background:var(--paper);outline:none}
+.quick-box .expand-corner{position:absolute;top:4px;right:4px;min-width:36px;min-height:36px;width:36px;height:36px;padding:0;border:0;background:transparent;border-radius:0;display:inline-flex;align-items:center;justify-content:center;color:var(--muted)}
+.quick-box .expand-corner:hover{color:var(--point);background:var(--raised)}
 .tabs{padding:8px 0 4px}
 .tabs button{white-space:nowrap;padding:6px 10px;border-color:transparent}
 .tabs [aria-pressed=true]{font-weight:750;text-decoration:underline;text-decoration-color:var(--point);text-underline-offset:8px;text-decoration-thickness:2px}
 .note-list{display:grid}
-.note{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:8px;align-items:start;text-align:left;padding:8px 0;border:0;border-top:1px solid var(--line);border-radius:0;width:100%}
+.note{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:8px;align-items:start;text-align:left;padding:8px 0;border:0;border-top:1px solid var(--line);border-radius:0;width:100%;background:transparent}
 .note b,.note small{display:block;overflow-wrap:anywhere}
 .date-chip{background:var(--bg);padding:2px 4px;font-size:12px}
-.thumb{width:44px;height:44px;display:grid;place-items:center;background:var(--raised);border-radius:var(--thumb);font-family:Georgia,serif}
-.paper{background:var(--paper);margin:0 12px;padding:12px;border:1px solid var(--line);min-height:338px}
+.thumb{width:44px;height:44px;display:grid;place-items:center;background:var(--raised);border-radius:0;font-family:Georgia,serif}
+.paper{background:var(--paper);margin:0 12px;padding:12px;border:1px solid var(--line);flex:1;min-height:220px}
 .date-line{display:flex;justify-content:space-between;gap:4px;border-bottom:1px solid var(--line);padding-bottom:8px}
-.paper-title{display:block;width:100%;padding-left:0;border:0;background:transparent;font-size:18px;font-weight:700;margin-top:8px}
+.paper-title{display:block;width:100%;padding-left:0;border:0;background:transparent;font-size:18px;font-weight:700;margin-top:8px;border-radius:0}
 .paper textarea{border-color:transparent;background:transparent;padding:6px 0;font-size:16px}
 .media{display:grid;gap:4px;background:var(--bg);border:1px solid var(--line);padding:8px;margin:8px 0}
 .media b,.media small{overflow-wrap:anywhere}
@@ -73,25 +87,66 @@ section{margin:32px 0} section>p{margin:8px 0 12px}
 .toolbar{padding:8px 12px;gap:4px}
 .toolbar button{font-size:14px;padding:6px 8px}
 .toolbar.split{justify-content:space-between}
-.tray{padding:0 12px 12px}
-.message{padding:10px 0;font-size:14px}.message:empty{display:none}
+.tray{padding:6px 12px 8px}
+.message{padding:8px 0;font-size:14px}.message:empty{display:none}
 .error{color:var(--bad)} .pad{padding:12px}
-dialog{position:absolute;inset:auto 0 0;margin:0 auto;width:100%;max-width:480px;max-height:100%;overflow:auto;border:1px solid var(--line);color:var(--ink);background:var(--paper);padding:12px}
+/* iOS 기본 메모앱 비율 반영: 키보드 위 큰 둥근 도구 바 (불필요한 안내줄·V 버튼 없음) */
+.ios-dock{margin-top:auto;padding:8px 10px 0;background:var(--bg);animation:dockUp .18s ease}
+@keyframes dockUp{from{transform:translateY(14px);opacity:.4}to{transform:translateY(0);opacity:1}}
+.ios-bar-wrap{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+/* S-02 전체 가로 스와이프 바: 화면 폭 꽉 채움, 높이 54px, 아이콘 24px */
+.ios-bar{display:flex;align-items:center;gap:4px;width:100%;min-width:0;overflow-x:auto;scroll-snap-type:x proximity;scrollbar-width:none;background:var(--kbd-bar);border:1px solid var(--line);border-radius:var(--pill);padding:4px 8px;height:56px;box-shadow:0 3px 10px var(--shadow);cursor:grab}
+.ios-bar:active{cursor:grabbing}
+.ios-bar::-webkit-scrollbar{display:none}
+.ios-bar button{flex:0 0 66px;scroll-snap-align:start;min-width:66px;min-height:46px;height:46px;padding:0;border:0;background:transparent;border-radius:var(--pill);display:inline-flex;align-items:center;justify-content:center;color:var(--ink)}
+.ios-bar button:hover,.ios-bar button[aria-pressed=true]{background:var(--paper);color:var(--point)}
+.ios-bar .sep{flex:none;width:1px;height:24px;background:var(--line);margin:0 4px}
+.ios-bar .typo-icon{font-size:21px;font-weight:700;letter-spacing:-0.02em;line-height:1}
+.ios-bar .typo-icon.it{font-style:italic;font-family:Georgia,serif;font-weight:600}
+.ios-bar .typo-icon.ul{text-decoration:underline;text-underline-offset:3px}
+.ios-bar .typo-icon.st{text-decoration:line-through}
+/* S-01 작은 창 압축 바 (IMG_3716.jpg 참조): 좌측 3아이콘 필 + 우측 전체화면 원형 버튼 */
+.ios-compact-pill{display:inline-flex;align-items:center;gap:6px;background:var(--kbd-bar);border:1px solid var(--line);border-radius:var(--pill);padding:4px 10px;height:54px;box-shadow:0 3px 10px var(--shadow)}
+.ios-compact-pill button{min-width:54px;min-height:46px;width:54px;height:46px;padding:0;border:0;background:transparent;border-radius:var(--pill);display:inline-flex;align-items:center;justify-content:center;color:var(--ink)}
+.ios-compact-pill button:hover{background:var(--paper);color:var(--point)}
+.ios-expand-circle{min-width:54px;min-height:54px;width:54px;height:54px;padding:0;border:1px solid var(--line);background:var(--kbd-bar);border-radius:var(--pill);display:inline-flex;align-items:center;justify-content:center;color:var(--ink);box-shadow:0 3px 10px var(--shadow)}
+.ios-expand-circle:hover{border-color:var(--point);color:var(--point);background:var(--paper)}
+.ios-kbd{background:var(--kbd-bg);margin:0 -10px;padding:7px 4px 10px;display:grid;gap:6px;user-select:none}
+.ios-kbd-row{display:flex;justify-content:center;gap:4px}
+.ios-kbd span{flex:1;max-width:38px;height:32px;border-radius:6px;background:var(--kbd-key);display:grid;place-items:center;font-size:13px;color:var(--ink);box-shadow:0 1px 0 var(--line)}
+.ios-kbd span.wide{flex:2.6;max-width:none}
+.ios-kbd span.fn{flex:1.4;max-width:54px;background:var(--raised);font-size:12px}
+.ios-kbd span.enter{flex:1.6;max-width:64px;background:var(--point);color:#faf9f6;cursor:pointer;font-weight:700}
+/* 아이콘 크기: 바/도구용 24px, 헤더용 22px, 보조용 18px */
+.ic{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;display:block}
+.ic-lg{width:25px;height:25px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;display:block}
+.ic-sm{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;display:block}
+/* S-05 다이얼로그 & C 채택안: 중심 대칭 Cover-Flow 30% 겹침 스택 (잘림 현상 해결) */
+dialog{position:absolute;inset:auto 0 0;margin:0 auto;width:100%;max-width:430px;max-height:100%;overflow:auto;border:1px solid var(--line);color:var(--ink);background:var(--paper);padding:12px}
 dialog::backdrop{background:var(--scrim)}
-.frame[data-mode=C][data-kind=sheet]{min-height:600px}
+.frame[data-mode=C][data-kind=sheet]{min-height:640px}
 .frame[data-staged=true] .overlay{background:var(--scrim);position:absolute;inset:0;pointer-events:none}
 .sheet-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
 .sheet label:not(.upload){display:grid;gap:4px;margin:8px 0;font-size:14px}
-.sheet label input{width:100%;padding:8px 12px;background:var(--bg)}
+.sheet label input{width:100%;padding:8px 12px;background:var(--bg);border-radius:0}
 .covers{padding:4px 2px 8px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));justify-items:start;gap:6px}
 .swatch{aspect-ratio:3/4;width:min(100%,48px);min-width:0;border-radius:0;padding:0;border:1px solid var(--line);display:grid;place-items:center}
 .swatch span{background:var(--paper);padding:1px 4px;font-size:13px}
 .swatch[aria-pressed=true]{outline:2px solid var(--point);outline-offset:-2px}
-.covers.rail{display:flex}.rail .swatch{flex:0 0 48px}
-.preview-cover{width:90px;margin:4px auto 8px;aspect-ratio:3/4;background-size:cover;background-position:center}
+.covers.rail{display:flex;overflow-x:auto}.rail .swatch{flex:0 0 48px}
+/* S-05 C 채택: 중심 기준 대칭 z-index + 30% 겹침(-21px / 폭 70px) */
+.preview-stage{display:flex;flex-direction:column;align-items:center;padding:8px 0 4px}
+.preview-cover{width:112px;aspect-ratio:3/4;background-size:cover;background-position:center;box-shadow:0 8px 18px var(--shadow);display:flex;align-items:flex-end;justify-content:flex-end;padding:10px 6px;border:1px solid var(--line);animation:coverPop .24s cubic-bezier(.22,1,.36,1)}
+.preview-cover b{display:block;writing-mode:vertical-rl;background:var(--paper);padding:5px 3px;font-size:12px}
+@keyframes coverPop{0%{opacity:.55;transform:translateY(10px) scale(.94)}100%{opacity:1;transform:translateY(0) scale(1)}}
+.cover-stack{display:flex;align-items:center;overflow-x:auto;scrollbar-width:thin;padding:22px 36px 16px;margin:4px 0 8px}
+.cover-stack .stack-card{flex:0 0 70px;width:70px;aspect-ratio:3/4;margin-left:-21px;border-radius:0;padding:6px 4px;border:1px solid var(--line);box-shadow:0 4px 10px var(--shadow);display:flex;align-items:flex-end;justify-content:flex-end;position:relative;transform-origin:center bottom;transition:transform .28s cubic-bezier(.22,1,.36,1),box-shadow .28s ease,opacity .25s ease,border-color .2s ease}
+.cover-stack .stack-card:first-child{margin-left:0}
+.cover-stack .stack-card span{background:var(--paper);padding:2px 5px;font-size:11px;font-weight:700}
+.cover-stack .stack-card[aria-pressed=true]{transform:translateY(-8px) scale(1.1);border:2px solid var(--point);box-shadow:0 12px 22px var(--shadow)}
 .sheet-actions{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:8px}
 .sheet-actions .primary{margin-left:auto}
-.wide{overflow-x:auto} table{border-collapse:collapse;width:100%;min-width:700px;background:var(--paper);font-size:14px}
+.wide{overflow-x:auto} table{border-collapse:collapse;width:100%;min-width:740px;background:var(--paper);font-size:14px}
 td,th{text-align:left;vertical-align:top;padding:10px;border:1px solid var(--line)}
 .state button[aria-pressed=true]{border-color:var(--point);font-weight:700}
 .demo-grid{display:grid;grid-template-columns:1fr 1fr;align-items:start;gap:16px}
@@ -102,31 +157,31 @@ td,th{text-align:left;vertical-align:top;padding:10px;border:1px solid var(--lin
 </head>
 <body>
 <header class="page-head">
-<small>dontcleanmydesk / 웹 수집 및 노트</small>
-<h1>WP-2 화면 시안</h1>
-<nav aria-label="시안 탐색"><a href="#el-home">S-01 홈</a><a href="#el-editor">S-02 에디터</a><a href="#el-sheet">S-05 노트 시트</a><a href="#fullflow">이어서 사용</a><a href="#except">상태</a><a href="#spec">명세</a><button type="button" id="theme" aria-pressed="false" class="compact">다크 모드</button></nav>
-<p class="muted">각 후보의 버튼을 눌러 다음 화면을 확인하세요. 입력과 파일 선택은 시안 안에서만 적용됩니다.</p>
+<small>dontcleanmydesk / 웹 수집 및 노트 · 모바일앱 일반 UI/UX 기반 시안</small>
+<h1>WP-2 화면 시안 (2차 수정안 반영)</h1>
+<nav aria-label="시안 탐색"><a href="#el-home">S-01 홈</a><a href="#el-editor">S-02 에디터</a><a href="#el-sheet">S-05 노트 시트</a><a href="#fullflow">채택안 이어서 사용</a><a href="#except">상태</a><a href="#spec">명세</a><button type="button" id="theme" aria-pressed="false" class="compact">다크 모드</button></nav>
+<p class="muted">S-01 작은 입력창(IMG_3716 압축 바 + Enter 완료 + 전체화면 확장 버튼), S-02 큰 아이콘 가로 스와이프 바(필 제거된 헤더 아이콘), S-05 중심 대칭 Cover-Flow 30% 겹침 스택을 반영했습니다.</p>
 </header>
 <main>
-<section class="element" id="el-home" data-chosen="">
-<h2>S-01 · 노트 표지를 탭하면</h2>
-<p>책장 아래는 최신 메모 목록입니다. 태그를 눌러도 위쪽 표지와 순서는 유지됩니다.</p>
+<section class="element" id="el-home" data-chosen="B">
+<h2>S-01 · 노트 선택 & 빠른 입력</h2>
+<p>채택안 B 수정: 사각형 박스 클릭 시 <strong>IMG_3716 압축 도구 바</strong>(체크리스트·첨부·마크업 + 우측 전체화면 버튼)가 큰 아이콘으로 뜨며, <strong>Enter로 즉시 저장</strong>(V 버튼 제거). 입력창 우측 상단 확장 버튼 또는 키보드 우측 버튼으로 전체화면(S-02, 개행 지원)으로 이동합니다.</p>
 <div class="controls"></div><div class="cands"></div>
 </section>
-<section class="element" id="el-editor" data-chosen="">
-<h2>S-02 · 종이 아래 도구 배치</h2>
-<p>작성·편집 화면을 공유합니다. 제목과 본문은 자동 저장되고, 페이지 번호와 그리기 펜은 생략합니다.</p>
+<section class="element" id="el-editor" data-chosen="A">
+<h2>S-02 · 에디터 & 키보드 상단 가로 스와이프 바</h2>
+<p>채택안 A 수정: 불필요한 설명 줄 제거, <strong>화면 폭에 맞춘 큰 아이콘(25px · 버튼 66px)</strong>으로 3구간 가로 스와이프(마우스 휠/드래그 지원). 우측 상단 공유·<code>⋯</code> 버튼의 감싼 필을 제거해 아이콘만 깔끔하게 배치했습니다.</p>
 <div class="controls"></div><div class="cands"></div>
 </section>
-<section class="element" id="el-sheet" data-chosen="">
+<section class="element" id="el-sheet" data-chosen="C">
 <h2>S-05 · 표지를 고르는 방식</h2>
-<p>이름만 입력해도 노트를 만들 수 있습니다. 시기 설명과 표지는 선택 항목입니다.</p>
+<p>채택안 C 수정: <strong>중심 대칭 Cover-Flow 30% 겹침 스택</strong>(Apple Books·밀리의서재·리디 커버플로우 참조). 선택한 표지를 최상단 중심으로 좌우 표지가 바깥쪽으로 계단식 원근감을 가지며 비켜주어, 3번 이후 왼쪽 표지가 잘려 보이는 문제를 해결했습니다.</p>
 <div class="controls"></div><div class="cands"></div>
 </section>
 <section id="fullflow">
-<h2>추천안 이어서 사용</h2>
-<p>새 노트 만들기 → 표지 탭 → 노트 안에서 메모 저장. 메모를 누르면 S-02가 열립니다.</p>
-<div class="demo-grid"><div id="flow"></div><div><button type="button" id="reset-flow">처음부터 다시</button><p class="message muted">전체 흐름을 보여 주기 위해 WP-2-2 첨부 및 WP-2-3 편집·태그까지 연결했습니다. WP-2-1의 메모 저장은 텍스트 빠른 작성입니다.</p></div></div>
+<h2>채택안 이어서 사용 (S-01 B → S-05 C → S-02 A)</h2>
+<p><code>+</code>로 새 노트(S-05 C) → 표지 탭(필터/재탭 해제) → 사각형 입력 박스 클릭(압축 바 · Enter 저장 / 확장 아이콘으로 S-02 전체화면 이동).</p>
+<div class="demo-grid"><div id="flow"></div><div><button type="button" id="reset-flow">처음부터 다시</button><p class="message muted">채택된 세 화면을 하나로 연결했습니다. S-01 사각형 입력 박스를 클릭해 압축 바에서 Enter 저장과 전체화면 이동을 모두 테스트해 보세요.</p></div></div>
 </section>
 <section id="except">
 <h2>빈 화면과 실패 상태</h2>
@@ -135,32 +190,60 @@ td,th{text-align:left;vertical-align:top;padding:10px;border:1px solid var(--lin
 <section id="spec">
 <h2>명세</h2>
 <div class="wide"><table>
-<thead><tr><th>항목</th><th>추천 / 채택</th><th>차선 / 나머지</th><th>값 · 사용자 흐름</th><th>상태</th></tr></thead>
+<thead><tr><th>항목</th><th>채택안 (출처 포함)</th><th>차선 / 나머지</th><th>값 · 사용자 흐름</th><th>상태</th></tr></thead>
 <tbody>
-<tr data-el="el-home"><th>S-01 표지 탭</th><td>A 노트별 목록. 허브에서 선택 노트의 내용과 작성 위치가 분명함</td><td>B 홈 내 필터 / C 읽기 전용 미리보기</td><td>최대 480px. 표지 108×144px. 상단 책장 → 표지 → 선택 노트의 목록 → 작성. WP-4에서 실제 S-03과 좌표 드롭 연결</td><td>결정 전</td></tr>
-<tr data-el="el-editor"><th>S-02 하단 도구</th><td>A 좌우 분리. 첨부와 편집 도구의 위치가 일정함</td><td>B 더보기 메뉴 / C 문서 안 서식</td><td>최대 480px. 도구 ≥44px. 첨부·링크 왼쪽, 서식·태그·이동 오른쪽. 500ms 자동 저장</td><td>결정 전</td></tr>
-<tr data-el="el-sheet"><th>S-05 표지 선택</th><td>A 4×2 격자. 여덟 개를 스크롤 없이 비교</td><td>B 가로 캐러셀 / C 큰 미리보기와 격자</td><td>이름 40자, 시기 설명 80자, 프리셋 8개, 사용자 이미지 3:4</td><td>결정 전</td></tr>
-<tr><th>S-01 곡률</th><td>메모 칸 상단 16px · 썸네일 8px</td><td>공통 규칙대로 모두 0px</td><td>공통 규칙 예외는 S-01 두 요소에만 적용. 비교 영역에서 직각으로 바꿔 볼 수 있음</td><td>결정 전</td></tr>
-<tr><th>공통 화면</th><td>웜 뉴트럴</td><td>다크 모드 제공</td><td>라이트 바탕 #f0eeea, 종이 #faf9f6. 다크 바탕 #1c1c1e, 종이 #262629. 터치 ≥44px, 본문 대비 ≥4.5:1. 표지 패턴은 표지 콘텐츠 예시</td><td>기본값(AI)</td></tr>
-<tr><th>Q-01 · Q-09</th><td>하단은 메모 목록, 태그는 메모에만 적용</td><td>하단을 노트 목록으로 / 표지까지 태그 필터</td><td>표지는 최근 수정순, 메모는 최신 저장순</td><td>결정 전</td></tr>
-<tr><th>Q-02</th><td>펜과 페이지 번호 제외</td><td>펜 또는 페이지 번호 포함</td><td>본문 서식은 굵게·기울임·글머리·번호 목록</td><td>결정 전</td></tr>
-<tr><th>Q-04</th><td>파일과 명시적으로 삽입한 링크 카드 합계 최대 10개</td><td>파일만 10개로 제한 / 링크는 첨부로 분류하지 않음</td><td>본문의 첫 유효 파일 토큰·링크 카드가 유형 결정. URL 단독은 도메인 분류, 일반 문장 속 링크는 텍스트. 파일만 Attachment 행으로 저장. 첫 블록을 제거하거나 옮기면 잠기지 않은 유형과 sourceUrl을 현재 본문으로 다시 계산</td><td>결정 전</td></tr>
-<tr><th>D-01</th><td>기존 저장소 보존 · 기존 자료 메뉴 · 자동 이관 없음</td><td>실제 데이터 이관은 별도 계약으로 실행</td><td>기존 자료 → 레거시 홈(제안 /legacy). /desk·/list·/settings 유지. 신규 WP-2 자료는 별도 저장소</td><td>결정 전</td></tr>
+<tr data-el="el-home"><th>S-01 홈 · 빠른 입력</th><td><strong>B 수정 (채택)</strong> · 홈 내 필터 + 넓은 사각형 입력 박스 + IMG_3716 압축 바 + 전체화면 확장<br><small>출처: iOS 기본 메모앱 압축 도구 바(IMG_3716) UI 기반</small></td><td>A 노트별 목록 / C 읽기 전용 미리보기</td><td>최대 430px. 선택 노트 재탭 또는 <code>내 노트</code> 탭으로 전체 복귀. 입력창 직각 사각형(0px, min-height 86px) + 우측 상단 전체화면 확장 아이콘. 포커스 시 키보드 위 압축 필(체크리스트·첨부·마크업, 아이콘 25px) + 우측 전체화면 원형 버튼. <strong>Enter 즉시 저장</strong>(V 버튼 제거, 개행은 전체화면 S-02에서 지원)</td><td>확정 (2026-11-30)</td></tr>
+<tr data-el="el-editor"><th>S-02 에디터 도구</th><td><strong>A 수정 (채택)</strong> · 큰 아이콘 가로 스와이프 3구간 바 + 아이콘 전용 헤더<br><small>출처: iOS 기본 메모앱 에디터·도구 바(IMG_3713~3715) UI 기반 · <code>docs/references/frame.jpeg</code> 선형 아이콘 톤</small></td><td>B 더보기 메뉴 / C 문서 안 서식</td><td>상단: 좌측 <code>&lt;</code>, 노트명, 우측 공유·<code>⋯</code>(감싼 필 제거, 아이콘만) + 완료 체크 원형. 하단: 화면 폭 꽉 채운 56px 둥근 바, 아이콘 25px·버튼 66px. 3구간 가로 스와이프(① 가가·체크·표·첨부·마크업 ② B·I·U·S·형광펜·링크 ③ 내어쓰기·들여쓰기·위·아래·인용·목록). 500ms 자동 저장</td><td>확정 (2026-11-30)</td></tr>
+<tr data-el="el-sheet"><th>S-05 표지 선택</th><td><strong>C 수정 (채택)</strong> · 큰 3:4 표지 미리보기 + 중심 대칭 Cover-Flow 30% 겹침 스택<br><small>출처: Apple Books·밀리의서재·리디 커버플로우 겹침 표지 스택 UI 기반</small></td><td>A 4×2 격자 / B 가로 캐러셀</td><td>카드 폭 70px·겹침 30%(-21px). 선택 카드를 최상단(<code>z=20</code>)으로 좌우 대칭 <code>z = 20 - |i - selected|</code>, 거리 비례 바깥쪽 이동·살짝 축소(<code>scale</code>)로 어느 번호를 눌러도 왼쪽 표지가 잘리지 않음 + 큰 3:4 미리보기 애니메이션 전환</td><td>확정 (2026-11-30)</td></tr>
+<tr><th>S-01 곡률 (D-04)</th><td>DESIGN.md DR-2 직각(0px) 통일</td><td>메모 칸 16px · 썸네일 8px</td><td>메모 칸·썸네일·사각형 빠른 입력 박스 모두 0px 직각. 키보드 상단 액세서리 바·완료 버튼만 필/원형</td><td>확정 (2026-11-25)</td></tr>
+<tr><th>공통 화면</th><td>웜 뉴트럴</td><td>다크 모드 제공</td><td>라이트 바탕 #f0eeea, 종이 #faf9f6. 다크 바탕 #1c1c1e, 종이 #262629. 터치 ≥44px, 본문 대비 ≥4.5:1. 아이콘은 선형 SVG(1.8px)</td><td>기본값(AI)</td></tr>
+<tr><th>Q-01 · Q-09</th><td>하단은 메모 목록, 태그는 메모에만 적용</td><td>하단을 노트 목록으로 / 표지까지 태그 필터</td><td>표지는 최근 수정순, 메모는 최신 저장순</td><td>확정 (2026-11-25)</td></tr>
+<tr><th>Q-04</th><td>파일과 명시적으로 삽입한 링크 카드 합계 최대 10개</td><td>파일만 10개로 제한</td><td>본문의 첫 유효 파일 토큰·링크 카드가 유형 결정. URL 단독은 도메인 분류. 파일만 Attachment 행으로 저장</td><td>결정 전 (WP-2-3 전)</td></tr>
+<tr><th>D-01 · D-03</th><td>기존 홈 <code>/legacy</code> 보존·자동 이관 없음 / 웹 IndexedDB <code>collage-notes</code></td><td>SQLite WASM / 자동 이관</td><td><code>⋮</code> → 기존 자료. 모바일 expo-sqlite는 WP-7까지 stub</td><td>확정 (2026-11-25)</td></tr>
 </tbody>
 </table></div>
 </section>
 </main>
 <script>
+const SVG = {
+  back: '<svg class="ic" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>',
+  plus: '<svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  moreV: '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.5" fill="currentColor" stroke="none"/></svg>',
+  moreH: '<svg class="ic" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>',
+  share: '<svg class="ic" viewBox="0 0 24 24"><path d="M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7"/></svg>',
+  check: '<svg class="ic" viewBox="0 0 24 24"><path d="M5 13l4.5 4.5L19 7.5"/></svg>',
+  expand: '<svg class="ic-sm" viewBox="0 0 24 24"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg>',
+  compose: '<svg class="ic-lg" viewBox="0 0 24 24"><path d="M11 4H5a2 2 0 00-2 2v13a2 2 0 002 2h13a2 2 0 002-2v-6"/><path d="M18.5 2.5a2.1 2.1 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>',
+  checklist: '<svg class="ic-lg" viewBox="0 0 24 24"><circle cx="6" cy="8" r="2.3"/><path d="M5.1 8l.7.7 1.4-1.4M11.5 8h8.5"/><circle cx="6" cy="16" r="2.3"/><path d="M11.5 16h8.5"/></svg>',
+  table: '<svg class="ic-lg" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="1.8"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 4.5v15M15 4.5v15"/></svg>',
+  clip: '<svg class="ic-lg" viewBox="0 0 24 24"><path d="M21 11.5l-8.8 8.8a5 5 0 01-7.1-7.1l9.2-9.2a3.3 3.3 0 014.7 4.7l-9.2 9.2a1.7 1.7 0 01-2.4-2.4l8.5-8.5"/></svg>',
+  markup: '<svg class="ic-lg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.8"/><path d="M9.2 16.5l2.8-8.8 2.8 8.8M10.1 13.7h3.8"/></svg>',
+  highlight: '<svg class="ic-lg" viewBox="0 0 24 24"><path d="M14.5 4.5l5 5-9.5 9.5H5v-5l9.5-9.5zM12 7l5 5M4 20h16"/></svg>',
+  link: '<svg class="ic-lg" viewBox="0 0 24 24"><path d="M10 13a4.5 4.5 0 006.4 0l2.1-2.1a4.5 4.5 0 00-6.4-6.4L10.8 5.8"/><path d="M14 11a4.5 4.5 0 00-6.4 0l-2.1 2.1a4.5 4.5 0 006.4 6.4l1.3-1.3"/></svg>',
+  outdent: '<svg class="ic-lg" viewBox="0 0 24 24"><path d="M4 6h16M4 10h10M4 14h10M4 18h16M20 10l-3.2 2 3.2 2z"/></svg>',
+  indent: '<svg class="ic-lg" viewBox="0 0 24 24"><path d="M4 6h16M10 10h10M10 14h10M4 18h16M4 10l3.2 2-3.2 2z"/></svg>',
+  moveUp: '<svg class="ic-lg" viewBox="0 0 24 24"><path d="M5 6h14M12 19V9M8 13l4-4 4 4"/></svg>',
+  moveDown: '<svg class="ic-lg" viewBox="0 0 24 24"><path d="M5 18h14M12 5v10M8 11l4 4 4-4"/></svg>',
+  quote: '<svg class="ic-lg" viewBox="0 0 24 24"><path d="M5.5 6v12"/><rect x="10" y="7" width="9.5" height="10" rx="1.6" fill="currentColor" opacity=".35"/></svg>',
+  list: '<svg class="ic-lg" viewBox="0 0 24 24"><circle cx="5.5" cy="7" r="1.4" fill="currentColor" stroke="none"/><path d="M10 7h10"/><circle cx="5.5" cy="12" r="1.4" fill="currentColor" stroke="none"/><path d="M10 12h10"/><circle cx="5.5" cy="17" r="1.4" fill="currentColor" stroke="none"/><path d="M10 17h10"/></svg>',
+  close: '<svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'
+};
 const options = {
-  home: [['노트별 목록','표지를 누르면 해당 노트의 목록으로 이동합니다. 그 화면에서 적으면 선택한 노트에 저장됩니다.','홈에서 전체 메모를 계속 볼 수 있습니다. 이동이 한 번 생깁니다.'],
-    ['홈 안에서 노트 선택','표지를 누르면 하단 메모 목록만 해당 노트로 바뀝니다. 전체 노트로 되돌릴 수 있습니다.','홈 문맥을 유지합니다. 태그와 노트 필터가 겹칩니다.'],
-    ['읽기 전용 미리보기','표지를 누르면 선택한 노트의 메모를 시트로 둘러봅니다. 메모를 누르면 에디터로 이동합니다.','책장을 벗어나지 않습니다. 이 시트에서 바로 작성할 수 없습니다.']],
-  editor: [['첨부와 편집 도구 분리','왼쪽에 첨부·링크, 오른쪽에 서식·태그·이동을 둡니다. 서식을 누르면 네 가지 서식이 열립니다.','각 도구를 한 번에 찾을 수 있습니다. 좁은 폭에서 두 그룹이 가까워집니다.'],
-    ['첨부와 더보기','하단은 첨부·링크와 편집 메뉴로 줄입니다. 편집 메뉴에서 서식·태그·이동을 고릅니다.','종이 아래의 버튼이 줄어듭니다. 자주 쓰는 기능에 한 번 더 눌러야 합니다.'],
-    ['문서 안 서식','서식을 종이 안에서 엽니다. 하단에는 첨부·링크·태그·이동을 둡니다.','편집 위치 가까이에서 서식을 고릅니다. 본문 시작이 아래로 내려갑니다.']],
-  sheet: [['4×2 표지 격자','여덟 표지를 두 줄로 한 번에 봅니다. 원하는 표지를 누르고 노트 만들기를 누릅니다.','비교가 빠릅니다. 큰 표지 보기는 파일 선택 다음에 볼 수 있습니다.'],
-    ['가로 표지 캐러셀','표지를 한 줄에 두고 가로로 밀어 고릅니다. 선택한 표지가 강조됩니다.','시트가 낮습니다. 화면 밖 표지를 보려면 스크롤이 필요합니다.'],
-    ['큰 표지 미리보기','선택한 표지를 3:4 큰 카드로 보여 줍니다. 아래에서 다른 프리셋으로 바꿉니다.','표지 구성을 자세히 봅니다. 시트가 길어집니다.']]
+  home: [
+    ['노트별 목록', '기존 후보 A. 표지를 누르면 해당 노트의 목록 화면으로 이동합니다.', '홈 문맥에서 한 번 이동합니다.', '일반 모바일 리스트 네비게이션 기반', false],
+    ['홈 내 필터 + 사각형 입력 + 압축 도구 바 & 전체화면 확장', '표지 재탭 또는 상단 "내 노트" 탭으로 전체 복귀. 사각형 박스 클릭 시 키보드 위에 IMG_3716 압축 바가 큰 아이콘으로 뜨며 Enter로 즉시 저장됩니다. 확장 아이콘을 누르면 개행·전체 도구가 지원되는 S-02 전체화면으로 이동합니다.', 'V 버튼과 불필요한 요소를 없애고 한 줄 빠른 입력과 전체화면 작성을 자연스럽게 분리했습니다.', '출처: iOS 기본 메모앱 압축 도구 바(IMG_3716) UI 기반', true],
+    ['읽기 전용 미리보기', '기존 후보 C. 표지를 누르면 시트로 메모 목록을 둘러봅니다.', '시트 안에서 바로 작성할 수 없습니다.', '모바일 바텀시트 미리보기 패턴 기반', false]
+  ],
+  editor: [
+    ['iOS 메모앱형 큰 아이콘 가로 스와이프 바', '키보드 위에 화면 폭을 채우는 둥근 바(높이 56px, 아이콘 25px)를 두고 가로 스와이프로 3개 구간 전체를 제공합니다. 상단 공유·더보기는 감싼 필 없이 아이콘만 깔끔하게 배치했습니다.', '실제 모바일 메모앱 비율 그대로 손에 익은 도구 크기와 넓은 본문을 확보합니다.', '출처: iOS 기본 메모앱(IMG_3713~3715) UI 기반 · frame.jpeg 아이콘 톤', true],
+    ['첨부와 더보기', '기존 후보 B. 하단을 첨부·링크와 편집 메뉴로 줄입니다.', '자주 쓰는 서식에 한 번 더 눌러야 합니다.', '모바일 단순 툴바 패턴 기반', false],
+    ['문서 안 서식', '기존 후보 C. 서식을 종이 안에서 엽니다.', '본문 시작 위치가 아래로 내려갑니다.', '블록 에디터 인라인 서식 기반', false]
+  ],
+  sheet: [
+    ['4×2 표지 격자', '기존 후보 A. 여덟 표지를 두 줄로 한 번에 비교합니다.', '큰 표지 미리보기는 별도 확인이 필요합니다.', '일반 그리드 선택기 기반', false],
+    ['가로 표지 캐러셀', '기존 후보 B. 표지를 한 줄에 두고 가로로 밀어 고릅니다.', '선택 시 큰 미리보기 연결이 약합니다.', '일반 가로 스크롤 리스트 기반', false],
+    ['큰 표지 미리보기 + 중심 대칭 Cover-Flow 30% 겹침 스택', '선택한 표지가 최상단 중심에 서고, 양옆 표지가 바깥쪽으로 계단식 원근감을 가지며 30%씩 겹칩니다. 어느 번호를 눌러도 앞쪽 표지가 잘리지 않고 자연스럽게 비켜줍니다.', '3번 이후 왼쪽 표지 잘림을 해결하면서 큰 표지 확인과 스택 손맛을 모두 살립니다.', '출처: Apple Books·밀리의서재·리디 커버플로우 표지 스택 UI 기반', true]
+  ]
 };
 const states = [
   ['empty','빈 메모'],['none','태그 무결과'],['fail','빠른 저장 실패'],['busy','저장 중 · 연타'],['offline','오프라인 · 비로그인'],
@@ -176,7 +259,63 @@ const sampleNotes = [
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const btn = (label, action, extra='') => '<button type="button" data-action="'+action+'" '+extra+'>'+label+'</button>';
 let serial = 0;
-function mount(host, kind, mode='A', state='normal') {
+
+function kbdMarkup(enterLabel='↵') {
+  return '<div class="ios-kbd" aria-hidden="true">'
+    +'<div class="ios-kbd-row"><span>ㅂ</span><span>ㅈ</span><span>ㄷ</span><span>ㄱ</span><span>ㅅ</span><span>ㅛ</span><span>ㅕ</span><span>ㅑ</span><span>ㅐ</span><span>ㅔ</span></div>'
+    +'<div class="ios-kbd-row"><span>ㅁ</span><span>ㄴ</span><span>ㅇ</span><span>ㄹ</span><span>ㅎ</span><span>ㅗ</span><span>ㅓ</span><span>ㅏ</span><span>ㅣ</span></div>'
+    +'<div class="ios-kbd-row"><span class="fn">⇧</span><span>ㅋ</span><span>ㅌ</span><span>ㅊ</span><span>ㅍ</span><span>ㅠ</span><span>ㅜ</span><span>ㅡ</span><span class="fn">⌫</span></div>'
+    +'<div class="ios-kbd-row"><span class="fn">123</span><span class="wide">스페이스</span><span class="enter" data-kbd-enter="1">'+enterLabel+'</span></div>'
+    +'</div>';
+}
+
+/* S-01 B 작은 창 압축 도구 바 (IMG_3716.jpg 참조: 3아이콘 필 + 우측 전체화면 원형 버튼, V 버튼 없음) */
+function iosCompactDockMarkup() {
+  return '<div class="ios-dock">'
+    +'<div class="ios-bar-wrap">'
+    +'<div class="ios-compact-pill" role="toolbar" aria-label="빠른 입력 압축 도구 바">'
+    +btn(SVG.checklist,'ios-tool','data-tool="checklist" aria-label="체크리스트"')
+    +btn(SVG.clip,'ios-tool','data-tool="attach" aria-label="첨부"')
+    +btn(SVG.markup,'ios-tool','data-tool="markup" aria-label="마크업"')
+    +'</div>'
+    +btn(SVG.compose,'expand','class="ios-expand-circle" aria-label="전체화면 입력으로 이동"')
+    +'</div>'
+    +kbdMarkup('완료')
+    +'</div>';
+}
+
+/* S-02 A 전체 가로 스와이프 도구 바 (IMG_3713~3715 참조, 불필요한 안내줄·V 버튼 없음) */
+function iosFullDockMarkup() {
+  return '<div class="ios-dock">'
+    +'<div class="ios-bar-wrap"><div class="ios-bar" role="toolbar" aria-label="에디터 가로 스와이프 도구 바">'
+    /* 1구간: IMG_3713 */
+    +btn('<span class="typo-icon">가가</span>','ios-tool','data-tool="heading" aria-label="텍스트 스타일"')
+    +btn(SVG.checklist,'ios-tool','data-tool="checklist" aria-label="체크리스트"')
+    +btn(SVG.table,'ios-tool','data-tool="table" aria-label="표"')
+    +btn(SVG.clip,'ios-tool','data-tool="attach" aria-label="첨부"')
+    +btn(SVG.markup,'ios-tool','data-tool="markup" aria-label="마크업"')
+    +'<span class="sep" aria-hidden="true"></span>'
+    /* 2구간: IMG_3715 */
+    +btn('<span class="typo-icon">B</span>','ios-tool','data-tool="bold" aria-label="굵게"')
+    +btn('<span class="typo-icon it">I</span>','ios-tool','data-tool="italic" aria-label="기울임"')
+    +btn('<span class="typo-icon ul">U</span>','ios-tool','data-tool="underline" aria-label="밑줄"')
+    +btn('<span class="typo-icon st">S</span>','ios-tool','data-tool="strike" aria-label="취소선"')
+    +btn(SVG.highlight,'ios-tool','data-tool="highlight" aria-label="형광펜"')
+    +btn(SVG.link,'ios-tool','data-tool="link" aria-label="링크"')
+    +'<span class="sep" aria-hidden="true"></span>'
+    /* 3구간: IMG_3714 */
+    +btn(SVG.outdent,'ios-tool','data-tool="outdent" aria-label="내어쓰기"')
+    +btn(SVG.indent,'ios-tool','data-tool="indent" aria-label="들여쓰기"')
+    +btn(SVG.moveUp,'ios-tool','data-tool="move-up" aria-label="위로 이동"')
+    +btn(SVG.moveDown,'ios-tool','data-tool="move-down" aria-label="아래로 이동"')
+    +btn(SVG.quote,'ios-tool','data-tool="quote" aria-label="인용구"')
+    +btn(SVG.list,'ios-tool','data-tool="bullet" aria-label="글머리 목록"')
+    +'</div></div>'
+    +kbdMarkup('↵')
+    +'</div>';
+}
+
+function mount(host, kind, mode='B', state='normal') {
   const frame = document.createElement('div');
   frame.className = 'frame';
   frame.dataset.mode = mode;
@@ -185,67 +324,131 @@ function mount(host, kind, mode='A', state='normal') {
   const id = 'demo-'+(++serial);
   let books = [...sampleBooks], notes = sampleNotes.map(note=>({...note}));
   let defaultBook = '첫 노트';
-  let view = kind === 'flow' ? 'home' : kind, book = '', tag = '전체', draft = '', status = '', title = '', body = '', tools = '', selected = 0, cover = '', formName = '', formPeriod = '', sheetEdit = '';
+  let view = kind === 'flow' ? 'home' : kind;
+  let book = '', tag = '전체', draft = '', status = '', title = '', body = '', tools = '', selected = 3, cover = '', formName = '', formPeriod = '', sheetEdit = '';
+  let quickFocused = false;
   let dialog, timer, activeNote;
-  let rounded = true;
+  const homeMode = kind === 'flow' ? 'B' : mode;
+  const editorMode = kind === 'flow' ? 'A' : mode;
+  const sheetMode = kind === 'flow' ? 'C' : mode;
   if (state === 'empty') {books = ['첫 노트']; notes = [];}
   if (state === 'none') tag = '여행';
-  if (state === 'fail' || state === 'busy') draft = '밤에 다시 읽을 문장';
-  if (state === 'editor-fail' || state === 'attachment' || state === 'attachment-fail' || kind === 'editor') {title = '비 온 뒤의 골목';body = '비가 그친 뒤에 골목을 한 바퀴 걸었다.';}
+  if (state === 'fail' || state === 'busy') {draft = '밤에 다시 읽을 문장'; quickFocused = true;}
+  if (state === 'editor-fail' || state === 'attachment' || state === 'attachment-fail' || kind === 'editor') {title = '스테이지'; body = '비가 그친 뒤에 골목을 한 바퀴 걸었다.';}
   if (state === 'editor-fail') status = '변경 사항을 저장하지 못했어요. 이 화면에 입력이 남아 있어요.';
   if (state === 'attachment-fail') status = '사진을 첨부하지 못했어요. 이미지 한도는 20MB입니다.';
   let hasMedia = kind === 'editor' && state !== 'attachment-fail';
-  if (state === 'delete' || state === 'default') {sheetEdit = state === 'delete' ? '산책의 기록' : '첫 노트';formName = sheetEdit;}
+  if (state === 'delete' || state === 'default') {sheetEdit = state === 'delete' ? '산책의 기록' : '첫 노트'; formName = sheetEdit;}
+
   function noteList(items, emptyText='아직 메모가 없어요. 위에 첫 메모를 적어 보세요.') {
     return '<div class="note-list">'+(items.length ? items.map(n =>
       btn('<span class="thumb" aria-hidden="true">'+n.mark+'</span><span><b>'+esc(n.title)+'</b><small>'+esc(n.book)+'</small></span><small class="date-chip">'+n.date+'</small>', 'note', 'class="note" data-index="'+notes.indexOf(n)+'"')).join('') : '<p class="message muted">'+emptyText+'</p>')+'</div>';
   }
   function quickInput() {
+    if (homeMode === 'B') {
+      return '<form class="quick-box"><textarea aria-label="빠른 작성" placeholder="'+(book ? esc(book)+'에 아이디어를 적거나 붙여넣기 (Enter 저장)' : '아이디어를 적거나 붙여넣기 (Enter 저장)')+'" '+(state==='busy'?'readonly':'')+'>'+esc(draft)+'</textarea>'
+        +btn(SVG.expand,'expand','class="expand-corner" aria-label="전체화면 입력으로 이동" title="전체화면으로 작성"')
+        +'</form>';
+    }
     return '<form class="quick"><input aria-label="빠른 작성" placeholder="아이디어를 적거나 붙여넣기" value="'+esc(draft)+'" '+(state==='busy'?'readonly':'')+'>'+btn('＋','capture','aria-label="첨부"')+btn('↗','expand','aria-label="에디터 열기"')+'</form>';
   }
   function home() {
     const shown = notes.filter(n => (!book || n.book === book) && (tag === '전체' || tag === n.tag));
     const tags = [...new Set(['전체',...notes.map(n=>n.tag).filter(Boolean),...(state==='none'?['여행']:[])])];
-    const shelf = books.map((n,i) => '<div class="book-tile">'+btn('<b>'+esc(n)+'</b>','book','class="book-cover art'+(i%3+1)+'" data-book="'+i+'"'+(mode==='B'?' aria-pressed="'+(book===n)+'"':''))+btn('⋯','edit-book','class="edit-cover" data-book="'+i+'" aria-label="'+esc(n)+' 편집"')+'</div>').join('');
-    return '<div class="bar"><h3>내 노트</h3>'+btn('＋','new-book','aria-label="새 노트"')+btn('⋮','home-menu','aria-label="홈 메뉴"')+'</div>'
+    const shelf = books.map((n,i) => '<div class="book-tile">'+btn('<b>'+esc(n)+'</b>','book','class="book-cover art'+(i%3+1)+'" data-book="'+i+'"'+(homeMode==='B'?' aria-pressed="'+(book===n)+'"':''))+btn(SVG.moreH,'edit-book','class="edit-cover" data-book="'+i+'" aria-label="'+esc(n)+' 편집"')+'</div>').join('');
+    const titleEl = homeMode === 'B'
+      ? btn('내 노트'+(book ? '<small>· '+esc(book)+'</small>' : ''), 'all-books', 'class="title-btn'+(book?' is-filtered':'')+'" aria-label="내 노트 전체 보기"')
+      : '<h3>내 노트</h3>';
+    return '<div class="bar">'+titleEl+btn(SVG.plus,'new-book','aria-label="새 노트"')+btn(SVG.moreV,'home-menu','aria-label="홈 메뉴"')+'</div>'
       +(tools==='home-menu'?'<div class="tray">'+btn('기존 자료','legacy','class="compact"')+'</div>':'')
       +'<div class="shelf" aria-label="최근 수정한 노트">'+shelf+'</div><div class="memo">'
-      +quickInput()+(book?'<div class="row"><b>'+esc(book)+'</b>'+btn('전체 노트','all-books','class="compact"')+'</div>':'')
+      +quickInput()
+      +(homeMode!=='B'&&book?'<div class="row"><b>'+esc(book)+'</b>'+btn('전체 노트','all-books','class="compact"')+'</div>':'')
       +'<div class="tabs" aria-label="태그">'+tags.map(t=>btn(esc(t),'tag','data-tag="'+esc(t)+'" aria-pressed="'+(tag===t)+'"')).join('')+'</div>'
       +(state==='fail'?'<p class="message error" role="alert">저장하지 못했어요. 입력을 유지했어요. '+btn('다시 시도','retry','class="compact"')+'</p>':state==='busy'?'<p class="message" role="status">저장 중…</p>':state==='offline'?'<p class="message muted">오프라인 · 이 기기에 저장됩니다.</p>':'')
       +'<p class="message" data-status role="status">'+esc(status)+'</p>'
-      +noteList(shown,tag==='전체'?'아직 메모가 없어요. 위에 첫 메모를 적어 보세요.':'이 태그의 메모가 없습니다')+'</div>';
+      +noteList(shown,tag==='전체'?'아직 메모가 없어요. 위에 첫 메모를 적어 보세요.':'이 태그의 메모가 없습니다')+'</div>'
+      +(homeMode==='B' && quickFocused ? iosCompactDockMarkup() : '');
   }
   function bookList() {
-    return '<div class="bar">'+btn('←','back','aria-label="홈으로"')+'<h3>'+esc(book)+'</h3>'+btn('⋯','edit-book','data-book="'+books.indexOf(book)+'" aria-label="노트 편집"')+'</div><div class="memo">'+quickInput()+'<p class="message" data-status role="status">'+esc(status)+'</p>'+noteList(notes.filter(n=>n.book===book))+'</div>';
+    return '<div class="bar">'+btn(SVG.back,'back','aria-label="홈으로"')+'<h3>'+esc(book)+'</h3>'+btn(SVG.moreH,'edit-book','data-book="'+books.indexOf(book)+'" aria-label="노트 편집"')+'</div><div class="memo">'+quickInput()+'<p class="message" data-status role="status">'+esc(status)+'</p>'+noteList(notes.filter(n=>n.book===book))+'</div>';
   }
   function formatTools() {
     return '<div class="row" aria-label="서식">'+['굵게','기울임','글머리','번호 목록'].map(n=>btn(n,'format','class="compact" data-format="'+n+'"')).join('')+'</div>';
   }
   function editor() {
+    if (editorMode === 'A') {
+      return '<div class="bar">'
+        +btn(SVG.back,'back','aria-label="에디터에서 나가기"')
+        +btn(esc(book||'첫 노트'),'tools','class="book-name" data-tool="move"')
+        +btn(SVG.share,'tools','data-tool="share" aria-label="공유"')
+        +btn(SVG.moreH,'tools','data-tool="editor-menu" aria-label="메모 메뉴"')
+        +btn(SVG.check,'back','class="done-btn" aria-label="완료"')
+        +'</div>'
+        +(tools==='editor-menu'?'<div class="tray"><div class="row">'+btn('노트 이동','tools','class="compact" data-tool="move"')+btn('태그 추가','tools','class="compact" data-tool="tag"')+btn('메모 삭제','remove-note','class="compact"')+'</div></div>':'')
+        +(tools==='move'?'<div class="tray"><div class="row">'+books.map((n,i)=>btn(esc(n),'move','class="compact" data-book="'+i+'"')).join('')+'</div></div>':'')
+        +(tools==='tag'?'<div class="tray"><input aria-label="새 태그" placeholder="새 태그 입력" maxlength="20"></div>':'')
+        +(tools==='share'?'<div class="tray"><small class="muted">공유 시트는 제품에서 OS 공유/링크 복사로 연결됩니다.</small></div>':'')
+        +'<div class="paper"><div class="date-line"><small>2026년 11월 30일</small><small>월요일</small></div>'
+        +'<input class="paper-title" aria-label="제목" placeholder="제목" maxlength="120" value="'+esc(title)+'">'
+        +'<textarea aria-label="본문" placeholder="내용을 적어 보세요 (Enter로 개행)" rows="4">'+esc(body)+'</textarea>'
+        +(hasMedia?'<div class="media"><b>산책길에서 들은 음악</b><small>오디오 파일'+(state==='attachment'?' · 첫 첨부 → 음악 유형':'')+'</small>'+btn('▷ 재생','play')+'</div><div class="media"><b>골목의 오후</b><small>youtu.be · 링크 카드</small>'+btn('외부 링크 열기 ↗','external')+'</div>':'')
+        +'<div class="row">'+(hasMedia?'<small>#산책</small>':'')+btn('+ 태그','tools','class="compact" data-tool="tag"')+'</div>'
+        +'<p class="message '+((state==='editor-fail'||state==='attachment-fail')?'error':'muted')+'" data-status role="status">'+esc(status)+'</p></div>'
+        +iosFullDockMarkup();
+    }
     const format = btn('서식','tools','class="compact" data-tool="format" aria-expanded="'+(tools==='format')+'"');
     const tags = btn('태그','tools','class="compact" data-tool="tag"');
     const move = btn('이동','tools','class="compact" data-tool="move"');
-    return '<div class="bar">'+btn('←','back','aria-label="에디터에서 나가기"')+btn(esc(book||'첫 노트'),'tools','class="book-name" data-tool="move"')+btn('⋮','tools','data-tool="editor-menu" aria-label="메모 메뉴"')+'</div>'
+    return '<div class="bar">'+btn(SVG.back,'back','aria-label="에디터에서 나가기"')+btn(esc(book||'첫 노트'),'tools','class="book-name" data-tool="move"')+btn(SVG.moreV,'tools','data-tool="editor-menu" aria-label="메모 메뉴"')+'</div>'
       +(tools==='editor-menu'?'<div class="tray">'+btn('메모 삭제','remove-note','class="compact"')+'</div>':'')
-      +'<div class="paper"><div class="date-line"><small>2026년 11월 24일</small><small>화요일</small></div>'
+      +'<div class="paper"><div class="date-line"><small>2026년 11월 30일</small><small>월요일</small></div>'
       +'<input class="paper-title" aria-label="제목" placeholder="제목" maxlength="120" value="'+esc(title)+'">'
-      +(mode==='C'?format+(tools==='format'?formatTools():''):'')
+      +(editorMode==='C'?format+(tools==='format'?formatTools():''):'')
       +'<textarea aria-label="본문" placeholder="내용을 적어 보세요" rows="4">'+esc(body)+'</textarea>'
-      +(hasMedia?'<div class="media"><b>산책길에서 들은 음악</b><small>오디오 파일'+(state==='attachment'?' · 첫 첨부 → 음악 유형':'')+'</small>'+btn('▷ 재생','play')+'</div><div class="media"><b>골목의 오후</b><small>youtu.be · 링크 카드</small>'+btn('외부 링크 열기 ↗','external')+'</div>':'')
-      +'<div class="row">'+(hasMedia?'<small>#산책</small>':'')+btn('+ 태그','tools','class="compact" data-tool="tag"')+'</div>'
+      +(hasMedia?'<div class="media"><b>산책길에서 들은 음악</b><small>오디오 파일</small>'+btn('▷ 재생','play')+'</div>':'')
+      +'<div class="row">'+btn('+ 태그','tools','class="compact" data-tool="tag"')+'</div>'
       +'<p class="message '+((state==='editor-fail'||state==='attachment-fail')?'error':'muted')+'" data-status role="status">'+esc(status)+'</p></div>'
       +'<div class="toolbar split"><div class="row">'+btn('첨부','tools','class="compact" data-tool="attach"')+btn('링크','tools','class="compact" data-tool="link"')+'</div><div class="row">'
-      +(mode==='B'?btn('편집 도구','tools','class="compact" data-tool="more"'):(mode==='A'?format:'')+tags+move)+'</div></div>'
-      +'<div class="tray">'+(tools==='more'?'<div class="row">'+format+tags+move+'</div>':tools==='format'&&mode!=='C'?formatTools():tools==='move'?'<div class="row">'+books.map((n,i)=>btn(esc(n),'move','class="compact" data-book="'+i+'"')).join('')+'</div>':tools==='tag'?'<input aria-label="새 태그" placeholder="새 태그" maxlength="20">':tools==='attach'?btn('예시 파일 첨부','media','class="compact"'):tools==='link'?'<div class="row"><input aria-label="링크 URL" type="url" placeholder="https://…">'+btn('링크 카드 추가','media','class="compact"')+'</div>':'')+'</div>';
+      +(editorMode==='B'?btn('편집 도구','tools','class="compact" data-tool="more"'):tags+move)+'</div></div>'
+      +'<div class="tray">'+(tools==='more'?'<div class="row">'+format+tags+move+'</div>':tools==='format'&&editorMode!=='C'?formatTools():tools==='move'?'<div class="row">'+books.map((n,i)=>btn(esc(n),'move','class="compact" data-book="'+i+'"')).join('')+'</div>':tools==='tag'?'<input aria-label="새 태그" placeholder="새 태그" maxlength="20">':tools==='attach'?btn('예시 파일 첨부','media','class="compact"'):tools==='link'?'<div class="row"><input aria-label="링크 URL" type="url" placeholder="https://…">'+btn('링크 카드 추가','media','class="compact"')+'</div>':'')+'</div>';
   }
   function sheetContent() {
-    const swatches = Array.from({length:8},(_,i) => btn('<span>'+(i+1)+'</span>','preset','class="swatch art'+(i+1)+'" data-cover="'+(i+1)+'" aria-label="기본 표지 '+(i+1)+'" aria-pressed="'+(selected===i+1)+'"')).join('');
-    return '<div class="sheet"><div class="sheet-head"><h3 id="'+id+'-title">'+(sheetEdit?'노트 편집':'새 노트')+'</h3>'+btn('×','close','aria-label="시트 닫기"')+'</div>'
+    const activeIdx = selected || 1;
+    let coverPicker = '';
+    if (sheetMode === 'C') {
+      /* 중심 대칭 Cover-Flow 30% 겹침 스택: 선택 카드가 z=20 최상단, 양옆으로 갈수록 z 감소·바깥쪽으로 살짝 비킴 */
+      const stackCards = Array.from({length:8}, (_, i) => {
+        const idx = i + 1;
+        const dist = idx - activeIdx;
+        const absDist = Math.abs(dist);
+        const isSel = activeIdx === idx && !cover;
+        const z = 20 - absDist;
+        let style = 'z-index:'+z+';';
+        if (!isSel && !cover) {
+          const shiftX = dist < 0 ? (-10 - Math.min(absDist - 1, 2) * 3) : (10 + Math.min(absDist - 1, 2) * 3);
+          const scale = Math.max(0.86, 1 - absDist * 0.045);
+          const rot = dist < 0 ? -Math.min(absDist * 1.5, 4) : Math.min(absDist * 1.5, 4);
+          const opacity = Math.max(0.74, 1 - absDist * 0.07);
+          style += 'transform:translateX('+shiftX+'px) scale('+scale.toFixed(3)+') rotate('+rot.toFixed(1)+'deg);opacity:'+opacity.toFixed(2)+';';
+        }
+        return btn('<span>'+idx+'</span>', 'preset',
+          'class="stack-card book-cover art'+idx+'" style="'+style+'" data-cover="'+idx+'" aria-label="기본 표지 '+idx+'" aria-pressed="'+isSel+'"');
+      }).join('');
+      coverPicker = '<div class="preview-stage">'
+        +'<div class="preview-cover book-cover art'+activeIdx+'" aria-label="선택한 3:4 큰 표지 미리보기"><b>'+esc(formName || '새 노트')+'</b></div>'
+        +'</div>'
+        +'<div class="cover-stack" role="group" aria-label="표지 스택 선택">'+stackCards+'</div>';
+    } else {
+      const swatches = Array.from({length:8},(_,i) => btn('<span>'+(i+1)+'</span>','preset','class="swatch art'+(i+1)+'" data-cover="'+(i+1)+'" aria-label="기본 표지 '+(i+1)+'" aria-pressed="'+(selected===i+1)+'"')).join('');
+      coverPicker = (cover?'<div class="preview-stage"><div class="preview-cover book-cover art'+activeIdx+'" aria-label="선택한 3:4 표지"></div></div>':'')
+        +'<div class="covers '+(sheetMode==='B'?'rail':'')+'">'+swatches+'</div>';
+    }
+    return '<div class="sheet"><div class="sheet-head"><h3 id="'+id+'-title">'+(sheetEdit?'노트 편집':'새 노트')+'</h3>'+btn(SVG.close,'close','aria-label="시트 닫기"')+'</div>'
       +'<label>이름<input data-field="name" required maxlength="40" placeholder="예: 산책의 기록" value="'+esc(formName)+'"></label>'
       +'<label><span>시기 설명 <small>(선택)</small></span><input data-field="period" maxlength="80" placeholder="예: 11월의 산책" value="'+esc(formPeriod)+'"></label>'
-      +'<p>표지</p>'+(mode==='C'||cover?'<div class="preview-cover book-cover art'+(selected||1)+'" aria-label="선택한 3:4 표지"></div>':'')
-      +'<div class="covers '+(mode==='B'?'rail':'')+'">'+swatches+'</div>'
+      +'<p>표지</p>'
+      +coverPicker
       +btn('이미지 선택','upload','class="compact"')+'<input hidden type="file" accept="image/*" aria-label="표지 이미지">'
       +'<p class="message error" data-sheet-error role="alert">'+(state==='sheet-fail'?'노트를 저장하지 못했어요. 이름과 표지를 유지했어요.':'')+'</p>'
       +'<div class="sheet-actions">'+(sheetEdit&&sheetEdit!==defaultBook?btn('노트 삭제','delete','class="compact"'):'')+btn(sheetEdit?'변경 저장':'노트 만들기','save-book','class="primary"')+'</div></div>';
@@ -270,33 +473,67 @@ function mount(host, kind, mode='A', state='normal') {
     }
     if (cover && dialog.querySelector('.preview-cover')) dialog.querySelector('.preview-cover').style.backgroundImage = 'url('+cover+')';
   }
+  function wireHorizontalSwipe(bar) {
+    if (!bar) return;
+    bar.addEventListener('wheel', e => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        bar.scrollLeft += e.deltaY;
+      }
+    }, {passive: false});
+    let down = false, startX = 0, startLeft = 0;
+    bar.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse') { down = true; startX = e.clientX; startLeft = bar.scrollLeft; }
+    });
+    bar.addEventListener('pointermove', e => {
+      if (!down) return;
+      const dx = e.clientX - startX;
+      if (Math.abs(dx) > 4) bar.scrollLeft = startLeft - dx;
+    });
+    const end = () => { down = false; };
+    bar.addEventListener('pointerup', end);
+    bar.addEventListener('pointercancel', end);
+    bar.addEventListener('pointerleave', end);
+  }
   function render() {
-    frame.classList.toggle('square',!rounded);
     delete frame.dataset.staged;
     frame.innerHTML = view==='editor'?editor():view==='book'?bookList():home();
     if (kind==='sheet' || ['sheet','preview','confirm'].includes(view)) frame.insertAdjacentHTML('beforeend','<div class="overlay"></div>');
     if (view==='sheet') showDialog(sheetContent(),kind!=='sheet');
-    if (view==='preview') showDialog('<div class="sheet-head"><h3 id="'+id+'-title">'+esc(book)+'</h3>'+btn('×','close','aria-label="미리보기 닫기"')+'</div>'+noteList(notes.filter(n=>n.book===book),'이 노트에는 아직 메모가 없습니다.'),true);
-    if (view==='confirm') showDialog('<div class="sheet-head"><h3 id="'+id+'-title">이 노트를 삭제할까요?</h3>'+btn('×','close','aria-label="삭제 취소"')+'</div><p class="message">이 노트에 있는 메모를 어떻게 할까요?</p><div class="row">'+btn('조각을 기본 노트로 옮기기','delete-move','class="compact"')+btn('함께 삭제','delete-all','class="compact"')+'</div>',kind!=='sheet');
+    if (view==='preview') showDialog('<div class="sheet-head"><h3 id="'+id+'-title">'+esc(book)+'</h3>'+btn(SVG.close,'close','aria-label="미리보기 닫기"')+'</div>'+noteList(notes.filter(n=>n.book===book),'이 노트에는 아직 메모가 없습니다.'),true);
+    if (view==='confirm') showDialog('<div class="sheet-head"><h3 id="'+id+'-title">이 노트를 삭제할까요?</h3>'+btn(SVG.close,'close','aria-label="삭제 취소"')+'</div><p class="message">이 노트에 있는 메모를 어떻게 할까요?</p><div class="row">'+btn('조각을 기본 노트로 옮기기','delete-move','class="compact"')+btn('함께 삭제','delete-all','class="compact"')+'</div>',kind!=='sheet');
+    wireHorizontalSwipe(frame.querySelector('.ios-bar'));
   }
   let returnFocus, returnView = 'home';
-  function setView(next){view=next;tools='';status='';render();}
-  function openSheet(name=''){returnView=view;sheetEdit=name;formName=name;formPeriod='';selected=0;cover='';setView('sheet');}
+  function setView(next){view=next;tools='';status='';if(next!=='home')quickFocused=false;render();}
+  function openSheet(name=''){returnView=view;sheetEdit=name;formName=name;formPeriod='';selected=3;cover='';setView('sheet');}
   function closeSheet(){
-    if(kind==='sheet'){setView('home');frame.querySelector('[data-action="new-book"]').focus();return;}
+    if(kind==='sheet'){setView('home');frame.querySelector('[data-action="new-book"]')?.focus();return;}
     if(view==='preview') book='';
     setView(view==='preview'?'home':returnView);
     if(returnFocus) frame.querySelector(returnFocus)?.focus();
   }
   function saveQuick() {
-    const input = frame.querySelector('.quick input');
+    const input = frame.querySelector('.quick input, .quick-box textarea');
     if (!input || !input.value.trim() || state==='busy') return;
     if(state==='fail'){input.focus();return;}
-    notes.unshift({title:input.value.trim(),book:book||defaultBook,date:'11.24',tag:'',mark:'Aa'});
-    draft=''; status='이 기기에 저장했어요.';render();frame.querySelector('.quick input').focus();
+    notes.unshift({title:input.value.trim().split('\n')[0],book:book||defaultBook,date:'11.30',tag:'',mark:'Aa'});
+    draft=''; quickFocused=false; status='이 기기에 저장했어요.'; render();
   }
+  frame.addEventListener('focusin', e => {
+    if (view === 'home' && homeMode === 'B' && e.target.matches('.quick-box textarea') && !quickFocused) {
+      quickFocused = true;
+      render();
+      const ta = frame.querySelector('.quick-box textarea');
+      if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+    }
+  });
   frame.addEventListener('submit',e=>{e.preventDefault();saveQuick();});
-  frame.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.isComposing||e.keyCode===229))e.preventDefault();});
+  frame.addEventListener('keydown',e=>{
+    if(e.key==='Enter'&&(e.isComposing||e.keyCode===229))e.preventDefault();
+    /* S-01 작은 입력창: Enter로 즉시 저장 (개행은 S-02 전체화면에서 지원) */
+    if(e.key==='Enter'&&e.target.matches('.quick-box textarea')){e.preventDefault();saveQuick();}
+  });
   frame.addEventListener('cancel',e=>{e.preventDefault();closeSheet();},true);
   frame.addEventListener('change',e=>{
     if(e.target.type!=='file'||!e.target.files.length)return;
@@ -305,8 +542,12 @@ function mount(host, kind, mode='A', state='normal') {
     reader.readAsDataURL(e.target.files[0]);
   });
   frame.addEventListener('input',e=>{
-    if(e.target.closest('.quick'))draft=e.target.value;
-    if(e.target.dataset.field==='name')formName=e.target.value;
+    if(e.target.closest('.quick, .quick-box'))draft=e.target.value;
+    if(e.target.dataset.field==='name'){
+      formName=e.target.value;
+      const pb=frame.querySelector('.preview-cover b');
+      if(pb) pb.textContent=formName||'새 노트';
+    }
     if(e.target.dataset.field==='period')formPeriod=e.target.value;
     if(view!=='editor'||!e.target.matches('textarea,.paper-title'))return;
     if(e.target.matches('textarea'))body=e.target.value;else title=e.target.value;
@@ -317,6 +558,14 @@ function mount(host, kind, mode='A', state='normal') {
     timer=setTimeout(()=>{line.textContent='이 기기에 저장했어요.';},500);
   });
   frame.addEventListener('click',e=>{
+    if (e.target.matches('[data-kbd-enter]')) {
+      if (view === 'home') saveQuick();
+      else {
+        const ta = frame.querySelector('.paper textarea');
+        if (ta) { ta.setRangeText('\n', ta.selectionStart, ta.selectionEnd, 'end'); ta.dispatchEvent(new Event('input', {bubbles: true})); ta.focus(); }
+      }
+      return;
+    }
     const control=e.target.closest('button[data-action]');
     if(!control)return;
     const {action,...data}=control.dataset;
@@ -324,13 +573,39 @@ function mount(host, kind, mode='A', state='normal') {
       case 'back':
         clearTimeout(timer);
         if(view==='editor'&&activeNote&&state!=='editor-fail')activeNote.title=title.trim()||body.trim().split('\n')[0]||activeNote.title;
-        if(view==='editor'&&book&&mode==='A')setView('book');else {book='';setView(kind==='editor'?'editor':'home');}
+        if(view==='editor'&&book&&homeMode==='A')setView('book');else {if(homeMode!=='B')book='';setView(kind==='editor'?'editor':'home');}
         break;
-      case 'book':
-        book=books[Number(data.book)];tag='전체';returnFocus='[data-action="book"][data-book="'+data.book+'"]';
-        if(mode==='B')render();else setView(mode==='C'?'preview':'book');
+      case 'book': {
+        const picked = books[Number(data.book)];
+        tag='전체'; returnFocus='[data-action="book"][data-book="'+data.book+'"]';
+        if(homeMode==='B'){
+          book = (book === picked) ? '' : picked;
+          render();
+        } else {
+          book = picked;
+          setView(homeMode==='C'?'preview':'book');
+        }
         break;
+      }
       case 'all-books': book='';tag='전체';render();break;
+      case 'ios-tool': {
+        const ta = frame.querySelector('.quick-box textarea, .paper textarea');
+        const map = {
+          heading: '## 제목\n', checklist: '- [ ] 할 일\n', table: '| 열1 | 열2 |\n| --- | --- |\n',
+          bold: '**굵게**', italic: '*기울임*', underline: '__밑줄__', strike: '~~취소선~~',
+          highlight: '==강조==', link: 'https://example.com', outdent: '', indent: '  ',
+          quote: '> 인용문\n', bullet: '- 항목\n'
+        };
+        if (data.tool === 'attach') { hasMedia = true; status = '파일 첨부 시트를 엽니다 (예시 첨부됨).'; render(); break; }
+        if (data.tool === 'markup') { status = '마크업 도구는 추후 단계에서 필요 시 확장합니다.'; const l=frame.querySelector('[data-status]'); if(l)l.textContent=status; break; }
+        if (data.tool === 'move-up' || data.tool === 'move-down') { status = data.tool==='move-up'?'현재 줄을 위로 이동합니다.':'현재 줄을 아래로 이동합니다.'; const l=frame.querySelector('[data-status]'); if(l)l.textContent=status; break; }
+        if (ta && map[data.tool] !== undefined) {
+          ta.setRangeText(map[data.tool], ta.selectionStart, ta.selectionEnd, 'end');
+          ta.dispatchEvent(new Event('input', {bubbles: true}));
+          ta.focus();
+        }
+        break;
+      }
       case 'tag': tag=data.tag;render();frame.querySelector('.tabs [aria-pressed=true]')?.focus();break;
       case 'expand': activeNote=null;title='';body=draft;hasMedia=false;setView('editor');break;
       case 'note':
@@ -340,7 +615,10 @@ function mount(host, kind, mode='A', state='normal') {
       case 'new-book': returnFocus='[data-action="new-book"]';openSheet();break;
       case 'edit-book': returnFocus='[data-action="edit-book"]'+(view==='book'?'':'[data-book="'+data.book+'"]');openSheet(books[Number(data.book)]);break;
       case 'close': closeSheet();break;
-      case 'preset': selected=Number(data.cover);cover='';render();frame.querySelector('[data-cover="'+selected+'"]')?.focus();break;
+      case 'preset':
+        selected=Number(data.cover);cover='';render();
+        frame.querySelector('[data-cover="'+selected+'"]')?.scrollIntoView({behavior:'smooth',inline:'center',block:'nearest'});
+        break;
       case 'upload': dialog.querySelector('input[type=file]').click();break;
       case 'save-book': {
         const name=formName.trim();const error=dialog.querySelector('[data-sheet-error]');
@@ -366,7 +644,7 @@ function mount(host, kind, mode='A', state='normal') {
       case 'capture': status='WP-2-2 첨부 버튼 위치 예시입니다.';render();break;
       case 'home-menu': tools=tools?'':'home-menu';render();break;
       case 'legacy': status='기존 자료는 보존된 레거시 화면에서 엽니다.';render();break;
-      case 'retry': frame.querySelector('.quick input')?.focus();break;
+      case 'retry': frame.querySelector('.quick input, .quick-box textarea')?.focus();break;
       case 'play': control.textContent=control.textContent.startsWith('▷')?'Ⅱ 일시 정지':'▷ 재생';break;
       case 'external': status='제품에서 이 링크는 브라우저로 열립니다.';frame.querySelector('[data-status]').textContent=status;break;
     }
@@ -375,46 +653,44 @@ function mount(host, kind, mode='A', state='normal') {
   if(state==='delete')view='confirm';
   if(state==='default'||state==='sheet-fail'){view='sheet';if(state==='sheet-fail')formName='11월 산책';}
   render();
-  return {setRounded(value){rounded=value;frame.classList.toggle('square',!rounded);}};
 }
+
 for(const [group,items] of Object.entries(options)){
   const section=document.querySelector('#el-'+group);
   const cands=section.querySelector('.cands');
   const controls=section.querySelector('.controls');
+  const chosen=section.dataset.chosen;
   const select=document.createElement('select');
   select.dataset.for=section.id;
   select.setAttribute('aria-label','후보 다시 보기');
-  select.innerHTML='<option value="">전체 비교</option>'+items.map(([name],i)=>'<option value="'+('ABC'[i])+'">'+('ABC'[i])+' · '+name+'</option>').join('');
+  select.innerHTML='<option value="">전체 비교 (A·B·C)</option>'+items.map(([name],i)=>'<option value="'+('ABC'[i])+'"'+(('ABC'[i])===chosen?' selected':'')+'>'+('ABC'[i])+' · '+name+(('ABC'[i])===chosen?' (채택)':'')+'</option>').join('');
   controls.append(select);
-  const screens=[];
-  items.forEach(([name,flow,tradeoff],i)=>{
+  items.forEach(([name,flow,tradeoff,source,isChosen],i)=>{
     const card=document.createElement('article'),mode='ABC'[i];
-    card.className='cand'+(i===0?' recommended':'');card.dataset.id=mode;
-    card.innerHTML='<h3>'+mode+' · '+name+(i===0?' <span class="badge">추천</span>':'')+'</h3><div class="screen-host"></div><p>'+flow+'</p><p class="muted">'+tradeoff+'</p>';
+    card.className='cand'+(isChosen?' recommended':'');card.dataset.id=mode;
+    card.innerHTML='<h3>'+mode+' · '+name+(isChosen?' <span class="badge">채택</span>':'')+'</h3><span class="source-tag">'+source+'</span><div class="screen-host"></div><p>'+flow+'</p><p class="muted">'+tradeoff+'</p>';
     cands.append(card);
-    screens.push(mount(card.querySelector('.screen-host'),group,mode));
+    mount(card.querySelector('.screen-host'),group,mode);
   });
-  select.addEventListener('change',()=>{
+  function applyFilter(){
     [...cands.children].forEach(card=>{card.hidden=Boolean(select.value)&&card.dataset.id!==select.value;});
-  });
-  if(group==='home'){
-    const toggle=document.createElement('button');toggle.type='button';toggle.textContent='직각으로 보기';toggle.setAttribute('aria-pressed','false');
-    toggle.addEventListener('click',()=>{const square=toggle.getAttribute('aria-pressed')==='false';toggle.setAttribute('aria-pressed',String(square));toggle.textContent=square?'둥근 모서리로 보기':'직각으로 보기';screens.forEach(s=>s.setRounded(!square));});
-    controls.append(toggle);
   }
+  select.addEventListener('change',applyFilter);
+  applyFilter();
 }
 const theme=document.querySelector('#theme'), preference=matchMedia('(prefers-color-scheme: dark)');
 function setTheme(dark){document.documentElement.dataset.theme=dark?'dark':'light';theme.setAttribute('aria-pressed',String(dark));theme.textContent=dark?'라이트 모드':'다크 모드';}
 setTheme(preference.matches);
 theme.addEventListener('click',()=>setTheme(theme.getAttribute('aria-pressed')==='false'));
 const flow=document.querySelector('#flow');
-mount(flow,'flow');
-document.querySelector('#reset-flow').addEventListener('click',()=>mount(flow,'flow'));
+mount(flow,'flow','B');
+document.querySelector('#reset-flow').addEventListener('click',()=>mount(flow,'flow','B'));
 const statesHost=document.querySelector('#except .state'),stateFrame=document.querySelector('#state-frame');
 function showState(state){
   statesHost.querySelectorAll('button').forEach(control=>control.setAttribute('aria-pressed',String(control.dataset.state===state)));
   const kind=state.startsWith('editor')||state.startsWith('attachment')?'editor':['sheet-fail','delete','default'].includes(state)?'sheet':'home';
-  mount(stateFrame,kind,'A',state);
+  const mode=kind==='home'?'B':kind==='editor'?'A':'C';
+  mount(stateFrame,kind,mode,state);
 }
 for(const [state,label] of states){
   const control=document.createElement('button');control.type='button';control.dataset.state=state;control.textContent=label;
@@ -424,4 +700,3 @@ showState('empty');
 </script>
 </body>
 </html>
-
