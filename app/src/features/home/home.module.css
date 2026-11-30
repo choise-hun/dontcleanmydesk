@@ -1,4 +1,4 @@
-.root {
+=.root {
   box-sizing: border-box;
   width: 100%;
   max-width: 480px;
@@ -135,6 +135,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
   padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
@@ -148,6 +149,7 @@
 }
 
 .memoText {
+  flex: 1;
   min-width: 0;
 }
 
