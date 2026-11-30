@@ -165,10 +165,10 @@ test('E-07 새 홈과 레거시 저장소 격리', async ({ page }) => {
 });
 
 for (const width of [320, ...WIDTHS]) {
-  for (const state of ['empty', 'five', 'error', ...(width === 390 ? ['dark'] : [])]) {
+  for (const state of ['empty', 'five', 'error', 'shelf', ...(width === 390 ? ['dark', 'shelf-dark'] : [])]) {
     test(`E-08 홈 배치 ${width}px ${state}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
-      if (state === 'dark') await page.emulateMedia({ colorScheme: 'dark' });
+      if (state.endsWith('dark')) await page.emulateMedia({ colorScheme: 'dark' });
       if (state === 'error') {
         await page.addInitScript(() => Object.defineProperty(window, 'indexedDB', { value: undefined }));
         await page.goto(HOME);
@@ -180,6 +180,24 @@ for (const width of [320, ...WIDTHS]) {
         for (const text of ['첫 줄', '둘째 줄', '긴 메모 '.repeat(48), '넷째 줄', '다섯째 줄']) await save(page, text);
         await expect(rows(page)).toHaveCount(5);
       }
+      if (state.startsWith('shelf')) {
+        const longName = '가'.repeat(40);
+        for (const name of ['여행', '산책', '일상', longName]) {
+          await page.locator('#homeNewBook').click();
+          await page.locator('#bookName').fill(name);
+          await page.locator('#bookSave').click();
+          await expect(page.locator('#bookSheet')).toBeHidden();
+        }
+        const covers = page.locator('#shelfList button[aria-pressed]');
+        await expect(covers).toHaveCount(5);
+        await page.getByRole('button', { name: longName, exact: true }).click();
+        await expect(page.locator('#homeTitle small')).toHaveText(`· ${longName}`);
+        for (const cover of await covers.all()) {
+          const { width: w, height: h } = await cover.boundingBox();
+          expect(Math.abs(h - w * 4 / 3)).toBeLessThanOrEqual(1);
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      }
       await page.evaluate(() => document.fonts.ready);
       const root = page.locator('main#home');
       const box = await root.boundingBox();
@@ -188,7 +206,7 @@ for (const width of [320, ...WIDTHS]) {
       const field = await input(page).boundingBox();
       expect(field.height).toBeGreaterThanOrEqual(86);
       await expect(input(page)).toHaveCSS('border-radius', '0px');
-      for (const control of await root.locator('button, textarea, a[href]').all()) {
+      for (const control of await root.locator('button:visible, textarea:visible, a[href]:visible').all()) {
         const { width: w, height: h } = await control.boundingBox();
         expect(Math.min(w, h)).toBeGreaterThanOrEqual(44);
       }

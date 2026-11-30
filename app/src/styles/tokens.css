@@ -12,6 +12,21 @@
   --bad: #9b2226;
   --line: #d8d5ce;
   --scrim: rgba(29, 29, 31, 0.42);
+  --art-1: #8b9bb6;
+  --art-2: #aab5ab;
+  --art-3: #c4c8d4;
+  --art-4: #a497ae;
+  --art-5: #a9b8bd;
+  --art-6: #c2c6a9;
+  --art-7: #b2a1ad;
+  --art-8: #8d939e;
+  --cover-base: var(--art-1);
+  --cover-band: var(--art-2);
+  --cover-corner: var(--art-3);
+  --stack-side: 0;
+  --stack-abs: 0;
+  --shadow-contact: #1f1d1b33;
+  --shadow-direction: #1f1d1b26;
   --radius-pill: 9999px;
   --radius-card: 0px;
   --font-body: system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
@@ -32,6 +47,8 @@
   --bad: #f28482;
   --line: #45454a;
   --scrim: rgba(10, 10, 12, 0.72);
+  --shadow-contact: #1f1d1b99;
+  --shadow-direction: #1f1d1b80;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -48,5 +65,7 @@
     --bad: #f28482;
     --line: #45454a;
     --scrim: rgba(10, 10, 12, 0.72);
+    --shadow-contact: #1f1d1b99;
+    --shadow-direction: #1f1d1b80;
   }
 }
