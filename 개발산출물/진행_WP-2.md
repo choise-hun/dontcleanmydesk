@@ -64,6 +64,7 @@
   - 1차 E2E 실행 시 `E-08`(`five`·`dark`)에서 긴 메모 행 넘침(G1·G4) 발견 → `app/src/features/home/home.module.css`의 `.memoRow`에 `min-width: 0;`, `.memoText`에 `flex: 1; min-width: 0;` 적용.
   - 수정 후 최종 검증: `npx vitest run src/data` 11/11, `npm test` (vitest 31/31 + node --test 9/9), `typecheck` 0, `lint` 0, `npm run export:web` 성공, `home.spec.js` (`LAYOUT_SHOTS=1`) **24/24 통과(skip 0)** 및 4폭+다크 16장 스크린샷 Q1~Q9 검토 완료(`○`).
   - `W1-04` 홈 초기 JS 분리(`homeGzipBytes` 311,081B ≤ 500KB, `skia: []`) 통과. `W1-04` 4G warm(17.7s, `PEND-01` nginx 캐시 헤더 미설정)·`W1-07` 60fps(SwiftShader CPU 렌더러 한계)·macOS Safari 한글 IME 실기기(Windows 환경 제약)는 미실행/환경 제약으로 [결과 파일](결과/WP-2-1_빠른_메모.md)에 기록.
+  - PR #7 Codex 리뷰(`discussion_r4735577817`, `home.module.css:1` `=.root {` P2) 반영: `.root {`로 수정 후 `typecheck`·`lint`·`npm test`·`export:web`·`home.spec.js` 24/24 재검증 통과.
 
 ## 5. 겪은 문제
 
