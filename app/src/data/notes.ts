@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 import type { ItemType } from '@/core/types';
 
+import { type AttachmentKind, checkFile, classifyText } from './capture';
 import { localDb } from './localDb';
 
 export type { ItemType } from '@/core/types';
@@ -53,6 +54,35 @@ export interface LinkMeta {
   fetchedAt?: number;
 }
 
+export const FILE_URI_PREFIX = 'idb-file:';
+
+export interface Attachment {
+  id: string;
+  itemId: string;
+  kind: AttachmentKind;
+  mimeType: string;
+  localUri: string | null;
+  remoteKey: string | null;
+  bytes: number;
+  width: number | null;
+  height: number | null;
+  durationMs: number | null;
+  uploadState: 'local' | 'uploading' | 'uploaded' | 'failed';
+  createdAt: number;
+  updatedAt: number;
+  deletedAt: number | null;
+}
+
+/** blob 보관함 행(엔티티 아님). 원본과 썸네일 모두 여기에 둔다(D2). */
+export interface StoredFile { key: string; blob: Blob; mimeType: string; bytes: number; createdAt: number }
+
+export interface MediaInfo {
+  width: number | null;
+  height: number | null;
+  durationMs: number | null;
+  thumbnail: { blob: Blob; source: 'resize' | 'frame' | 'cover' } | null;
+}
+
 export const LIMITS = { bookName: 40, bookPeriod: 80, itemTitle: 120 } as const;
 export const DEFAULT_BOOK_NAME = '첫 노트';
 export const COVER_PRESET_IDS = ['cover-1', 'cover-2', 'cover-3', 'cover-4', 'cover-5', 'cover-6', 'cover-7', 'cover-8'] as const;
@@ -72,25 +102,35 @@ export class NotesError extends Error {
   }
 }
 
-export type StoreName = 'books' | 'items' | 'meta';
+export type StoreName = 'books' | 'items' | 'meta' | 'attachments' | 'files';
 export interface TxRead {
   books?: 'all' | string[];
   items?: 'all' | string[];
+  attachments?: 'all' | string[];
   meta?: string[];
 }
-export interface TxGot { books: Book[]; items: Item[]; meta: Record<string, unknown> }
-export interface TxWrite { books?: Book[]; items?: Item[]; meta?: Record<string, unknown> }
+export interface TxGot { books: Book[]; items: Item[]; attachments: Attachment[]; meta: Record<string, unknown> }
+export interface TxWrite {
+  books?: Book[];
+  items?: Item[];
+  attachments?: Attachment[];
+  files?: StoredFile[];
+  meta?: Record<string, unknown>;
+}
 export interface LocalDb {
   open(): Promise<void>;
+  /** books·items·attachments·meta만 읽는다. files(blob)는 readFile로 따로 읽는다(D24). */
   loadAll(): Promise<TxGot>;
   transact<R>(stores: StoreName[], read: TxRead, decide: (got: TxGot) => { write: TxWrite; result: R }): Promise<R>;
   requestPersist(): void;
+  readFile(key: string): Promise<StoredFile | null>;
 }
 export interface NotesSnapshot {
   status: 'idle' | 'loading' | 'ready' | 'error';
   error: NotesError | null;
   books: Book[];
   items: Item[];
+  attachments: Attachment[];
   defaultBookId: string | null;
 }
 export interface NotesRepo {
@@ -101,6 +141,9 @@ export interface NotesRepo {
   createBook(input: BookInput): Promise<Book>;
   updateBook(id: string, input: BookInput): Promise<Book>;
   deleteBook(id: string, mode: BookDeleteMode): Promise<{ moved: number; deleted: number }>;
+  addFileItem(file: Blob & { name?: string }, bookId?: string): Promise<{ item: Item; attachment: Attachment }>;
+  applyMedia(itemId: string, attachmentId: string, info: MediaInfo): Promise<boolean>;
+  readFile(localUri: string): Promise<Blob | null>;
 }
 
 export function uuidv7(now: number, random: (bytes: Uint8Array<ArrayBuffer>) => void): string {
@@ -125,9 +168,12 @@ export function contentColor(content: string): string {
   return CONTENT_COLORS[(hash >>> 0) % CONTENT_COLORS.length];
 }
 
-export function displayTitle(item: Pick<Item, 'title' | 'content'>): string {
+const TYPE_NAMES: Partial<Record<ItemType, string>> = { image: '사진', video: '영상', music: '음악' };
+
+export function displayTitle(item: Pick<Item, 'title' | 'content'> & { type?: ItemType }): string {
   return item.title?.trim()
-    || item.content.split(/\r\n?|\n/).map((line) => line.trim()).find(Boolean)
+    || item.content.replace(/!\[\[[^\]]*\]\]/g, '').split(/\r\n?|\n/).map((line) => line.trim()).find(Boolean)
+    || (item.type && TYPE_NAMES[item.type])
     || '제목 없음';
 }
 
@@ -147,6 +193,32 @@ function byId(a: { id: string }, b: { id: string }): number {
 
 function newestItem(a: Item, b: Item): number {
   return b.createdAt - a.createdAt || byId(b, a);
+}
+
+function active<T extends { deletedAt: number | null }>(row: T): boolean {
+  return row.deletedAt == null;
+}
+
+type NewItemValues = Pick<Item, 'type' | 'title' | 'content' | 'sourceUrl' | 'color'>;
+
+function newItem(id: string, bookId: string, now: number, values: NewItemValues): Item {
+  return {
+    id,
+    bookId,
+    typeLocked: false,
+    linkMeta: null,
+    thumbnailLocalUri: null,
+    thumbnailRemoteKey: null,
+    thumbnailSource: 'procedural',
+    tags: [],
+    lastSeenAt: null,
+    seenCount: 0,
+    embedding: null,
+    createdAt: now,
+    updatedAt: now,
+    deletedAt: null,
+    ...values,
+  };
 }
 
 function newestBook(a: Book, b: Book): number {
@@ -207,9 +279,15 @@ function decideDefault(got: TxGot, candidate: Book): { write: TxWrite; result: s
 
 export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes: Uint8Array<ArrayBuffer>): void }): NotesRepo {
   const listeners = new Set<() => void>();
-  let snapshot: NotesSnapshot = { status: 'idle', error: null, books: [], items: [], defaultBookId: null };
+  let snapshot: NotesSnapshot = { status: 'idle', error: null, books: [], items: [], attachments: [], defaultBookId: null };
   let inflight: Promise<void> | null = null;
   let persistAsked = false;
+
+  function askPersist() {
+    if (persistAsked) return;
+    persistAsked = true;
+    db.requestPersist();
+  }
 
   function emit() {
     for (const listener of listeners) listener();
@@ -242,7 +320,8 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         status: 'ready',
         error: null,
         books: all.books.filter((book) => book.deletedAt == null).sort(newestBook),
-        items: all.items.filter((item) => item.deletedAt == null).sort(newestItem),
+        items: all.items.filter(active).sort(newestItem),
+        attachments: all.attachments.filter(active),
         defaultBookId,
       };
     }).catch((cause: unknown) => {
@@ -270,39 +349,93 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       await init();
       const target = bookId ?? snapshot.defaultBookId;
       if (target === null) throw new NotesError('book_unavailable');
+      const { type, sourceUrl } = classifyText(text);
       const now = deps.now();
-      const item: Item = {
-        id: uuidv7(now, deps.random),
-        bookId: target,
-        type: 'text',
-        typeLocked: false,
-        title: null,
-        content: text,
-        sourceUrl: null,
-        linkMeta: null,
-        thumbnailLocalUri: null,
-        thumbnailRemoteKey: null,
-        thumbnailSource: 'procedural',
-        tags: [],
-        color: contentColor(text),
-        lastSeenAt: null,
-        seenCount: 0,
-        embedding: null,
-        createdAt: now,
-        updatedAt: now,
-        deletedAt: null,
-      };
+      const item = newItem(uuidv7(now, deps.random), target, now, {
+        type, title: null, content: text, sourceUrl, color: contentColor(sourceUrl ?? text),
+      });
       await db.transact(['books', 'items'], { books: [target] }, ({ books }) => {
         if (!books[0] || books[0].deletedAt != null) throw new NotesError('book_unavailable');
         return { write: { items: [item] }, result: item };
       });
       snapshot = { ...snapshot, items: [item, ...snapshot.items].sort(newestItem) };
       emit();
-      if (!persistAsked) {
-        persistAsked = true;
-        db.requestPersist();
-      }
+      askPersist();
       return item;
+    },
+    async addFileItem(file, bookId) {
+      // 검사는 init·시계·난수·트랜잭션 전에 한다(D9).
+      const check = checkFile(file);
+      if (!check.ok) throw new NotesError('invalid', check.reason);
+      await init();
+      const target = bookId ?? snapshot.defaultBookId;
+      if (target === null) throw new NotesError('book_unavailable');
+      const now = deps.now();
+      const key = uuidv7(now, deps.random);
+      const attachmentId = uuidv7(now, deps.random);
+      const itemId = uuidv7(now, deps.random);
+      const mimeType = file.type.toLowerCase();
+      const title = file.name?.trim().slice(0, LIMITS.itemTitle) || null;
+      const stored: StoredFile = { key, blob: file, mimeType, bytes: file.size, createdAt: now };
+      const attachment: Attachment = {
+        id: attachmentId, itemId, kind: check.kind, mimeType, localUri: FILE_URI_PREFIX + key, remoteKey: null,
+        bytes: file.size, width: null, height: null, durationMs: null, uploadState: 'local',
+        createdAt: now, updatedAt: now, deletedAt: null,
+      };
+      const item = newItem(itemId, target, now, {
+        type: check.kind, title, content: `![[${attachmentId}]]`, sourceUrl: null,
+        color: contentColor(`${title ?? ''}\n${mimeType}\n${file.size}`),
+      });
+      // 원본 blob·첨부·메모를 한 트랜잭션에 쓴다(D10).
+      await db.transact(['books', 'items', 'attachments', 'files'], { books: [target] }, ({ books }) => {
+        if (!books[0] || books[0].deletedAt != null) throw new NotesError('book_unavailable');
+        return { write: { items: [item], attachments: [attachment], files: [stored] }, result: null };
+      });
+      snapshot = {
+        ...snapshot,
+        items: [item, ...snapshot.items].sort(newestItem),
+        attachments: [...snapshot.attachments, attachment],
+      };
+      emit();
+      askPersist();
+      return { item, attachment };
+    },
+    async applyMedia(itemId, attachmentId, info) {
+      await init();
+      const now = deps.now();
+      const thumbKey = info.thumbnail ? uuidv7(now, deps.random) : null;
+      const changed = await db.transact<{ at: Attachment; it: Item | null } | null>(['items', 'attachments', 'files'],
+        { items: [itemId], attachments: [attachmentId] }, (got) => {
+          const it = got.items[0];
+          const at = got.attachments[0];
+          // 후처리 중 삭제·불일치면 쓰지 않는다(삭제 행 부활 방지, D14).
+          if (!it || !active(it) || !at || !active(at) || at.itemId !== itemId) return { write: {}, result: null };
+          const nextAt: Attachment = {
+            ...at, width: info.width, height: info.height, durationMs: info.durationMs, updatedAt: now,
+          };
+          // 사용자 지정 등 자동 썸네일이 아닌 값은 덮어쓰지 않는다(불변식 7).
+          if (!info.thumbnail || thumbKey === null || it.thumbnailSource !== 'procedural') {
+            return { write: { attachments: [nextAt] }, result: { at: nextAt, it: null } };
+          }
+          const { blob, source } = info.thumbnail;
+          const nextIt: Item = { ...it, thumbnailLocalUri: FILE_URI_PREFIX + thumbKey, thumbnailSource: source, updatedAt: now };
+          const file: StoredFile = { key: thumbKey, blob, mimeType: blob.type, bytes: blob.size, createdAt: now };
+          return { write: { items: [nextIt], attachments: [nextAt], files: [file] }, result: { at: nextAt, it: nextIt } };
+        });
+      if (!changed) return false;
+      const { at, it } = changed;
+      snapshot = {
+        ...snapshot,
+        items: it ? snapshot.items.map((row) => row.id === it.id ? it : row) : snapshot.items,
+        attachments: snapshot.attachments.map((row) => row.id === at.id ? at : row),
+      };
+      emit();
+      return true;
+    },
+    async readFile(localUri) {
+      if (!localUri.startsWith(FILE_URI_PREFIX)) return null;
+      await init();
+      return (await db.readFile(localUri.slice(FILE_URI_PREFIX.length)))?.blob ?? null;
     },
     async createBook(input) {
       await init();
@@ -345,9 +478,10 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
     async deleteBook(id, mode) {
       await init();
       const now = deps.now();
-      const items = await db.transact(
-        ['books', 'items', 'meta'], { books: 'all', items: 'all', meta: ['defaultBookId'] },
-        ({ books, items, meta }) => {
+      const { items, attachments } = await db.transact(
+        mode === 'delete' ? ['books', 'items', 'attachments', 'meta'] : ['books', 'items', 'meta'],
+        { books: 'all', items: 'all', attachments: mode === 'delete' ? 'all' : undefined, meta: ['defaultBookId'] },
+        ({ books, items, attachments, meta }) => {
           const target = books.find((book) => book.id === id);
           if (!target || target.deletedAt != null) throw new NotesError('book_unavailable');
           if (target.isDefault || target.id === meta.defaultBookId) throw new NotesError('default_book');
@@ -358,7 +492,14 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
               ? { ...item, bookId: fallback.id, updatedAt: now }
               : { ...item, deletedAt: now, updatedAt: now });
           const book = { ...target, deletedAt: now, updatedAt: now };
-          return { write: { books: [book], items: changed }, result: changed };
+          // 함께 삭제는 사라지는 메모의 활성 첨부도 같은 트랜잭션에서 지운다(D23). blob은 남긴다.
+          const gone = new Set(mode === 'delete' ? changed.map((item) => item.id) : []);
+          const cascaded = attachments.filter((at) => active(at) && gone.has(at.itemId))
+            .map((at) => ({ ...at, deletedAt: now, updatedAt: now }));
+          return {
+            write: { books: [book], items: changed, attachments: cascaded },
+            result: { items: changed, attachments: cascaded },
+          };
         },
       );
       const changedIds = new Set(items.map((item) => item.id));
@@ -367,6 +508,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         ...snapshot,
         books: snapshot.books.filter((book) => book.id !== id),
         items: (mode === 'move' ? [...remaining, ...items] : remaining).sort(newestItem),
+        attachments: snapshot.attachments.filter((at) => !attachments.some((gone) => gone.id === at.id)),
       };
       emit();
       return { moved: mode === 'move' ? items.length : 0, deleted: mode === 'delete' ? items.length : 0 };

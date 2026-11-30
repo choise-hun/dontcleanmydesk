@@ -211,10 +211,123 @@
 }
 
 .memoThumb {
+  position: relative;
+  display: grid;
   flex: none;
+  place-items: center;
+  overflow: hidden;
   width: 44px;
   height: 44px;
   border-radius: var(--radius-card);
+}
+
+/* 절차 얼굴(D12): 사선·점·동심원·격자. 저장하지 않고 렌더 때 그린다. */
+.face0 {
+  background-image: linear-gradient(160deg, color-mix(in srgb, var(--surface) 35%, transparent), transparent 60%),
+    repeating-linear-gradient(45deg, color-mix(in srgb, var(--ink) 16%, transparent) 0 2px, transparent 2px 8px);
+}
+
+.face1 {
+  background-image: linear-gradient(160deg, color-mix(in srgb, var(--surface) 35%, transparent), transparent 60%),
+    radial-gradient(color-mix(in srgb, var(--ink) 16%, transparent) 1.5px, transparent 2px);
+  background-size: auto, 8px 8px;
+}
+
+.face2 {
+  background-image: linear-gradient(160deg, color-mix(in srgb, var(--surface) 35%, transparent), transparent 60%),
+    repeating-radial-gradient(circle, color-mix(in srgb, var(--ink) 16%, transparent) 0 2px, transparent 2px 7px);
+}
+
+.face3 {
+  background-image: linear-gradient(160deg, color-mix(in srgb, var(--surface) 35%, transparent), transparent 60%),
+    linear-gradient(color-mix(in srgb, var(--ink) 16%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--ink) 16%, transparent) 1px, transparent 1px);
+  background-size: auto, 8px 8px, 8px 8px;
+}
+
+.faceGlyph {
+  color: var(--ink);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.thumbImg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.quickForm {
+  display: grid;
+  gap: 8px;
+}
+
+.quickTools {
+  display: none;
+  justify-self: start;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--surface2);
+}
+
+.quickForm:focus-within .quickTools {
+  display: flex;
+}
+
+.root .toolButton {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.dropOverlay {
+  position: fixed;
+  z-index: 10;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--scrim);
+  pointer-events: none;
+}
+
+.dropOverlay::before {
+  position: absolute;
+  inset: 16px;
+  border: 2px dashed var(--ink);
+  content: "";
+}
+
+.dropOverlay p {
+  padding: 12px 16px;
+  background: var(--ink);
+  color: var(--accent-ink);
+  font-size: 16px;
+}
+
+.toast {
+  position: fixed;
+  z-index: 11;
+  bottom: 16px;
+  left: 50%;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(100% - 32px, 448px);
+  padding: 12px 16px;
+  transform: translateX(-50%);
+  background: var(--ink);
+  color: var(--accent-ink);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+/* 영역은 항상 DOM에 두되(aria-live) 내용이 없으면 보이지 않게 한다. */
+.toast:empty {
+  padding: 0;
 }
 
 .memoText {

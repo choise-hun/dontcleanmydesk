@@ -1,6 +1,10 @@
-import { NotesError, type LocalDb, type NotesErrorCode, type StoreName, type TxGot, type TxRead, type TxWrite } from './notes';
+import {
+  NotesError, type LocalDb, type NotesErrorCode, type StoredFile, type StoreName, type TxGot, type TxRead, type TxWrite,
+} from './notes';
 
-const STORES: StoreName[] = ['books', 'items', 'meta'];
+// files(blob)는 초기 로드에서 읽지 않는다(D24).
+const LOAD_STORES: StoreName[] = ['books', 'items', 'attachments', 'meta'];
+const ROW_STORES = ['books', 'items', 'attachments'] as const;
 let connection: Promise<IDBDatabase> | null = null;
 
 function toNotesError(cause: unknown, fallback: NotesErrorCode = 'write_failed'): NotesError {
@@ -12,13 +16,18 @@ function toNotesError(cause: unknown, fallback: NotesErrorCode = 'write_failed')
 function openDb(): Promise<IDBDatabase> {
   if (connection) return connection;
   connection = new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('collage-notes', 1);
+    const request = indexedDB.open('collage-notes', 2);
     request.onupgradeneeded = (event) => {
+      const db = request.result;
       if (event.oldVersion < 1) {
-        const db = request.result;
         db.createObjectStore('books', { keyPath: 'id' });
         db.createObjectStore('items', { keyPath: 'id' });
         db.createObjectStore('meta');
+      }
+      // v2: 기존 행은 건드리지 않고 store만 추가한다(D1).
+      if (event.oldVersion < 2) {
+        db.createObjectStore('attachments', { keyPath: 'id' });
+        db.createObjectStore('files', { keyPath: 'key' });
       }
     };
     request.onerror = () => reject(request.error);
@@ -44,9 +53,10 @@ function openDb(): Promise<IDBDatabase> {
 }
 
 function writeRows(tx: IDBTransaction, write: TxWrite) {
-  for (const name of ['books', 'items'] as const) {
+  for (const name of ROW_STORES) {
     for (const row of write[name] ?? []) tx.objectStore(name).put(row);
   }
+  for (const file of write.files ?? []) tx.objectStore('files').put(file);
   for (const [key, value] of Object.entries(write.meta ?? {})) tx.objectStore('meta').put(value, key);
 }
 
@@ -59,7 +69,7 @@ async function run<R>(
   const db = await openDb();
   return new Promise<R>((resolve, reject) => {
     const tx = db.transaction(stores, mode);
-    const got: TxGot = { books: [], items: [], meta: Object.create(null) };
+    const got: TxGot = { books: [], items: [], attachments: [], meta: Object.create(null) };
     let pending = 0;
     let result: R;
     let failure: unknown;
@@ -93,11 +103,11 @@ async function run<R>(
     tx.onerror = (event) => { failure ??= event.target instanceof IDBRequest ? event.target.error : tx.error; };
 
     try {
-      for (const name of ['books', 'items'] as const) {
+      for (const name of ROW_STORES) {
         const keys = read[name];
         if (!keys) continue;
         const store = tx.objectStore(name);
-        const rows = got[name];
+        const rows: unknown[] = got[name];
         if (keys === 'all') collect(store.getAll(), (values) => {
           for (const value of values) rows.push(value);
         });
@@ -128,10 +138,18 @@ async function run<R>(
 export const localDb: LocalDb = {
   async open() { await openDb(); },
   loadAll() {
-    return run(STORES, 'readonly', { books: 'all', items: 'all' },
+    return run(LOAD_STORES, 'readonly', { books: 'all', items: 'all', attachments: 'all' },
       (result) => ({ write: {}, result }));
   },
   transact(stores, read, decide) { return run(stores, 'readwrite', read, decide); },
+  async readFile(key) {
+    const db = await openDb();
+    return new Promise<StoredFile | null>((resolve, reject) => {
+      const request = db.transaction('files', 'readonly').objectStore('files').get(key);
+      request.onsuccess = () => resolve((request.result as StoredFile | undefined) ?? null);
+      request.onerror = () => reject(toNotesError(request.error, 'unavailable'));
+    });
+  },
   requestPersist() {
     // Persistence is optional and cannot affect an already committed write.
     void Promise.resolve().then(() => navigator.storage?.persist?.()).catch(() => undefined);
