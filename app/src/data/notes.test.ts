@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { CONTENT_COLORS, contentColor, createNotesRepo, displayTitle, formatMemoDate, NotesError } from './notes';
+import {
+  bookRecentAt, CONTENT_COLORS, contentColor, createNotesRepo, displayTitle, formatMemoDate,
+  normalizeBookInput, NotesError, pickCoverPreset, shelfBooks,
+} from './notes';
 import type { Book, LocalDb, TxGot, TxRead, TxWrite } from './notes';
 
 const NOW = new Date(2026, 10, 30, 12).getTime();
@@ -30,7 +33,7 @@ function memoryDb(seed: Partial<TxGot> = {}) {
         meta: Object.fromEntries(Object.entries(data.meta).filter(([key]) => read.meta?.includes(key))),
       });
       const { write, result } = decide(got);
-      if (failWrite && write.items?.length) {
+      if (failWrite && (write.items?.length || write.books?.length)) {
         const error = failWrite;
         failWrite = null;
         throw new NotesError('quota', undefined, error);
@@ -202,5 +205,171 @@ describe('WP-2-1 notes', () => {
     expect(formatMemoDate(NOW, NOW)).toBe('오늘');
     expect(formatMemoDate(new Date(2026, 0, 2).getTime(), NOW)).toBe('1월 2일');
     expect(formatMemoDate(new Date(2025, 0, 2).getTime(), NOW)).toBe('2025년 1월 2일');
+  });
+});
+
+async function deletionFixture() {
+  const a = book('a');
+  const b = book('b', { isDefault: false, updatedAt: NOW - 1 });
+  const seed = memoryDb();
+  const item = await seed.repo.addTextItem('기준 행');
+  const first = { ...item, id: 'b1', bookId: b.id, updatedAt: NOW - 1 };
+  const second = { ...first, id: 'b2' };
+  const deleted = { ...first, id: 'deleted', deletedAt: NOW - 1 };
+  const other = { ...item, id: 'a1', bookId: a.id };
+  const db = memoryDb({ books: [a, b], items: [first, second, deleted, other], meta: { defaultBookId: a.id } });
+  await db.repo.init();
+  db.transact.mockClear();
+  return { ...db, a, b, first, second, deleted, other };
+}
+
+describe('WP-2-2 notes', () => {
+  it('U-12 한 트랜잭션으로 노트를 삭제하고 활성 메모만 기본 노트로 옮긴다', async () => {
+    const { repo, read, transact, a, b, first, second, deleted, other } = await deletionFixture();
+    const moved = [first, second].map((item) => ({ ...item, bookId: a.id, updatedAt: NOW }));
+    await expect(repo.deleteBook(b.id, 'move')).resolves.toEqual({ moved: 2, deleted: 0 });
+    expect(transact.mock.calls).toEqual([[['books', 'items', 'meta']]]);
+    expect(read()).toEqual({
+      books: [a, { ...b, deletedAt: NOW, updatedAt: NOW }],
+      items: [deleted, other, ...moved],
+      meta: { defaultBookId: a.id },
+    });
+    expect(repo.getSnapshot().books).toEqual([a]);
+    expect(repo.getSnapshot().items).toEqual([moved[1], moved[0], other]);
+  });
+
+  it('U-13 함께 삭제는 대상의 활성 메모만 소프트 삭제한다', async () => {
+    const { repo, read, a, b, first, second, deleted, other } = await deletionFixture();
+    await expect(repo.deleteBook(b.id, 'delete')).resolves.toEqual({ moved: 0, deleted: 2 });
+    expect(read().books).toEqual([a, { ...b, updatedAt: NOW, deletedAt: NOW }]);
+    expect(read().items).toEqual([deleted, other, ...[first, second].map((item) => ({
+      ...item, updatedAt: NOW, deletedAt: NOW,
+    }))]);
+    expect(repo.getSnapshot().books).toEqual([a]);
+    expect(repo.getSnapshot().items).toEqual([other]);
+  });
+
+  it('U-14 기본 노트·없는 노트·삭제된 노트·기본 노트 유실 시 쓰기를 거부한다', async () => {
+    const { repo, adapter, read, a, b } = await deletionFixture();
+    const gone = book('gone', { isDefault: false, deletedAt: NOW });
+    await adapter.transact(['books'], {}, () => ({ write: { books: [gone] }, result: null }));
+    const snapshot = repo.getSnapshot();
+    const observer = vi.fn();
+    repo.subscribe(observer);
+    const before = read();
+    for (const [id, code] of [[a.id, 'default_book'], ['missing', 'book_unavailable'], [gone.id, 'book_unavailable']]) {
+      await expect(repo.deleteBook(id, 'move')).rejects.toMatchObject({ code });
+    }
+    expect(read()).toEqual(before);
+    await adapter.transact(['books'], {}, () => ({ write: { books: [{ ...a, deletedAt: NOW }] }, result: null }));
+    const withoutDefault = read();
+    await expect(repo.deleteBook(b.id, 'delete')).rejects.toMatchObject({ code: 'unavailable' });
+    expect(read()).toEqual(withoutDefault);
+    expect(repo.getSnapshot()).toBe(snapshot);
+    expect(observer).not.toHaveBeenCalled();
+  });
+
+  it('U-15 삭제 쓰기 실패 시 노트와 메모의 DB 및 스냅샷을 보존한다', async () => {
+    const { repo, read, b, failNextWrite } = await deletionFixture();
+    const before = read();
+    const snapshot = repo.getSnapshot();
+    const observer = vi.fn();
+    repo.subscribe(observer);
+    failNextWrite();
+    await expect(repo.deleteBook(b.id, 'move')).rejects.toMatchObject({ code: 'quota' });
+    expect(read()).toEqual(before);
+    expect(repo.getSnapshot()).toBe(snapshot);
+    expect(observer).not.toHaveBeenCalled();
+  });
+
+  it('U-16 생성은 전체 필드를 쓰고 편집은 지정된 필드만 갱신한다', async () => {
+    const a = book('a');
+    const db = memoryDb({
+      books: [a, book('b', { isDefault: false }), book('c', { isDefault: false, coverPreset: 'cover-2' })],
+      meta: { defaultBookId: a.id },
+    });
+    let time = NOW;
+    const repo = createNotesRepo(db.adapter, { ...deps, now: () => time });
+    const created = await repo.createBook({ name: ' 여행 ', period: '  ' });
+    expect(created.id).toMatch(/^[\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
+    expect(created).toEqual(book(created.id, { name: '여행', isDefault: false, coverPreset: 'cover-3' }));
+    time += 1;
+    const updated = await repo.updateBook(created.id, { name: '여름', coverPreset: 'cover-5' });
+    expect(updated).toEqual({ ...created, name: '여름', coverPreset: 'cover-5', updatedAt: time });
+    expect(db.read().books.find((row) => row.id === created.id)).toEqual(updated);
+    expect(repo.getSnapshot().books[0]).toEqual(updated);
+    const editedDefault = await repo.updateBook(a.id, { name: '일상', period: ' 여름 ' });
+    expect(editedDefault).toEqual({ ...a, name: '일상', period: '여름', updatedAt: time });
+  });
+
+  it('U-17 저장과 삭제가 겹쳐도 두 순서 모두 삭제된 노트에 활성 메모가 남지 않는다', async () => {
+    const a = book('a');
+    const b = book('b', { isDefault: false });
+    for (const saveFirst of [true, false]) {
+      const { repo, read } = memoryDb({ books: [a, b], meta: { defaultBookId: a.id } });
+      await repo.init();
+      const save = () => repo.addTextItem('x', b.id);
+      const remove = () => repo.deleteBook(b.id, 'move');
+      const results = await Promise.allSettled(saveFirst ? [save(), remove()] : [remove(), save()]);
+      if (saveFirst) {
+        expect(results).toEqual([
+          { status: 'fulfilled', value: expect.objectContaining({ bookId: b.id }) },
+          { status: 'fulfilled', value: { moved: 1, deleted: 0 } },
+        ]);
+        expect(read().items).toEqual([expect.objectContaining({ bookId: a.id, content: 'x', deletedAt: null })]);
+      } else {
+        expect(results).toEqual([
+          { status: 'fulfilled', value: { moved: 0, deleted: 0 } },
+          { status: 'rejected', reason: expect.objectContaining({ code: 'book_unavailable' }) },
+        ]);
+        expect(read().items).toEqual([]);
+      }
+      expect(read().books.find((book) => book.id === b.id)?.deletedAt).toBe(NOW);
+      expect(repo.getSnapshot().items).toEqual(read().items);
+      expect(repo.getSnapshot().books).toEqual([a]);
+    }
+  });
+
+  it('U-18 이름·시기·프리셋 검증을 시계와 쓰기 전에 실행한다', async () => {
+    for (const [input, message] of [
+      [{ name: '   ' }, 'name_required'],
+      [{ name: '가'.repeat(41) }, 'name_too_long'],
+      [{ name: '여행', period: '가'.repeat(81) }, 'period_too_long'],
+      [{ name: '여행', coverPreset: 'cover-9' }, 'cover_invalid'],
+    ] as const) {
+      expect(() => normalizeBookInput(input, 'cover-1')).toThrow(expect.objectContaining({ code: 'invalid', message }));
+    }
+    expect(normalizeBookInput({ name: '가'.repeat(40) }, 'cover-1').name).toHaveLength(40);
+    const db = memoryDb();
+    const now = vi.fn(deps.now);
+    const random = vi.fn(deps.random);
+    const repo = createNotesRepo(db.adapter, { now, random });
+    await repo.init();
+    now.mockClear();
+    random.mockClear();
+    db.transact.mockClear();
+    await expect(repo.createBook({ name: '' })).rejects.toMatchObject({ code: 'invalid', message: 'name_required' });
+    expect(now).not.toHaveBeenCalled();
+    expect(random).not.toHaveBeenCalled();
+    expect(db.transact).not.toHaveBeenCalled();
+  });
+
+  it('U-19 책장 최근순은 활성 메모와 노트 시각 및 ID를 쓰고 입력을 보존한다', async () => {
+    const seed = memoryDb();
+    const memo = await seed.repo.addTextItem('기준 행');
+    const a = book('a', { updatedAt: NOW - 4 });
+    const b = book('b', { coverPreset: 'cover-2' });
+    const c = book('c');
+    const gone = book('gone', { coverPreset: 'cover-3', deletedAt: NOW });
+    const books = Object.freeze([a, b, c, gone]);
+    const items = Object.freeze([
+      { ...memo, bookId: a.id, updatedAt: NOW + 1 },
+      { ...memo, bookId: b.id, updatedAt: NOW + 2, deletedAt: NOW + 3 },
+    ]);
+    expect(bookRecentAt(a, items)).toBe(NOW + 1);
+    expect(bookRecentAt(b, items)).toBe(NOW);
+    expect(shelfBooks(books, items)).toEqual([a, c, b]);
+    expect(books).toEqual([a, b, c, gone]);
+    expect(pickCoverPreset(books)).toBe('cover-3');
   });
 });

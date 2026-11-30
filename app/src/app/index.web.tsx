@@ -2,9 +2,10 @@
 import '@/styles/tokens.css';
 
 import { Link, useLocalSearchParams, useRouter } from 'expo-router';
-import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { displayTitle, formatMemoDate, notes, NotesError, useNotes } from '@/data/notes';
+import { type Book, displayTitle, formatMemoDate, notes, NotesError, shelfBooks, useNotes } from '@/data/notes';
+import BookSheet, { coverClass, CoverTitle } from '@/features/books/BookSheet.web';
 // @ts-expect-error Expo web CSS Module import (no global *.module.css d.ts in repo)
 import rawStyles from '@/features/home/home.module.css';
 
@@ -35,6 +36,12 @@ export default function HomeScreen() {
   }
 
   const { status, books, items } = useNotes();
+  const [filterBookId, setFilterBookId] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<{ book: Book | null; trigger: HTMLButtonElement } | null>(null);
+  const activeBook = books.find((book) => book.id === filterBookId);
+  const effectiveFilter = activeBook?.id;
+  const shelf = useMemo(() => shelfBooks(books, items), [books, items]);
+  const shown = effectiveFilter ? items.filter((item) => item.bookId === effectiveFilter) : items;
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -42,6 +49,7 @@ export default function HomeScreen() {
   const savingRef = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
+  const newBookButton = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const firstReady = useRef(true);
   const latestShare = useRef(shared);
@@ -87,7 +95,7 @@ export default function HomeScreen() {
     savingRef.current = true;
     setSaving(true);
     try {
-      await notes.addTextItem(draft);
+      await notes.addTextItem(draft, effectiveFilter);
       setDraft((current) => current === draft ? '' : current);
       setSaveError('');
       setNow(Date.now());
@@ -103,10 +111,27 @@ export default function HomeScreen() {
   }
 
   const bookNames = new Map(books.map((book) => [book.id, book.name]));
+  function openSheet(book: Book | null, trigger: HTMLButtonElement) {
+    setMenuOpen(false);
+    setSheet({ book, trigger });
+  }
+
   return (
     <main id="home" className={styles.root}>
       <header id="homeHeader" className={styles.header} data-align-group="head:center-y">
-        <h1 id="homeTitle" data-align-group="head:center-y">내 노트</h1>
+        <h1 id="homeTitle" data-align-group="head:center-y">
+          <button id="homeAllBooks" type="button" aria-label="내 노트 전체 보기" className={styles.allBooks}
+            onClick={() => setFilterBookId(null)}>
+            내 노트{activeBook && <small data-layout-ignore="G3: 필터 이름은 한 줄 말줄임">· {activeBook.name}</small>}
+          </button>
+        </h1>
+        <button id="homeNewBook" ref={newBookButton} type="button" aria-label="새 노트" className={styles.newBook}
+          data-align-group="head:center-y" disabled={status !== 'ready'}
+          onClick={(event) => openSheet(null, event.currentTarget)}>
+          <svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" strokeWidth="1.5">
+            <path d="M11 4v14M4 11h14" />
+          </svg>
+        </button>
         <button id="homeMenuButton" ref={menuButton} type="button" aria-label="메뉴"
           aria-haspopup="menu" aria-expanded={menuOpen} aria-controls="homeMenu" className={styles.menuButton}
           data-align-group="head:center-y" onClick={() => setMenuOpen(!menuOpen)}>⋮</button>
@@ -116,6 +141,28 @@ export default function HomeScreen() {
           </div>
         )}
       </header>
+      {status === 'ready' && (
+        <section id="shelf" aria-labelledby="shelfLabel">
+          <h2 id="shelfLabel" className={styles.visuallyHidden}>노트 책장</h2>
+          <ul id="shelfList" className={styles.shelf} aria-label="최근 수정한 노트">
+            {shelf.map((book) => (
+              <li key={book.id} data-book-id={book.id} className={styles.bookTile} data-align-group="shelf:top,bottom">
+                <button type="button" data-book-id={book.id} aria-pressed={effectiveFilter === book.id}
+                  className={`${styles.coverButton} ${coverClass(book.coverPreset)}`}
+                  onClick={() => setFilterBookId(effectiveFilter === book.id ? null : book.id)}>
+                  <CoverTitle name={book.name} />
+                </button>
+                <button type="button" aria-label={`${book.name} 편집`} className={styles.coverEdit}
+                  onClick={(event) => openSheet(book, event.currentTarget)}>
+                  <svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="currentColor">
+                    <circle cx="5" cy="11" r="1.5" /><circle cx="11" cy="11" r="1.5" /><circle cx="17" cy="11" r="1.5" />
+                  </svg>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section id="quickPane" className={styles.pane} aria-labelledby="quickPaneLabel">
         <h2 id="quickPaneLabel" className={styles.visuallyHidden}>메모</h2>
         <form id="quickForm" aria-busy={saving} onSubmit={submit} data-align-group="pane:left,right">
@@ -140,13 +187,13 @@ export default function HomeScreen() {
             <button id="homeRetry" type="button" onClick={initialize}>다시 시도</button>
           </div>
         )}
-        {status === 'ready' && (items.length === 0 ? (
+        {status === 'ready' && (shown.length === 0 ? (
           <p id="memoEmpty" className={styles.empty} data-align-group="pane:left,right">
-            아직 메모가 없어요. 위 입력창에 첫 아이디어를 적어 보세요.
+            {activeBook ? '이 노트에는 아직 메모가 없습니다.' : '아직 메모가 없어요. 위 입력창에 첫 아이디어를 적어 보세요.'}
           </p>
         ) : (
           <ul id="memoList" aria-label="메모 목록" className={styles.list} data-align-group="pane:left,right">
-            {items.map((item) => {
+            {shown.map((item) => {
               const alignment = `row-${item.id}:center-y`;
               return (
                 <li key={item.id} className={styles.memoRow} data-item-id={item.id} data-align-group={alignment}>
@@ -164,6 +211,13 @@ export default function HomeScreen() {
           </ul>
         ))}
       </section>
+      {sheet && <BookSheet open book={sheet.book} books={books}
+        itemCount={sheet.book ? items.filter((item) => item.bookId === sheet.book?.id).length : 0}
+        onClose={({ deletedId }) => {
+          if (deletedId) setFilterBookId(null);
+          setSheet(null);
+          (deletedId || !sheet.trigger.isConnected ? newBookButton.current : sheet.trigger)?.focus();
+        }} />}
     </main>
   );
 }

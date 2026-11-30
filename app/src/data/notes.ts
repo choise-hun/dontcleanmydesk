@@ -60,7 +60,10 @@ export const CONTENT_COLORS: readonly string[] = [
   '#c8a88b', '#aab1a0', '#c5ac95', '#ac99a0', '#a9b8bd', '#cebb87', '#c5a29a', '#b2a9a0',
 ];
 
-export type NotesErrorCode = 'unavailable' | 'quota' | 'book_unavailable' | 'empty' | 'write_failed';
+export type NotesErrorCode = 'unavailable' | 'quota' | 'book_unavailable' | 'empty' | 'write_failed' | 'invalid' | 'default_book';
+export type CoverPresetId = typeof COVER_PRESET_IDS[number];
+export interface BookInput { name: string; period?: string | null; coverPreset?: string | null }
+export type BookDeleteMode = 'move' | 'delete';
 
 export class NotesError extends Error {
   constructor(readonly code: NotesErrorCode, message: string = code, readonly cause?: unknown) {
@@ -95,6 +98,9 @@ export interface NotesRepo {
   getSnapshot(): NotesSnapshot;
   subscribe(listener: () => void): () => void;
   addTextItem(content: string, bookId?: string): Promise<Item>;
+  createBook(input: BookInput): Promise<Book>;
+  updateBook(id: string, input: BookInput): Promise<Book>;
+  deleteBook(id: string, mode: BookDeleteMode): Promise<{ moved: number; deleted: number }>;
 }
 
 export function uuidv7(now: number, random: (bytes: Uint8Array<ArrayBuffer>) => void): string {
@@ -141,6 +147,50 @@ function byId(a: { id: string }, b: { id: string }): number {
 
 function newestItem(a: Item, b: Item): number {
   return b.createdAt - a.createdAt || byId(b, a);
+}
+
+function newestBook(a: Book, b: Book): number {
+  return b.updatedAt - a.updatedAt || byId(b, a);
+}
+
+export function normalizeBookInput(input: BookInput, fallbackPreset: CoverPresetId) {
+  const name = input.name.trim();
+  const period = input.period?.trim() || null;
+  const coverPreset = COVER_PRESET_IDS.find((id) => id === (input.coverPreset ?? fallbackPreset));
+  if (!name) throw new NotesError('invalid', 'name_required');
+  if (name.length > LIMITS.bookName) throw new NotesError('invalid', 'name_too_long');
+  if (period && period.length > LIMITS.bookPeriod) throw new NotesError('invalid', 'period_too_long');
+  if (!coverPreset) throw new NotesError('invalid', 'cover_invalid');
+  return { name, period, coverPreset };
+}
+
+export function pickCoverPreset(books: readonly Book[]): CoverPresetId {
+  const counts = new Map<string, number>();
+  for (const book of books) {
+    if (book.deletedAt != null || !book.coverPreset) continue;
+    counts.set(book.coverPreset, (counts.get(book.coverPreset) ?? 0) + 1);
+  }
+  return COVER_PRESET_IDS.reduce((best, id) => (counts.get(id) ?? 0) < (counts.get(best) ?? 0) ? id : best);
+}
+
+function recentItems(items: readonly Item[]): Map<string, number> {
+  const recent = new Map<string, number>();
+  for (const item of items) {
+    if (item.deletedAt != null) continue;
+    recent.set(item.bookId, Math.max(recent.get(item.bookId) ?? -Infinity, item.updatedAt));
+  }
+  return recent;
+}
+
+export function bookRecentAt(book: Book, items: readonly Item[]): number {
+  return Math.max(book.updatedAt, recentItems(items).get(book.id) ?? -Infinity);
+}
+
+export function shelfBooks(books: readonly Book[], items: readonly Item[]): Book[] {
+  const recent = recentItems(items);
+  const timestamp = (book: Book) => Math.max(book.updatedAt, recent.get(book.id) ?? -Infinity);
+  return books.filter((book) => book.deletedAt == null)
+    .sort((a, b) => timestamp(b) - timestamp(a) || byId(b, a));
 }
 
 function decideDefault(got: TxGot, candidate: Book): { write: TxWrite; result: string } {
@@ -191,7 +241,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       snapshot = {
         status: 'ready',
         error: null,
-        books: all.books.filter((book) => book.deletedAt == null).sort((a, b) => b.updatedAt - a.updatedAt || byId(b, a)),
+        books: all.books.filter((book) => book.deletedAt == null).sort(newestBook),
         items: all.items.filter((item) => item.deletedAt == null).sort(newestItem),
         defaultBookId,
       };
@@ -253,6 +303,73 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         db.requestPersist();
       }
       return item;
+    },
+    async createBook(input) {
+      await init();
+      const values = normalizeBookInput(input, pickCoverPreset(snapshot.books));
+      const now = deps.now();
+      const book: Book = {
+        ...values,
+        id: uuidv7(now, deps.random),
+        coverLocalUri: null,
+        coverRemoteKey: null,
+        themeId: null,
+        isDefault: false,
+        lastView: 'collage',
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      };
+      await db.transact(['books'], {}, () => ({ write: { books: [book] }, result: book }));
+      snapshot = { ...snapshot, books: [book, ...snapshot.books].sort(newestBook) };
+      emit();
+      return book;
+    },
+    async updateBook(id, input) {
+      await init();
+      const values = normalizeBookInput(input, COVER_PRESET_IDS[0]);
+      const keepCoverPreset = input.coverPreset == null;
+      const now = deps.now();
+      const updated = await db.transact(['books'], { books: [id] }, ({ books }) => {
+        const book = books[0];
+        if (!book || book.deletedAt != null) throw new NotesError('book_unavailable');
+        const row = {
+          ...book, ...values, coverPreset: keepCoverPreset ? book.coverPreset : values.coverPreset, updatedAt: now,
+        };
+        return { write: { books: [row] }, result: row };
+      });
+      snapshot = { ...snapshot, books: [updated, ...snapshot.books.filter((book) => book.id !== id)].sort(newestBook) };
+      emit();
+      return updated;
+    },
+    async deleteBook(id, mode) {
+      await init();
+      const now = deps.now();
+      const items = await db.transact(
+        ['books', 'items', 'meta'], { books: 'all', items: 'all', meta: ['defaultBookId'] },
+        ({ books, items, meta }) => {
+          const target = books.find((book) => book.id === id);
+          if (!target || target.deletedAt != null) throw new NotesError('book_unavailable');
+          if (target.isDefault || target.id === meta.defaultBookId) throw new NotesError('default_book');
+          const fallback = books.find((book) => book.id === meta.defaultBookId && book.isDefault && book.deletedAt == null);
+          if (!fallback) throw new NotesError('unavailable');
+          const changed = items.filter((item) => item.bookId === id && item.deletedAt == null)
+            .map((item) => mode === 'move'
+              ? { ...item, bookId: fallback.id, updatedAt: now }
+              : { ...item, deletedAt: now, updatedAt: now });
+          const book = { ...target, deletedAt: now, updatedAt: now };
+          return { write: { books: [book], items: changed }, result: changed };
+        },
+      );
+      const changedIds = new Set(items.map((item) => item.id));
+      const remaining = snapshot.items.filter((item) => !changedIds.has(item.id));
+      snapshot = {
+        ...snapshot,
+        books: snapshot.books.filter((book) => book.id !== id),
+        items: (mode === 'move' ? [...remaining, ...items] : remaining).sort(newestItem),
+      };
+      emit();
+      return { moved: mode === 'move' ? items.length : 0, deleted: mode === 'delete' ? items.length : 0 };
     },
   };
 }
