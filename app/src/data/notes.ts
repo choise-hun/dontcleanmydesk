@@ -94,7 +94,7 @@ export type NotesErrorCode = 'unavailable' | 'quota' | 'book_unavailable' | 'emp
 export type CoverPresetId = typeof COVER_PRESET_IDS[number];
 export interface BookInput { name: string; period?: string | null; coverPreset?: string | null }
 export type BookDeleteMode = 'move' | 'delete';
-export interface EditorCreateInput { title: string | null; content: string; bookId?: string }
+export interface EditorCreateInput { title: string | null; content: string; bookId?: string; tags?: readonly string[] }
 export interface EditorPatch { title?: string | null; content?: string; tags?: string[]; bookId?: string }
 export interface EditorUpdateInput { base: EditorPatch; patch: EditorPatch }
 
@@ -143,6 +143,7 @@ export interface NotesRepo {
   addTextItem(content: string, bookId?: string): Promise<Item>;
   createEditorItem(input: EditorCreateInput): Promise<Item>;
   updateEditorItem(id: string, input: EditorUpdateInput): Promise<Item>;
+  refreshEditorItem(id: string): Promise<Item | null>;
   createBook(input: BookInput): Promise<Book>;
   updateBook(id: string, input: BookInput): Promise<Book>;
   deleteBook(id: string, mode: BookDeleteMode): Promise<{ moved: number; deleted: number }>;
@@ -204,7 +205,7 @@ function active<T extends { deletedAt: number | null }>(row: T): boolean {
   return row.deletedAt == null;
 }
 
-type NewItemValues = Pick<Item, 'type' | 'title' | 'content' | 'sourceUrl' | 'color'>;
+type NewItemValues = Pick<Item, 'type' | 'title' | 'content' | 'sourceUrl' | 'color'> & Partial<Pick<Item, 'tags'>>;
 
 function newItem(id: string, bookId: string, now: number, values: NewItemValues): Item {
   return {
@@ -407,14 +408,14 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
     return inflight;
   }
 
-  async function writeTextRecord(title: string | null, content: string, bookId?: string): Promise<Item> {
+  async function writeTextRecord(title: string | null, content: string, bookId?: string, tags: string[] = []): Promise<Item> {
     await init();
     const target = bookId ?? snapshot.defaultBookId;
     if (target === null) throw new NotesError('book_unavailable');
     const { type, sourceUrl } = classifyText(content);
     const now = deps.now();
     const item = newItem(uuidv7(now, deps.random), target, now, {
-      type, title, content, sourceUrl, color: contentColor(sourceUrl ?? content),
+      type, title, content, sourceUrl, color: contentColor(sourceUrl ?? content), tags,
     });
     await db.transact(['books', 'items'], { books: [target] }, ({ books }) => {
       if (!books[0] || books[0].deletedAt != null) throw new NotesError('book_unavailable');
@@ -443,7 +444,28 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       const content = normalizeItemContent(input.content);
       if (!content.trim()) throw new NotesError('empty');
       if (extractAttachmentTokens(content).length > 0) throw new NotesError('invalid', 'attachment_token_invalid');
-      return writeTextRecord(title, content, input.bookId);
+      return writeTextRecord(title, content, input.bookId, normalizeTags(input.tags ?? []));
+    },
+    async refreshEditorItem(id) {
+      await init();
+      const previous = snapshot.items.find((row) => row.id === id);
+      const latest = await db.transact(['items'], { items: [id] }, ({ items }) => {
+        const row = items[0];
+        return { write: {}, result: row && active(row) ? row : null };
+      });
+      const cached = snapshot.items.find((row) => row.id === id);
+      // A local write or deletion can publish while the refresh is pending.
+      if (cached !== previous) return cached ?? null;
+      if (cached) {
+        snapshot = {
+          ...snapshot,
+          items: latest
+            ? snapshot.items.map((row) => row.id === id ? latest : row)
+            : snapshot.items.filter((row) => row.id !== id),
+        };
+        emit();
+      }
+      return latest;
     },
     async updateEditorItem(id, { base, patch }) {
       const hasTitle = Object.prototype.hasOwnProperty.call(patch, 'title');

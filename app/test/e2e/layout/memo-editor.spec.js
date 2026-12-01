@@ -42,6 +42,107 @@ function makePngBuffer() {
   );
 }
 
+test('E-23 리뷰: 전달된 초안은 추가 편집 없이 이탈 또는 자동저장으로 저장된다', async ({ page }) => {
+  await start(page);
+  await quickInput(page).fill('전달된 초안');
+  await page.locator('#quickExpand').click();
+  await page.locator('#editorBack').click();
+  await expect(editor(page)).toBeHidden();
+  expect(await readItemsFromDb(page)).toMatchObject([{ content: '전달된 초안' }]);
+  await expect(quickInput(page)).toHaveValue('');
+
+  await quickInput(page).fill('추가 편집 없는 자동저장');
+  await page.locator('#quickExpand').click();
+  await expect(page.locator('#editorStatus')).toHaveText('저장됨');
+  expect(await readItemsFromDb(page)).toMatchObject([
+    { content: '전달된 초안' },
+    { content: '추가 편집 없는 자동저장' },
+  ]);
+});
+
+test('E-23 리뷰: 새 메모와 초기 태그는 실패 시 함께 롤백되고 재시도로 한 번 저장된다', async ({ page }) => {
+  await page.clock.install({ time: 0 });
+  await start(page);
+  await page.clock.pauseAt(60_000);
+  await quickInput(page).fill('태그 있는 초안');
+  await page.locator('#quickExpand').click();
+  const tag = page.getByRole('textbox', { name: '태그 추가' });
+  await tag.fill('여행');
+  await tag.press('Enter');
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (row, ...args) {
+      if (this.name === 'items' && row.tags.includes('여행')) {
+        IDBObjectStore.prototype.put = put;
+        throw new DOMException('Full', 'QuotaExceededError');
+      }
+      return put.call(this, row, ...args);
+    };
+  });
+  await page.locator('#editorBack').click();
+  await expect(page.locator('#editorError')).toContainText('저장 공간이 부족해');
+  expect(await readItemsFromDb(page)).toHaveLength(0);
+  await page.getByRole('button', { name: '재시도' }).click();
+  await expect(page.locator('#editorStatus')).toHaveText('저장됨');
+  expect(await readItemsFromDb(page)).toMatchObject([{ content: '태그 있는 초안', tags: ['여행'] }]);
+});
+
+test('E-23 리뷰: 저장 응답에서 외부 제목을 반영하고 대기 중 입력한 본문을 보존한다', async ({ page, context }) => {
+  await start(page);
+  await saveQuick(page, '기존 본문');
+  await quickInput(page).blur();
+  await rows(page).first().locator('button').click();
+  await expect(editor(page)).toBeVisible();
+  const otherTab = await context.newPage();
+  await otherTab.goto(HOME);
+  await rows(otherTab).first().locator('button').click();
+  await otherTab.locator('#editorTitle').fill('다른 탭 제목');
+  await otherTab.locator('#editorBack').click();
+  await expect(editor(otherTab)).toBeHidden();
+  await otherTab.close();
+
+  await page.evaluate(() => {
+    const transaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (stores, mode, ...args) {
+      const tx = transaction.call(this, stores, mode, ...args);
+      if (mode === 'readwrite' && stores.includes('items')) {
+        IDBDatabase.prototype.transaction = transaction;
+        tx.addEventListener('complete', (event) => {
+          const handler = tx.oncomplete;
+          tx.oncomplete = null;
+          window.__releaseEditorSave = () => handler.call(tx, event);
+        }, { once: true });
+      }
+      return tx;
+    };
+  });
+  const body = page.locator('#editorBody');
+  await body.fill('첫 본문 변경');
+  await page.waitForFunction(() => typeof window.__releaseEditorSave === 'function');
+  await body.fill('응답 대기 중 입력한 본문');
+  await page.evaluate(() => window.__releaseEditorSave());
+  await expect(page.locator('#editorTitle')).toHaveValue('다른 탭 제목');
+  await expect(body).toHaveValue('응답 대기 중 입력한 본문');
+  await page.locator('#editorBack').click();
+  await expect(editor(page)).toBeHidden();
+  expect(await readItemsFromDb(page)).toMatchObject([
+    { title: '다른 탭 제목', content: '응답 대기 중 입력한 본문' },
+  ]);
+});
+
+test('E-24 리뷰: 본문 URL을 저장하면 같은 편집 세션에서 링크가 갱신된다', async ({ page }) => {
+  await start(page);
+  await saveQuick(page, '텍스트 메모');
+  await quickInput(page).blur();
+  await rows(page).first().locator('button').click();
+  await expect(editor(page)).toBeVisible();
+  for (const url of ['https://example.com/first', 'https://example.com/replacement']) {
+    await page.locator('#editorBody').fill(url);
+    await expect(editor(page).getByRole('link')).toHaveAttribute('href', url);
+    await expect(editor(page).getByRole('link')).toHaveText(url);
+  }
+});
+
 test('E-23 작성·자동저장 타이밍·IME·이탈 flush·실패 재시도·동시성 가드', async ({ page }) => {
   await page.clock.install();
   await page.goto(HOME);
@@ -122,7 +223,13 @@ test('E-23b 저장 실패 재시도·편집 폐기·충돌·늦은 응답 격리
   await expect(editor(page)).toBeVisible();
   await expect(page.locator('#editorError')).toContainText('저장 공간이 부족해 저장하지 못했어요.');
   await expect(page.getByRole('button', { name: '재시도' })).toBeVisible();
-  await expect(page.getByRole('button', { name: '편집 폐기' })).toBeVisible();
+  await page.getByRole('button', { name: '편집 폐기' }).click();
+  await expect(editor(page)).toBeHidden();
+  await expect(rows(page).nth(1)).toContainText('메모 A');
+  await rows(page).nth(1).locator('button').click();
+  await page.locator('#editorBody').fill('실패할 수정');
+  await page.locator('#editorBack').click();
+  await expect(page.locator('#editorError')).toContainText('저장 공간이 부족해 저장하지 못했어요.');
 
   // 복구 후 재시도
   await page.evaluate(() => { IDBObjectStore.prototype.put = window.__origPut; });
@@ -157,8 +264,13 @@ test('E-23b 저장 실패 재시도·편집 폐기·충돌·늦은 응답 격리
   await expect(editor(page)).toBeVisible();
   await expect(page.locator('#editorError')).toContainText('다른 곳에서 이 메모가 수정되었어요.');
   await expect(page.getByRole('button', { name: '다시 열기' })).toBeVisible();
-  await page.getByRole('button', { name: '편집 폐기' }).click();
+  await page.getByRole('button', { name: '다시 열기' }).click();
+  await expect(page.locator('#editorBody')).toHaveValue('외부 수정본');
+  await expect(rows(page).filter({ hasText: '외부 수정본' })).toHaveCount(1);
+  await page.locator('#editorBody').fill('최신 내용에서 다시 수정');
+  await page.locator('#editorBack').click();
   await expect(editor(page)).toBeHidden();
+  expect((await readItemsFromDb(page)).find((item) => item.id === itemAId).content).toBe('최신 내용에서 다시 수정');
   await page.reload();
   await expect(rows(page)).toHaveCount(2);
 

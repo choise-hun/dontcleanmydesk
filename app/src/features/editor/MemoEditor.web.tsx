@@ -194,7 +194,7 @@ export default function MemoEditor({
   const [unavailable, setUnavailable] = useState(() => Boolean(itemId && !initialItem));
   const [committedId, setCommittedId] = useState<string | null>(() => initialItem?.id ?? null);
   const [createdAt] = useState(() => initialItem?.createdAt ?? Date.now());
-  const [sourceUrl] = useState(() => initialItem?.sourceUrl ?? null);
+  const [sourceUrl, setSourceUrl] = useState(() => initialItem?.sourceUrl ?? null);
 
   const [draft, setDraft] = useState<EditorDraft>(() => ({
     title: initialItem?.title ?? '',
@@ -222,7 +222,7 @@ export default function MemoEditor({
     bookId: initialItem?.bookId ?? initialBookId,
   });
   const draftRef = useRef<EditorDraft>(draft);
-  const revisionRef = useRef(0);
+  const revisionRef = useRef(!itemId && initialContent.trim() ? 1 : 0);
   const savedRevisionRef = useRef(0);
   const failedRevisionRef = useRef(-1);
   const composingRef = useRef(false);
@@ -268,6 +268,37 @@ export default function MemoEditor({
     scheduleSave();
   }
 
+  function acceptSave(saved: Item, sent: EditorDraft, targetRev: number, patch?: EditorPatch) {
+    const pending = draftRef.current;
+    const titleEdited = pending.title !== sent.title;
+    const contentEdited = pending.content !== sent.content;
+    const tagsEdited = !sameTagList(pending.tags, sent.tags);
+    const bookEdited = pending.bookId !== sent.bookId;
+    const next: EditorDraft = {
+      title: titleEdited ? pending.title : saved.title ?? '',
+      content: contentEdited ? pending.content : saved.content,
+      tags: tagsEdited ? pending.tags : saved.tags,
+      bookId: bookEdited ? pending.bookId : saved.bookId,
+    };
+    // A field first edited in flight still needs to detect conflicts against the value the user saw.
+    const previous = baseRef.current;
+    baseRef.current = {
+      title: patch && patch.title === undefined && titleEdited ? previous.title : saved.title,
+      content: patch && patch.content === undefined && contentEdited ? previous.content : saved.content,
+      tags: patch && patch.tags === undefined && tagsEdited ? previous.tags : saved.tags,
+      bookId: patch && patch.bookId === undefined && bookEdited ? previous.bookId : saved.bookId,
+    };
+    draftRef.current = next;
+    setDraft(next);
+    setSourceUrl(saved.sourceUrl);
+    savedRevisionRef.current = targetRev;
+    setStatusText('저장됨');
+    setSaveError('');
+    setConflict(false);
+    setCanDiscard(false);
+    if (revisionRef.current > targetRev) scheduleSave();
+  }
+
   function flush(manual: boolean): Promise<boolean> {
     clearTimer();
     const run = queueRef.current.then(async (): Promise<boolean> => {
@@ -287,35 +318,20 @@ export default function MemoEditor({
         }
         setStatusText('저장 중…');
         try {
-          let saved = await notes.createEditorItem({
+          const saved = await notes.createEditorItem({
             title: current.title,
             content: current.content,
             bookId: current.bookId,
+            tags: current.tags,
           });
-          if (current.tags.length > 0) {
-            saved = await notes.updateEditorItem(saved.id, {
-              base: { tags: [] },
-              patch: { tags: current.tags },
-            });
-          }
           if (mountedSessionRef.current !== sessionId) return true;
           committedIdRef.current = saved.id;
           setCommittedId(saved.id);
-          baseRef.current = {
-            title: saved.title,
-            content: saved.content,
-            tags: [...saved.tags],
-            bookId: saved.bookId,
-          };
-          savedRevisionRef.current = targetRev;
-          setStatusText('저장됨');
-          setSaveError('');
-          setCanDiscard(false);
+          acceptSave(saved, current, targetRev);
           if (initialContent && !initialDraftDeliveredRef.current) {
             initialDraftDeliveredRef.current = true;
             onCommittedInitialDraft?.(initialContent);
           }
-          if (revisionRef.current > targetRev) scheduleSave();
           return true;
         } catch (cause) {
           if (mountedSessionRef.current !== sessionId) return false;
@@ -359,18 +375,7 @@ export default function MemoEditor({
       try {
         const saved = await notes.updateEditorItem(currentId, { base, patch });
         if (mountedSessionRef.current !== sessionId) return true;
-        baseRef.current = {
-          title: saved.title,
-          content: saved.content,
-          tags: [...saved.tags],
-          bookId: saved.bookId,
-        };
-        savedRevisionRef.current = targetRev;
-        setStatusText('저장됨');
-        setSaveError('');
-        setConflict(false);
-        setCanDiscard(false);
-        if (revisionRef.current > targetRev) scheduleSave();
+        acceptSave(saved, current, targetRev, patch);
         return true;
       } catch (cause) {
         if (mountedSessionRef.current !== sessionId) return false;
@@ -391,6 +396,19 @@ export default function MemoEditor({
   const flushRef = useRef(flush);
   useLayoutEffect(() => { flushRef.current = flush; });
 
+  useLayoutEffect(() => {
+    mountedSessionRef.current = sessionId;
+    if (revisionRef.current !== savedRevisionRef.current) {
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        void flushRef.current(false);
+      }, AUTO_SAVE_MS);
+    }
+    return () => {
+      mountedSessionRef.current = -1;
+    };
+  }, [sessionId]);
+
   useEffect(() => {
     function onVisibility() {
       if (document.visibilityState === 'hidden') void flushRef.current(false);
@@ -398,7 +416,6 @@ export default function MemoEditor({
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
-      mountedSessionRef.current = -1;
     };
   }, []);
 
@@ -417,28 +434,41 @@ export default function MemoEditor({
     onClose();
   }
 
-  function reloadLatest() {
+  function reloadLatest(): void {
     const id = committedIdRef.current;
-    const latest = id ? items.find((row) => row.id === id) : null;
-    if (!latest) {
-      setUnavailable(true);
-      return;
-    }
-    const next: EditorDraft = {
-      title: latest.title ?? '',
-      content: latest.content,
-      tags: [...latest.tags],
-      bookId: latest.bookId,
-    };
-    baseRef.current = { title: latest.title, content: latest.content, tags: [...latest.tags], bookId: latest.bookId };
-    draftRef.current = next;
-    savedRevisionRef.current = revisionRef.current;
-    failedRevisionRef.current = -1;
-    setDraft(next);
-    setSaveError('');
-    setConflict(false);
-    setCanDiscard(false);
-    setStatusText('최신 내용을 불러왔어요');
+    if (!id) return;
+    clearTimer();
+    const targetRev = revisionRef.current;
+    const isCurrent = () => mountedSessionRef.current === sessionId && revisionRef.current === targetRev;
+    queueRef.current = queueRef.current.then(async () => {
+      if (!isCurrent()) return false;
+      try {
+        const latest = await notes.refreshEditorItem(id);
+        if (!isCurrent()) return false;
+        if (!latest) {
+          setUnavailable(true);
+          return false;
+        }
+        const nextBase: EditorBase = {
+          title: latest.title, content: latest.content, tags: latest.tags, bookId: latest.bookId,
+        };
+        const next: EditorDraft = { ...nextBase, title: latest.title ?? '' };
+        baseRef.current = nextBase;
+        draftRef.current = next;
+        savedRevisionRef.current = targetRev;
+        failedRevisionRef.current = -1;
+        setDraft(next);
+        setSourceUrl(latest.sourceUrl);
+        setSaveError('');
+        setConflict(false);
+        setCanDiscard(false);
+        setStatusText('최신 내용을 불러왔어요');
+        return true;
+      } catch {
+        if (isCurrent()) setSaveError('최신 내용을 불러오지 못했어요. 다시 열어 주세요.');
+        return false;
+      }
+    });
   }
 
   const { texts, tokens } = useMemo(() => splitContentTokens(draft.content), [draft.content]);
