@@ -61,14 +61,18 @@ jobs:
             new=$(git -c core.quotePath=false diff --name-only "$BEFORE" "$HEAD_SHA")
             echo "== 이번 push로 바뀐 것 ($BEFORE..$HEAD_SHA)"; echo "$new"
             if docs_only "$new"; then
-              ok=$(gh api "repos/$REPO/commits/$BEFORE/check-runs?per_page=30" \
-                --jq '[.check_runs[] | select((.name == "CI ok" or .name == "app (typecheck · lint · test · web export)") and .conclusion == "success")] | length' || echo 0)
-              if [ "${ok:-0}" -gt 0 ]; then
-                echo "code=false" >> "$GITHUB_OUTPUT"
-                echo "이번 push는 문서만 + 직전 커밋 CI 통과 — 테스트 건너뜀"
-                exit 0
+              if ! git merge-base --is-ancestor "$BASE" "$BEFORE" 2>/dev/null; then
+                echo "기준 브랜치($BASE)가 직전 커밋($BEFORE) 이후 전진함 — 전부 실행"
+              else
+                ok=$(gh api "repos/$REPO/commits/$BEFORE/check-runs?check_name=CI%20ok&per_page=20" \
+                  --jq '[.check_runs[] | select(.conclusion == "success")] | length' || echo 0)
+                if [ "${ok:-0}" -gt 0 ]; then
+                  echo "code=false" >> "$GITHUB_OUTPUT"
+                  echo "이번 push는 문서만 + 기준 일치 + 직전 커밋 CI ok 통과 — 테스트 건너뜀"
+                  exit 0
+                fi
+                echo "직전 커밋의 CI ok 성공 기록 없음 — 전부 실행"
               fi
-              echo "직전 커밋의 CI 성공 기록 없음 — 전부 실행"
             fi
           fi
           echo "code=true" >> "$GITHUB_OUTPUT"
