@@ -5,9 +5,10 @@ import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { proceduralFace } from '@/data/capture';
-import { type Book, displayTitle, formatMemoDate, type Item, notes, NotesError, shelfBooks, useNotes } from '@/data/notes';
+import { type Book, displayTitle, formatMemoDate, type Item, notes, NotesError, rankTags, shelfBooks, useNotes } from '@/data/notes';
 import BookSheet, { coverClass, CoverTitle } from '@/features/books/BookSheet.web';
 import { useCapture } from '@/features/capture/useCapture.web';
+import MemoEditor from '@/features/editor/MemoEditor.web';
 // @ts-expect-error Expo web CSS Module import (no global *.module.css d.ts in repo)
 import rawStyles from '@/features/home/home.module.css';
 import { useFileUrl } from '@/platform/media.web';
@@ -52,13 +53,24 @@ export default function HomeScreen() {
     if (shared) setDraft(shared);
   }
 
-  const { status, books, items } = useNotes();
+  const { status, books, items, attachments, defaultBookId } = useNotes();
   const [filterBookId, setFilterBookId] = useState<string | null>(null);
+  const [filterTag, setFilterTag] = useState<string | null>(null);
   const [sheet, setSheet] = useState<{ book: Book | null; trigger: HTMLButtonElement } | null>(null);
+  const [editor, setEditor] = useState<{
+    sessionId: number; itemId: string | null; bookId: string; initialContent?: string; trigger: HTMLButtonElement;
+  } | null>(null);
+  const editorSessionSeq = useRef(0);
   const activeBook = books.find((book) => book.id === filterBookId);
   const effectiveFilter = activeBook?.id;
   const shelf = useMemo(() => shelfBooks(books, items), [books, items]);
-  const shown = effectiveFilter ? items.filter((item) => item.bookId === effectiveFilter) : items;
+  const tagCounts = useMemo(() => rankTags(items), [items]);
+  const effectiveTag = filterTag && tagCounts.some(({ tag }) => tag === filterTag) ? filterTag : null;
+  const shown = useMemo(
+    () => items.filter((item) => (!effectiveFilter || item.bookId === effectiveFilter)
+      && (!effectiveTag || item.tags.includes(effectiveTag))),
+    [items, effectiveFilter, effectiveTag],
+  );
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -71,7 +83,7 @@ export default function HomeScreen() {
   const firstReady = useRef(true);
   const latestShare = useRef(shared);
   const fileInput = useRef<HTMLInputElement>(null);
-  const capture = useCapture({ enabled: status !== 'error' && !sheet, targetBookId: effectiveFilter });
+  const capture = useCapture({ enabled: status !== 'error' && !sheet && !editor, targetBookId: effectiveFilter });
 
   useEffect(initialize, []);
   useLayoutEffect(() => { latestShare.current = shared; }, [shared]);
@@ -132,7 +144,16 @@ export default function HomeScreen() {
   const bookNames = new Map(books.map((book) => [book.id, book.name]));
   function openSheet(book: Book | null, trigger: HTMLButtonElement) {
     setMenuOpen(false);
+    setEditor(null);
     setSheet({ book, trigger });
+  }
+  function openEditor(itemId: string | null, trigger: HTMLButtonElement, initialContent?: string) {
+    const targetBookId = effectiveFilter ?? defaultBookId ?? books[0]?.id;
+    if (!targetBookId) return;
+    setMenuOpen(false);
+    setSheet(null);
+    editorSessionSeq.current += 1;
+    setEditor({ sessionId: editorSessionSeq.current, itemId, bookId: targetBookId, initialContent, trigger });
   }
 
   return (
@@ -198,6 +219,14 @@ export default function HomeScreen() {
               event.currentTarget.form?.requestSubmit();
             }}
           />
+          <button id="quickExpand" type="button" aria-label="전체 화면으로 작성" className={styles.expandButton}
+            disabled={status !== 'ready'}
+            onClick={(event) => openEditor(null, event.currentTarget, draft)}>
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+            </svg>
+          </button>
           <div id="quickTools" role="toolbar" aria-label="빠른 입력 도구" className={styles.quickTools}
             data-align-group="tools-left:left">
             {/* 누르는 동안 입력창 포커스를 유지해 도구 바가 닫히지 않게 한다. */}
@@ -219,6 +248,17 @@ export default function HomeScreen() {
             }} />
         </form>
         <p id="quickError" role="alert" className={styles.error}>{status !== 'error' && saveError}</p>
+        {status === 'ready' && tagCounts.length > 0 && (
+          <div id="memoTags" role="group" aria-label="태그 필터" className={styles.memoTags}
+            data-align-group="pane:left,right">
+            <button type="button" aria-pressed={effectiveTag === null} className={styles.tagButton}
+              onClick={() => setFilterTag(null)}>전체</button>
+            {tagCounts.map(({ tag }) => (
+              <button key={tag} type="button" aria-pressed={effectiveTag === tag} className={styles.tagButton}
+                onClick={() => setFilterTag(effectiveTag === tag ? null : tag)}>#{tag}</button>
+            ))}
+          </div>
+        )}
         {(status === 'idle' || status === 'loading') && <p id="homeLoading" role="status">불러오는 중…</p>}
         {status === 'error' && (
           <div id="homeInitError" role="alert" className={styles.initError}>
@@ -228,22 +268,27 @@ export default function HomeScreen() {
         )}
         {status === 'ready' && (shown.length === 0 ? (
           <p id="memoEmpty" className={styles.empty} data-align-group="pane:left,right">
-            {activeBook ? '이 노트에는 아직 메모가 없습니다.' : '아직 메모가 없어요. 위 입력창에 첫 아이디어를 적어 보세요.'}
+            {effectiveTag
+              ? `#${effectiveTag} 태그가 붙은 메모가 없습니다.`
+              : activeBook ? '이 노트에는 아직 메모가 없습니다.' : '아직 메모가 없어요. 위 입력창에 첫 아이디어를 적어 보세요.'}
           </p>
         ) : (
           <ul id="memoList" aria-label="메모 목록" className={styles.list} data-align-group="pane:left,right">
             {shown.map((item) => {
               const alignment = `row-${item.id}:center-y`;
+              const title = displayTitle(item);
               return (
                 <li key={item.id} className={styles.memoRow} data-item-id={item.id} data-type={item.type}
                   data-align-group={alignment}>
                   <MemoThumb item={item} alignment={alignment} />
                   <div className={styles.memoText} data-align-group={alignment}>
-                    <p className={styles.memoTitle} data-layout-ignore="G3: 메모 제목은 한 줄로 표시">{displayTitle(item)}</p>
+                    <p className={styles.memoTitle} data-layout-ignore="G3: 메모 제목은 한 줄로 표시">{title}</p>
                     <p className={styles.memoMeta}>
                       {bookNames.get(item.bookId) ?? '노트 없음'} · {formatMemoDate(item.createdAt, now)}
                     </p>
                   </div>
+                  <button type="button" className={styles.memoOpen} aria-label={`${title} 열기`}
+                    onClick={(event) => openEditor(item.id, event.currentTarget)} />
                 </li>
               );
             })}
@@ -262,6 +307,20 @@ export default function HomeScreen() {
           if (deletedId) setFilterBookId(null);
           setSheet(null);
           (deletedId || !sheet.trigger.isConnected ? newBookButton.current : sheet.trigger)?.focus();
+        }} />}
+      {editor && <MemoEditor key={editor.sessionId} sessionId={editor.sessionId} itemId={editor.itemId}
+        initialBookId={editor.bookId} initialContent={editor.initialContent}
+        books={books} items={items} attachments={attachments}
+        onCommittedInitialDraft={(committed) => {
+          setDraft((current) => current === committed ? '' : current);
+        }}
+        onClose={() => {
+          const trigger = editor.trigger;
+          setEditor(null);
+          setNow(Date.now());
+          requestAnimationFrame(() => {
+            (trigger.isConnected ? trigger : input.current)?.focus();
+          });
         }} />}
     </main>
   );

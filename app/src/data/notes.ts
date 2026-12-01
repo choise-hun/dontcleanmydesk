@@ -83,7 +83,7 @@ export interface MediaInfo {
   thumbnail: { blob: Blob; source: 'resize' | 'frame' | 'cover' } | null;
 }
 
-export const LIMITS = { bookName: 40, bookPeriod: 80, itemTitle: 120 } as const;
+export const LIMITS = { bookName: 40, bookPeriod: 80, itemTitle: 120, tagLength: 20, tagCount: 10 } as const;
 export const DEFAULT_BOOK_NAME = '첫 노트';
 export const COVER_PRESET_IDS = ['cover-1', 'cover-2', 'cover-3', 'cover-4', 'cover-5', 'cover-6', 'cover-7', 'cover-8'] as const;
 export const CONTENT_COLORS: readonly string[] = [
@@ -94,6 +94,9 @@ export type NotesErrorCode = 'unavailable' | 'quota' | 'book_unavailable' | 'emp
 export type CoverPresetId = typeof COVER_PRESET_IDS[number];
 export interface BookInput { name: string; period?: string | null; coverPreset?: string | null }
 export type BookDeleteMode = 'move' | 'delete';
+export interface EditorCreateInput { title: string | null; content: string; bookId?: string; tags?: readonly string[] }
+export interface EditorPatch { title?: string | null; content?: string; tags?: string[]; bookId?: string }
+export interface EditorUpdateInput { base: EditorPatch; patch: EditorPatch }
 
 export class NotesError extends Error {
   constructor(readonly code: NotesErrorCode, message: string = code, readonly cause?: unknown) {
@@ -138,6 +141,9 @@ export interface NotesRepo {
   getSnapshot(): NotesSnapshot;
   subscribe(listener: () => void): () => void;
   addTextItem(content: string, bookId?: string): Promise<Item>;
+  createEditorItem(input: EditorCreateInput): Promise<Item>;
+  updateEditorItem(id: string, input: EditorUpdateInput): Promise<Item>;
+  refreshEditorItem(id: string): Promise<Item | null>;
   createBook(input: BookInput): Promise<Book>;
   updateBook(id: string, input: BookInput): Promise<Book>;
   deleteBook(id: string, mode: BookDeleteMode): Promise<{ moved: number; deleted: number }>;
@@ -199,7 +205,7 @@ function active<T extends { deletedAt: number | null }>(row: T): boolean {
   return row.deletedAt == null;
 }
 
-type NewItemValues = Pick<Item, 'type' | 'title' | 'content' | 'sourceUrl' | 'color'>;
+type NewItemValues = Pick<Item, 'type' | 'title' | 'content' | 'sourceUrl' | 'color'> & Partial<Pick<Item, 'tags'>>;
 
 function newItem(id: string, bookId: string, now: number, values: NewItemValues): Item {
   return {
@@ -223,6 +229,72 @@ function newItem(id: string, bookId: string, now: number, values: NewItemValues)
 
 function newestBook(a: Book, b: Book): number {
   return b.updatedAt - a.updatedAt || byId(b, a);
+}
+
+export function normalizeItemTitle(title: string | null | undefined): string | null {
+  if (title == null) return null;
+  const trimmed = title.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > LIMITS.itemTitle) throw new NotesError('invalid', 'title_too_long');
+  return trimmed;
+}
+
+export function normalizeItemContent(content: string): string {
+  return content.replace(/\r\n?/g, '\n');
+}
+
+export function extractAttachmentTokens(content: string): string[] {
+  return Array.from(content.matchAll(/!\[\[([^\]]*)\]\]/g), (match) => match[1]);
+}
+
+export function normalizeTag(raw: string): string {
+  return raw.trim().replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+}
+
+export function normalizeTags(tags: readonly string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of tags) {
+    const tag = normalizeTag(raw);
+    if (!tag) continue;
+    if (tag.length > LIMITS.tagLength) throw new NotesError('invalid', 'tag_too_long');
+    if (seen.has(tag)) continue;
+    seen.add(tag);
+    out.push(tag);
+    if (out.length > LIMITS.tagCount) throw new NotesError('invalid', 'too_many_tags');
+  }
+  return out;
+}
+
+export function rankTags(items: readonly Item[]): { tag: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    if (item.deletedAt != null) continue;
+    for (const tag of new Set(item.tags)) {
+      if (!tag) continue;
+      counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    }
+  }
+  return Array.from(counts, ([tag, count]) => ({ tag, count }))
+    .sort((a, b) => b.count - a.count || (a.tag < b.tag ? -1 : Number(a.tag > b.tag)));
+}
+
+export function suggestTags(items: readonly Item[], query: string, exclude: readonly string[] = []): string[] {
+  const normalized = normalizeTag(query);
+  if (!normalized) return [];
+  const excluded = new Set(exclude.map(normalizeTag).filter(Boolean));
+  return rankTags(items)
+    .filter(({ tag }) => tag.startsWith(normalized) && !excluded.has(tag))
+    .slice(0, 5)
+    .map(({ tag }) => tag);
+}
+
+function sameTags(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+function sameTokens(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((value, index) => value === b[index]);
 }
 
 export function normalizeBookInput(input: BookInput, fallbackPreset: CoverPresetId) {
@@ -336,6 +408,25 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
     return inflight;
   }
 
+  async function writeTextRecord(title: string | null, content: string, bookId?: string, tags: string[] = []): Promise<Item> {
+    await init();
+    const target = bookId ?? snapshot.defaultBookId;
+    if (target === null) throw new NotesError('book_unavailable');
+    const { type, sourceUrl } = classifyText(content);
+    const now = deps.now();
+    const item = newItem(uuidv7(now, deps.random), target, now, {
+      type, title, content, sourceUrl, color: contentColor(sourceUrl ?? content), tags,
+    });
+    await db.transact(['books', 'items'], { books: [target] }, ({ books }) => {
+      if (!books[0] || books[0].deletedAt != null) throw new NotesError('book_unavailable');
+      return { write: { items: [item] }, result: item };
+    });
+    snapshot = { ...snapshot, items: [item, ...snapshot.items].sort(newestItem) };
+    emit();
+    askPersist();
+    return item;
+  }
+
   return {
     init,
     getSnapshot: () => snapshot,
@@ -346,22 +437,135 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
     async addTextItem(content, bookId) {
       const text = content.trim();
       if (!text) throw new NotesError('empty');
+      return writeTextRecord(null, text, bookId);
+    },
+    async createEditorItem(input) {
+      const title = normalizeItemTitle(input.title);
+      const content = normalizeItemContent(input.content);
+      if (!content.trim()) throw new NotesError('empty');
+      if (extractAttachmentTokens(content).length > 0) throw new NotesError('invalid', 'attachment_token_invalid');
+      return writeTextRecord(title, content, input.bookId, normalizeTags(input.tags ?? []));
+    },
+    async refreshEditorItem(id) {
       await init();
-      const target = bookId ?? snapshot.defaultBookId;
-      if (target === null) throw new NotesError('book_unavailable');
-      const { type, sourceUrl } = classifyText(text);
-      const now = deps.now();
-      const item = newItem(uuidv7(now, deps.random), target, now, {
-        type, title: null, content: text, sourceUrl, color: contentColor(sourceUrl ?? text),
+      const previous = snapshot.items.find((row) => row.id === id);
+      const latest = await db.transact(['items'], { items: [id] }, ({ items }) => {
+        const row = items[0];
+        return { write: {}, result: row && active(row) ? row : null };
       });
-      await db.transact(['books', 'items'], { books: [target] }, ({ books }) => {
-        if (!books[0] || books[0].deletedAt != null) throw new NotesError('book_unavailable');
-        return { write: { items: [item] }, result: item };
+      const cached = snapshot.items.find((row) => row.id === id);
+      // A local write or deletion can publish while the refresh is pending.
+      if (cached !== previous) return cached ?? null;
+      if (cached) {
+        snapshot = {
+          ...snapshot,
+          items: latest
+            ? snapshot.items.map((row) => row.id === id ? latest : row)
+            : snapshot.items.filter((row) => row.id !== id),
+        };
+        emit();
+      }
+      return latest;
+    },
+    async updateEditorItem(id, { base, patch }) {
+      const hasTitle = Object.prototype.hasOwnProperty.call(patch, 'title');
+      const hasContent = Object.prototype.hasOwnProperty.call(patch, 'content');
+      const hasTags = Object.prototype.hasOwnProperty.call(patch, 'tags');
+      const hasBookId = Object.prototype.hasOwnProperty.call(patch, 'bookId');
+      const nextTitle = hasTitle ? normalizeItemTitle(patch.title) : undefined;
+      const nextContent = hasContent ? normalizeItemContent(patch.content ?? '') : undefined;
+      const nextTags = hasTags ? normalizeTags(patch.tags ?? []) : undefined;
+      const nextBookId = hasBookId ? patch.bookId : undefined;
+      if (hasBookId && !nextBookId) throw new NotesError('book_unavailable');
+      await init();
+      const baseTokens = hasContent && typeof base.content === 'string'
+        ? extractAttachmentTokens(normalizeItemContent(base.content)) : [];
+      const nextTokens = hasContent && nextContent !== undefined ? extractAttachmentTokens(nextContent) : [];
+      const attachmentIds = hasContent ? Array.from(new Set(baseTokens.filter(Boolean))) : [];
+      const stores: StoreName[] = attachmentIds.length > 0 ? ['books', 'items', 'attachments'] : ['books', 'items'];
+      const read: TxRead = {
+        books: hasBookId && nextBookId ? [nextBookId] : 'all',
+        items: [id],
+        attachments: attachmentIds.length > 0 ? attachmentIds : undefined,
+      };
+      const outcome = await db.transact<{ item: Item; changed: boolean }>(stores, read, (got) => {
+        const current = got.items[0];
+        if (!current || !active(current)) throw new NotesError('invalid', 'item_unavailable');
+        if (hasTitle && Object.prototype.hasOwnProperty.call(base, 'title') && current.title !== (base.title ?? null)) {
+          throw new NotesError('invalid', 'editor_conflict');
+        }
+        if (hasContent && Object.prototype.hasOwnProperty.call(base, 'content')
+          && current.content !== normalizeItemContent(base.content ?? '')) {
+          throw new NotesError('invalid', 'editor_conflict');
+        }
+        if (hasTags && Object.prototype.hasOwnProperty.call(base, 'tags') && !sameTags(current.tags, base.tags ?? [])) {
+          throw new NotesError('invalid', 'editor_conflict');
+        }
+        if (hasBookId && Object.prototype.hasOwnProperty.call(base, 'bookId') && current.bookId !== base.bookId) {
+          throw new NotesError('invalid', 'editor_conflict');
+        }
+        const finalBookId = hasBookId && nextBookId ? nextBookId : current.bookId;
+        const targetBook = got.books.find((book) => book.id === finalBookId);
+        if (!targetBook || !active(targetBook)) throw new NotesError('book_unavailable');
+
+        let finalType = current.type;
+        let finalSourceUrl = current.sourceUrl;
+        let finalLinkMeta = current.linkMeta;
+        if (hasContent && nextContent !== undefined) {
+          const currentTokens = extractAttachmentTokens(current.content);
+          if (!sameTokens(currentTokens, nextTokens)) throw new NotesError('invalid', 'attachment_token_invalid');
+          const hasValidAttachment = currentTokens.length > 0 && got.attachments.some(
+            (at) => active(at) && at.itemId === current.id && currentTokens.includes(at.id),
+          );
+          const textOnly = nextContent.replace(/!\[\[[^\]]*\]\]/g, '').trim();
+          if (!textOnly && !hasValidAttachment && !current.sourceUrl) throw new NotesError('empty');
+          if (!hasValidAttachment) {
+            const classified = classifyText(nextContent);
+            if (classified.sourceUrl) {
+              if (!current.typeLocked) finalType = classified.type;
+              if (classified.sourceUrl !== current.sourceUrl) {
+                finalSourceUrl = classified.sourceUrl;
+                finalLinkMeta = null;
+              }
+            } else if (!current.sourceUrl && !current.typeLocked) {
+              finalType = 'text';
+            }
+          }
+        }
+        const finalTitle = hasTitle ? (nextTitle ?? null) : current.title;
+        const finalContent = hasContent ? (nextContent ?? '') : current.content;
+        const finalTags = hasTags ? (nextTags ?? []) : current.tags;
+        const changed = finalTitle !== current.title
+          || finalContent !== current.content
+          || !sameTags(finalTags, current.tags)
+          || finalBookId !== current.bookId
+          || finalType !== current.type
+          || finalSourceUrl !== current.sourceUrl
+          || finalLinkMeta !== current.linkMeta;
+        if (!changed) return { write: {}, result: { item: current, changed: false } };
+        const updated: Item = {
+          ...current,
+          bookId: finalBookId,
+          type: finalType,
+          title: finalTitle,
+          content: finalContent,
+          sourceUrl: finalSourceUrl,
+          linkMeta: finalLinkMeta,
+          tags: finalTags,
+          updatedAt: deps.now(),
+        };
+        return { write: { items: [updated] }, result: { item: updated, changed: true } };
       });
-      snapshot = { ...snapshot, items: [item, ...snapshot.items].sort(newestItem) };
-      emit();
-      askPersist();
-      return item;
+      if (!outcome.changed) return outcome.item;
+      // 삭제된 행을 늦은 콜백이 되살리지 않도록 현재 snapshot에 행이 있을 때만 갱신한다.
+      if (snapshot.items.some((row) => row.id === outcome.item.id)) {
+        snapshot = {
+          ...snapshot,
+          items: snapshot.items.map((row) => row.id === outcome.item.id ? outcome.item : row),
+        };
+        emit();
+      }
+      return outcome.item;
     },
     async addFileItem(file, bookId) {
       // 검사는 init·시계·난수·트랜잭션 전에 한다(D9).

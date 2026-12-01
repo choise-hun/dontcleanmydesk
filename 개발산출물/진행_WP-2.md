@@ -4,8 +4,8 @@
 
 - **계획 ID:** `계획/상용_서비스_계획.md`의 `WP-2`
 - **근거:** [요구사항](../docs/requirements.md) §3(S-01·S-02·S-05)·§4(CAP·CLS·TAG·THM·BOOK·EDT·SYN)·§6·§8(NFR-01·02·05·06)·§9 WP-2·§10, [WP-2 전체 개요 초안](명세/WP-2_구현명세.md)(2026-11-24 Windows/Codex — Step 분할·결정은 이 파일이 우선), [WP-2 시안](시안/WP-2_시안.html), [WP-1 완료](완료/진행_WP-1.md)
-- **현재 상태:** WP-2-3 4단계 검증·문서·PR #9 정리 완료 및 사용자 Docker 8081 조작 피드백 4건 기록(2026-11-30, §4.8·[결과 파일](결과/WP-2-3_다중_입력.md) §5). **PR #9 머지 대기.** WP-2-4 진행은 WP-2-3 머지 후 시니어 1단계(명세 작성)로 시작.
-- **승인 범위:** 2026-11-25 D-01·D-03·D-04·Q-01/Q-09, 2026-11-30 D-02·D-04·S-01 B·S-02 A·S-05 C 확정. WP-2-1 시니어 0단계(`cfb7eb9`)와 주니어 4단계 완료. 2026-11-30 사용자 지시로 WP-2-2 명세 및 Q-10·Q-11 확정, 이 세션은 명세 §2 구현·표적 검증·진행 기록·커밋·작업 브랜치 push 승인. 전체 회귀·신규 PR·CI/리뷰·결과 파일은 주니어 4단계 범위이며 머지는 사용자 담당.
+- **현재 상태:** WP-2-4 PR #10 리뷰 5건 수정(`122eee8`) 인수 후 전체 앱 회귀·웹 export·Docker 8081 E2E 4종(74/74)·W1-04·스크린샷 검증 완료. PR #10 갱신 및 최종 CI·리뷰 확인 단계. Q-14·Q-15 추천안 확정(2026-12-01 사용자).
+- **승인 범위:** 2026-11-25 D-01·D-03·D-04·Q-01/Q-09, 2026-11-30 D-02·D-04·S-01 B·S-02 A·S-05 C·Q-10·Q-11·Q-04·Q-12·Q-13 확정. 2026-12-01 사용자 지시로 Q-14(WP-2-4 편집 코어 먼저 진행, 미디어 편집·삭제/보관·S-01 c/d는 독립 Step으로 WP-2 관문 전 배치)·Q-15(`createEditorItem`·`updateEditorItem`·`NotesError` 재사용·홈 안 전체 화면 `dialog#memoEditor`) 및 WP-2-4 구현·`step/WP-2-4` 커밋/push 승인. 전체 회귀·신규 PR·CI/리뷰·결과 파일은 주니어 4단계 범위이며 머지는 사용자 담당.
 - **담당·충돌 파일:** 모든 Step [시니어] 기본 배정(§3). WP-2-2 착수 시 열린 PR 0건. 기존 진행 파일 변경과 로컬 명세 원본을 보존했다.
 
 ## 1. 공식 문서·전제 확인
@@ -35,8 +35,10 @@
 | Q-10 | `DESIGN.md` §2의 `#1f1d1b` 차콜 2단 그림자와 나무색을 뺀 저채도 표지 8색. 이 결정을 명세 D5·D7 및 시안·`CLAUDE.md` 불변식 4의 갈색 그림자보다 우선한다. | 2026-11-30 사용자 지시. 시안의 프리셋 구조와 스택 배치 유지 | **확정 2026-11-30 사용자** |
 | Q-11 | 웹에서 표지 위 44×44 편집 버튼을 사용한다. 모바일 조작과 길게 누르기는 후속 단계에서 판단한다. | 2026-11-30 사용자 지시, D8 기본안 | **확정 2026-11-30 사용자** |
 | Q-04 | (A) 파일과 명시적 링크 카드 합계 10개, 파일만 `Attachment` 행, 첫 유효 블록이 유형 결정 | 개요 초안 §1, WP-2-3 명세 §1.1·D4. WP-2-3 구현은 A·B가 같고 차이는 WP-2-4 | **확정 2026-11-30 사용자(추천안)** |
-| Q-12 | (A) WP-2-3 = 수집 코어(7파일), 클립보드 제안·PWA/Share Target·사용자 표지 이미지는 새 대기능 `WP-2B`(1 Step, WP-2-4 뒤·WP-2 관문 전) | WP-2-3 명세 §1.2, 협업 §1.2 상한 | **확정 2026-11-30 사용자(추천안)** — 계획 파일 반영은 다음 시니어 작업 PR |
+| Q-12 | (A) WP-2-3 = 수집 코어, 클립보드 제안·PWA/Share Target·사용자 표지 이미지는 `WP-2B`(1 Step 기준, WP-2-4 뒤·WP-2 관문 전) | WP-2-3 명세 §1.2, 협업 §1.2 상한 | **확정 2026-11-30 사용자(추천안)** — 상용 계획 §1에 로컬 반영(2026-12-01). Step 재산정은 Q-16 대기 |
 | Q-13 | (a) 확정 시안 압축 도구 바를 도입하되 `첨부`만 노출 | WP-2-3 명세 D21, 시안 S-01 B, §2 원칙 | **확정 2026-11-30 사용자(추천안)** |
+| Q-14·Q-15 | WP-2-4 편집 코어 먼저 진행(미디어 편집·삭제/보관·S-01 c/d는 독립 Step으로 WP-2 관문 전 배치), `NotesRepo` 연산 2개(`createEditorItem`·`updateEditorItem`)·`NotesError` 재사용·홈 안 전체 화면 `dialog#memoEditor` 진입 | [WP-2-4 명세 §7](명세/WP-2-4_구현명세.md#7-사용자-결정-및-착수) | **확정 2026-12-01 사용자(추천안)** |
+| Q-16·Q-17 | WP-2B 2 Step과 S-05 데이터(a·b), S-01 첨부 초안과 완료 저장(c·d) | [WP-2-4 명세 §1·§7](명세/WP-2-4_구현명세.md) | 각 후속 명세에서 결정 |
 | 원칙 | 뒤 Step 기능의 버튼·영역은 동작하는 Step에서 노출한다 | 가짜 진입점 방지 | 기본값(AI) |
 
 ## 3. 단계 표
@@ -47,11 +49,11 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | WP-2-1 | 빠른 메모 저장: 로컬 저장소 `collage-notes`·기본 노트·S-01 빠른 작성·메모 목록·레거시 `/legacy` 분리. FR-CAP-01·02, FR-BOOK-03, FR-SYN-01·02 | [시니어] 예·예·예 | [WP-2-1 명세](명세/WP-2-1_구현명세.md), 이 파일 | `결과/WP-2-1_빠른_메모.md` | 명세 §7 U-01~11·E-01~08·W1-04 통과, 4폭+다크 스크린샷 | 높음 / Claude(구현), Gemini(4단계) | 완료 — PR #7 머지 2026-11-30 |
 | WP-2-2 | 노트 책장과 S-05: 표지 카드(프리셋 8종·세로 제목·그림자)·최근 수정순(D8 파생), S-05 C 수정(큰 표지+중심 대칭 Cover-Flow 30% 겹침 스택) 생성·편집, 노트 삭제(기본 노트로 옮기기/함께 삭제, 원자적), 표지 탭 → 홈 내 필터(재탭·`내 노트` 탭으로 전체 복귀, D-02 확정). FR-BOOK-01·02(프리셋)·03(편집)·04 | [시니어] 아니오·예(QuickPane 공유)·예(삭제와 진행 중 저장 경합) | [WP-2-2 명세](명세/WP-2-2_구현명세.md), 이 파일 §2·§4.4 | `결과/WP-2-2_노트_책장.md` | 명세 §7 U-12~19·E-08~15 통과, 4폭+다크 스크린샷, 로컬 조작 확인 | 높음 / Codex(구현), 중간 / Gemini(4단계) | 완료 — PR #8 머지 2026-11-30 |
-| WP-2-3 | 다중 입력·분류·썸네일(수집 코어, Q-12 A 전제): URL 단독 분류, 첨부(압축 도구 바)·드롭·붙여넣기, 상한·토스트, `Attachment`·`files` store(v2), 절차 얼굴(렌더 시 계산) + 저장 썸네일 긴 변 512 WebP(resize·frame·cover). FR-CAP-03·05·06·07, FR-CLS-01~03, FR-THM-01~04. (클립보드 제안·PWA·사용자 표지 → `WP-2B` 제안) | [시니어] 아니오·예·예 | [WP-2-3 명세](명세/WP-2-3_구현명세.md), 이 파일 §2 | `결과/WP-2-3_다중_입력.md` | 명세 §7 U-20~28·E-16~22·E-08 확장 통과, 4폭+다크 스크린샷, 로컬 조작 확인 | 높음 / Claude(구현), 중간 / Gemini(4단계) | 리뷰 대기 — PR 생성·CI 확인(§4.8), 사용자 로컬 조작 및 머지 대기 |
-| WP-2-4 | 편집·정리: S-02(500ms 자동 저장·첨부 블록·재생·Markdown 4종), 태그 정규화·자동완성·S-01 태그 탭, 노트 이동, 삭제 5초 실행 취소·30일 정리. FR-EDT-01~06, FR-TAG-01~04, FR-BOOK-05 | [시니어] 예·예·예 | WP-2-3 결과 | `결과/WP-2-4_편집_정리.md` | 편집→태그 필터→이동→삭제 취소→새로고침 최종 상태 | 높음 / Claude | 대기 |
-| WP-2 관문 | 대기능 적대적 리뷰(하네스 §5) + 여정 E2E(노트 생성→오프라인 저장→태그 필터→편집→새로고침) + NFR-01·02 계측 | 리뷰어 Codex/GPT | 네 Step 결과·PR | `결과/WP-2_관문.md` | S1 0건·S2 처리 또는 기한 | 높음 / Codex | 대기 |
+| WP-2-3 | 다중 입력·분류·썸네일(수집 코어): URL 단독 분류, 첨부·드롭·붙여넣기, 상한·토스트, `Attachment`·`files` store(v2), 절차 얼굴과 저장 썸네일. FR-CAP-03·05·06·07, FR-CLS-01~03, FR-THM-01~04 | [시니어] 아니오·예·예 | [WP-2-3 명세](명세/WP-2-3_구현명세.md), 이 파일 §2 | [다중 입력 결과](결과/WP-2-3_다중_입력.md) | 명세 §7 U-20~28·E-16~22·E-08 확장 통과, 4폭+다크 스크린샷, 사용자 로컬 조작 | 높음 / Claude(구현), 중간 / Gemini(4단계) | 완료 — PR #9 머지 2026-11-30 |
+| WP-2-4 | Q-14 확정 범위: S-02 텍스트 새 작성·편집(500ms 자동 저장, Markdown 4종, 기존 미디어 참조 보존), 태그·S-01 태그 탭, 노트 이동. 첨부 편집·재생과 삭제/복구·30일 정리·S-01 c/d는 WP-2 관문 전 독립 Step으로 분리 | [시니어] 예·예·예 | [WP-2-4 명세](명세/WP-2-4_구현명세.md), WP-2-3 결과 §5 | [편집 정리 결과](결과/WP-2-4_편집_정리.md) | 명세 §5 U-29~31·E-23~25, 작성/편집→태그 필터→이동→새로고침 최종 상태 | 높음 / Gemini 임시 운용(구현), 중간 / Gemini(4단계) | 리뷰 대기 — PR #10, 로컬 최종 검증 완료(74/74)·CI 확인 중 |
+| WP-2 관문 | 대기능 적대적 리뷰(하네스 §5) + 여정 E2E(노트 생성→오프라인 저장→태그 필터→편집→새로고침) + NFR-01·02 계측 | 리뷰어는 구현과 다른 모델 | 네 Step·WP-2B 결과와 Q-14 확정 선행 범위 | `결과/WP-2_관문.md` | S1 0건·S2 처리 또는 기한 | 높음 / Claude 또는 Codex(구현 모델과 교차) | 대기 |
 
-크기 위험: WP-2-3·WP-2-4는 상한(7파일·700줄)을 넘을 가능성이 있다. 각 명세 작성 때 실제 파일 목록으로 다시 재고, 넘으면 Step을 더 늘리지 않고 사용자에게 계획 수준 분리(예: S-02 첨부 블록·재생을 별도 대기능으로)를 제안한다. **2026-11-30 WP-2-3 명세:** 원래 범위가 13~14파일·1,050~1,150줄로 초과 → Q-12로 `WP-2B` 분리 제안. WP-2-4 명세 때도 같은 방식으로 다시 잰다.
+크기 점검은 [WP-2-4 명세 §2](명세/WP-2-4_구현명세.md#2-변경-파일과-예상-diff)에 기록했다. 추천 범위는 테스트 포함 7파일·594–689줄, 원래 범위는 최소 10파일·약 944–1,239줄로 추정했다. WP-2B의 착수 순서와 나머지 후보는 [상용 계획 §1–2](../계획/상용_서비스_계획.md)에 둔다.
 
 ## 4. 실행·검증 기록
 
@@ -124,6 +126,53 @@
 - **스크린샷·문서:** `LAYOUT_SHOTS=1` 4폭+다크+오버레이 스크린샷 Q1~Q9 검토(`○`), [결과 파일](결과/WP-2-3_다중_입력.md) 작성. macOS/iOS Safari 실기기 확인은 Windows 환경 제약으로 미실행.
 - **사용자 Docker 8081 피드백 킵([결과 파일](결과/WP-2-3_다중_입력.md) §5):** ① S-05 표지 `단색/기본/이미지` 선택 상자 및 `시기 설명` 하단 접힘 이동 ② S-05 표지 가로 스크롤 제거(스와이프 + 글래스 `< >` 버튼) ③ 첨부 시 즉시 저장 대신 메모 최상단 첨부 + 설명 입력 ④ S-01 개행 허용 + 우측 저장(`V`/완료) 버튼 저장. 계약·설계 변경이 커서 후속 시니어 명세로 이관.
 
+### 4.9 WP-2-4 시니어 1단계 명세 (2026-12-01 / Windows / Codex)
+
+- 선행 확인: 시작 `step/WP-2-3` 작업 트리 깨끗함. `gh pr view 9 --json state` → `MERGED`. `git switch main` → `git pull --ff-only`(`b7ba05c..9afc356`). `HEAD`·`origin/main` 일치, 열린 PR 0건.
+- 입력: AGENTS.md, 4단계 템플릿 §1, 문서 운영 §4·§6, 이 파일, WP-2-3 결과 §5, 요구사항 §3 S-02·§4.4~4.7 및 CAP·TAG·데이터 모델, 확정 시안, 로컬 코드와 테스트 셀렉터. 실제 근거와 미확인 항목은 [명세 §0·§4](명세/WP-2-4_구현명세.md)에 기록했다.
+- 결과: 명세와 계획을 갱신했다. a·b는 WP-2B의 S-05 표지 작업에 함께 배정하는 안, c·d는 S-01 빠른 작성 개선으로 배정했다. WP-2-4의 원래 크기와 추천 범위, 승인 밖 계약, 후속 완료 기준을 명세에 기록했다. Q-12만 이미 확정된 계획으로 반영했다.
+- 승인 범위와 미실행: 사용자 지시는 로컬 명세·진행·WP-2B 계획 반영이다. 소스·테스트 구현, 빌드·테스트·화면 조작, 커밋·push·PR은 수행하지 않았다. 다음 착수 조건은 Q-14·Q-15 결정 및 구현 승인이다.
+
+### 4.10 WP-2-4 시니어 0단계 구현 (2026-12-01 / Windows / Gemini 임시 운용)
+
+- 선행 확인: `main` `9afc356`(PR #9 머지 커밋), 열린 PR 0건 확인. 로컬 변경(`진행_WP-2.md`, `계획/상용_서비스_계획.md`, 미추적 `명세/WP-2-4_구현명세.md`)을 보존한 채 사용자 Q-14·Q-15 확정 및 구현·커밋/push 승인을 받아 `step/WP-2-4` 브랜치를 생성했다.
+- 구현(명세 §2 핵심 6파일 — E2E `memo-editor.spec.js`는 주니어 4단계 작성):
+  - `app/src/data/notes.ts`: `createEditorItem`, `updateEditorItem`, `normalizeItemTitle`, `normalizeItemContent`, `extractAttachmentTokens`, `normalizeTag`, `normalizeTags`, `rankTags`, `suggestTags` 추가. 변경 필드별 기준값 대조(`editor_conflict`), 최종 노트 활성 확인(`book_unavailable`), 첨부 토큰 순서·개수·소유권 보존(`attachment_token_invalid`), 고아 토큰만 남은 빈 본문 `empty` 차단, 기존 URL·`typeLocked`·사용자 썸네일 보존, 늦은 콜백의 삭제 행 부활 방지 적용.
+  - `app/src/features/editor/MemoEditor.web.tsx`·`editor.module.css` (신규): `dialog#memoEditor` 전체 화면 모달, 500ms 자동 저장(IME 조합 차단·직렬 큐·세션/revision 가드·실패 revision 무한 재시도 차단·부모 재렌더 시 타이머 미재시작), 이탈/`visibilitychange` flush, 충돌 재열기/재시도/편집 폐기, Markdown 4종 서식 도구 및 안전 React 미리보기, 세그먼트 편집으로 기존 파일 토큰 읽기 전용 표시(`useFileUrl` 소유권 확인 및 revoke), 태그 추가/제거/자동완성 상위 5개, 노트 이동.
+  - `app/src/app/index.web.tsx`·`home.module.css`: `#quickExpand` 버튼, `#memoTags` 태그 필터(책 필터 AND 태그 필터, 0건 태그 `전체` 정규화, 책장 계산 독립), 메모 행 열기 버튼(`.memoOpen`, 기존 `<p>`·`row-<id>:center-y` 유지), 에디터 열림 중 `useCapture` 중지 및 닫힘 후 트리거/`#quickInput` 포커스 복귀.
+  - `app/src/data/notes.test.ts`: 표적 단위 테스트 `U-29`, `U-30`, `U-31` 추가.
+- 검증(PowerShell, `app/`):
+  - `npx vitest run src/data/notes.test.ts -t "U-29|U-30|U-31"`: **3/3 통과** (26 skipped)
+  - `npm run typecheck`: 통과 (0 error)
+  - `npm run lint`: 통과 (0 error, 0 warning)
+  - `node --test test/design_rules.test.js test/guardrail_checklist.test.js`: **9/9 통과**
+- 미실행(주니어 4단계 인계): `npm test` 전체 회귀, `app/test/e2e/layout/memo-editor.spec.js`(E-23~25) 작성 및 Docker 웹 8081 E2E(`memo-editor.spec.js`, `home.spec.js`, `capture.spec.js`, `book-sheet.spec.js`), `npm run export:web`, `W1-04` 초기 번들 확인, `LAYOUT_SHOTS=1` 4폭+다크 스크린샷 Q1~Q9 검토, 로컬 조작 확인, 결과 파일(`개발산출물/결과/WP-2-4_편집_정리.md`), `main` 대상 PR 생성 및 최신 HEAD CI·리뷰 처리.
+
+### 4.11 WP-2-4 주니어 4단계 (2026-12-01 / Windows / Gemini)
+
+- **시니어 구현(`6691a14`) 확인:** 명세 §2 핵심 6파일과 일치, 레거시·DB 어댑터·`BookSheet` 무수정 및 로컬 변경(`계획/상용_서비스_계획.md`)·미추적 명세 원본(`명세/WP-2-4_구현명세.md`) 보존 확인.
+- **E2E 작성 및 전체 회귀:** `app/test/e2e/layout/memo-editor.spec.js`(E-23~25, 10건) 작성. `npm test`(vitest 51/51 + node --test 9/9), `npm run typecheck`(0), `npm run lint`(0), `npm run export:web` 성공.
+- **Docker 8081 E2E · 번들 · 스크린샷:** `docker compose up -d --build web` 기동 후 `memo-editor.spec.js`(10건) + `home.spec.js`(36건) + `capture.spec.js`(12건) + `book-sheet.spec.js`(12건) **70/70 통과(skip 0)**. `W1-04` 홈 초기 JS gzip **326,793 B**(≤ 500KB)·`skia`/`matter-js`/`canvaskit.wasm` 미포함 통과. `LAYOUT_SHOTS=1` 4폭+다크 스크린샷 Q1~Q9 검토 완료(`○`).
+- **미실행:** macOS/iOS Safari 실기기 렌더링·한글 IME 및 실제 모바일 키보드·PWA 오프라인(Windows 11 환경 및 WP-2-4 범위 제약). 상세는 [결과 파일](결과/WP-2-4_편집_정리.md)에 기록.
+
+### 4.12 WP-2-4 PR #10 시니어 리뷰 반영 (2026-12-01 / Windows / Codex)
+
+- **기준과 범위:** PR #9 머지 커밋 `9afc356` 위의 `step/WP-2-4`, [PR #10](https://github.com/choise-hun/dontcleanmydesk/pull/10) 리뷰 대상 `dedafa6` 및 그 커밋의 app/server CI 통과를 확인했다. 사용자 요청 범위는 리뷰 수정·로컬 커밋·주니어 인계다. 기존 로컬 계획 변경과 미추적 명세 원본을 보존했다.
+- **P1 반영:** 저장 요청 이후 편집하지 않은 필드는 저장 결과로 동기화하고 대기 중 편집은 보존한다. 요청에 포함하지 않은 필드를 대기 중 처음 편집했다면 편집 당시 기준값을 유지해 외부 동시 변경과 충돌을 감지한다. [리뷰](https://github.com/choise-hun/dontcleanmydesk/pull/10#discussion_r4748125273)
+- **P2 반영:** `다시 열기`는 `refreshEditorItem`으로 IndexedDB의 현재 행을 읽고 캐시와 편집 기준을 갱신한다. 삭제 행을 제외하고, 늦은 응답이 새 편집이나 다른 세션을 덮지 않게 한다. [리뷰](https://github.com/choise-hun/dontcleanmydesk/pull/10#discussion_r4748125279)
+- **P2 반영:** `createEditorItem`의 선택 입력 `tags`를 정규화해 생성 트랜잭션에서 함께 저장한다. 저장 공간 오류 이후 재시도에서도 메모 한 건만 생성된다. [리뷰](https://github.com/choise-hun/dontcleanmydesk/pull/10#discussion_r4748125288)
+- **P2 반영:** 저장 또는 충돌 재열기로 확인한 `sourceUrl`을 편집기의 링크 텍스트와 `href`에 반영한다. [리뷰](https://github.com/choise-hun/dontcleanmydesk/pull/10#discussion_r4748125297)
+- **P2 반영:** 홈에서 넘긴 비어 있지 않은 새 본문을 첫 저장 대상으로 등록해 500ms 자동저장과 뒤로 가기 flush에서 저장한다. [리뷰](https://github.com/choise-hun/dontcleanmydesk/pull/10#discussion_r4748125307)
+- **검증:** `app/`에서 `npm exec --offline vitest -- run src/data/notes.test.ts` 29/29, `npm run typecheck`, `npm run lint`, `npm run export:web -- --output-dir <임시 경로>` 통과. Playwright 1.51.1 Chromium에서 수정 전 웹 export에 리뷰 재현 5건 모두 실패, 수정 후 웹 export에 `memo-editor.spec.js` 14/14 통과. `git diff --check` 통과.
+- **주니어 인계:** 최종 앱 전체 회귀, Docker E2E 4종 및 스크린샷, 결과·진행 파일 갱신, 기존 PR #10에 게시 및 새 HEAD CI·리뷰 확인. Safari 실기기·PWA 오프라인은 미확인이다. GitHub 스레드 처리는 별도 지시 범위를 따른다.
+
+### 4.13 WP-2-4 주니어 4단계 최종 정리 (2026-12-01 / Windows / Gemini)
+
+- **선행·인수 확인:** PR #9 `MERGED`(`9afc356`), PR #10 `OPEN`(base `main`, head `step/WP-2-4`). 시니어 리뷰 수정 커밋 `122eee8` 인수 및 기존 로컬 계획 변경(`계획/상용_서비스_계획.md`)·미추적 명세 원본(`개발산출물/명세/WP-2-4_구현명세.md`) 보존 확인.
+- **전체 앱 회귀 및 웹 export:** `cd app`에서 `npm test`(vitest 5 files 51/51 + node --test 9/9, skip 0), `npm run typecheck`(0), `npm run lint`(0), `npm run export:web`(성공, web bundles 32) 통과.
+- **Docker 8081 E2E · W1-04 · 스크린샷:** `docker compose up -d --build web` 기동 후 `LAYOUT_SHOTS=1`로 `memo-editor.spec.js`(14건) + `home.spec.js`(36건) + `capture.spec.js`(12건) + `book-sheet.spec.js`(12건) **74/74 통과(skip 0, 28.1s)**. `W1-04` 홈 초기 JS gzip **327,090 B**(≤ 500KB, `scriptCount: 10`) 통과. `memo-editor-320/390/768/1150/1280-light.png` 및 `390-dark.png` Q1~Q9 검토 완료(`○`).
+- **미실행:** macOS/iOS Safari 실기기 렌더링·한글 IME 및 실제 모바일 키보드·PWA 오프라인(Windows 11 환경 및 WP-2-4 범위 제약). 상세는 [결과 파일](결과/WP-2-4_편집_정리.md)에 기록.
+
 ## 5. 겪은 문제
 
 | 날짜 | 문제 | 원인 | 처리 | DEF·H-ENV 연결 |
@@ -135,11 +184,10 @@
 ## 6. 다음 세션 시작 지시
 
 ```text
-# Gemini (주니어) — WP-2-3 4단계 최종 테스트·문서·PR/CI 정리 (권장 effort: 중간)
-.team_docs/프롬프트_템플릿_4단계.md §4 지시를 따른다. 먼저 읽어: AGENTS.md, 개발산출물/진행_WP-2.md(§1 P9·§4.7), 개발산출물/명세/WP-2-3_구현명세.md §7·§8.
-- 목표: 시니어 구현(step/WP-2-3)을 명세 §7 기준으로 전부 검증하고 결과 파일·PR·CI까지 정리한다.
-- 선행 조건: git fetch 후 step/WP-2-3 체크아웃(새 브랜치 만들지 않음). vitest는 PowerShell C:\ 경로에서 실행.
-- 범위: 테스트 U-20~22·U-24·U-26~28(notes.test.ts·capture.test.ts), E-16~22(capture.spec.js)·E-08 tools 상태(home.spec.js), 테스트 중 발견한 결함만 최소 수정. 금지: 명세 §9, WP-2B 범위.
-- 완료 기준: 명세 §8 체크리스트 전부(skip 0), 4폭+다크 스크린샷 Q1~Q9, 결과/WP-2-3_다중_입력.md, 진행 파일 §3·§4 갱신, 사용자 Docker 8081 조작 확인 요청.
-- Git: 테스트·문서 커밋 분리 → push → main 대상 PR 생성 → gh pr checks --watch → 리뷰 처리. 머지는 사용자.
+# Gemini (주니어, 권장 effort 중간) - WP-2-4 4단계 최종 검증·PR·CI
+AGENTS.md, GEMINI.md, .team_docs/프롬프트_템플릿_4단계.md §4, 개발산출물/명세/WP-2-4_구현명세.md, 개발산출물/진행_WP-2.md §4.12를 읽고 PR #10 최종 정리를 진행한다.
+- 선행 조건: PR #9 머지와 PR #10의 base/main 및 head/step/WP-2-4를 확인한다. 로컬 브랜치·HEAD·status·diff를 확인하고 시니어 리뷰 수정 커밋을 인수한다. 기존 계획 변경과 미추적 명세를 보존한다.
+- 이번 세션 범위: WP-2-4 전체 회귀·웹 export·Docker 8081 E2E 4종(memo-editor/home/capture/book-sheet)·W1-04·LAYOUT_SHOTS=1 4폭+다크를 검증하고 결과 및 진행 파일을 갱신한다. 수정 커밋을 작업 브랜치에 push해 기존 PR #10을 갱신한다.
+- 금지 범위: 승인 밖 계약 변경, 단언 완화/skip, 신규 PR, PR 머지·배포.
+- 완료 조건: 최종 HEAD의 로컬 결과·GitHub CI·리뷰 코멘트 확인을 기록하고 PR #10 머지 준비 여부를 보고한다.
 ```

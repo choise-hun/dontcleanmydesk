@@ -154,7 +154,7 @@
   box-sizing: border-box;
   width: 100%;
   min-height: 86px;
-  padding: 12px;
+  padding: 12px 52px 12px 12px;
   resize: none;
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
@@ -201,6 +201,7 @@
 }
 
 .memoRow {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -208,6 +209,21 @@
   padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
+}
+
+.root .memoOpen {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: transparent;
+}
+
+.memoRow:has(.memoOpen:hover) {
+  border-color: var(--ink);
 }
 
 .memoThumb {
@@ -261,8 +277,41 @@
 }
 
 .quickForm {
+  position: relative;
   display: grid;
   gap: 8px;
+}
+
+.root .expandButton {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: transparent;
+}
+
+.memoTags {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.root .tagButton {
+  flex: none;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.root .tagButton[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
 }
 
 .quickTools {

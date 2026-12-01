@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   bookRecentAt, CONTENT_COLORS, contentColor, createNotesRepo, displayTitle, formatMemoDate,
-  normalizeBookInput, NotesError, pickCoverPreset, shelfBooks,
+  normalizeBookInput, normalizeTags, NotesError, pickCoverPreset, rankTags, shelfBooks, suggestTags,
 } from './notes';
 import type { Book, LocalDb, StoredFile, TxGot, TxRead, TxWrite } from './notes';
 
@@ -610,5 +610,172 @@ describe('WP-2-3 notes', () => {
     await expect(db.repo.readFile('x')).resolves.toBeNull();
     expect(db.readFileCalls).toHaveBeenCalledTimes(1);
     expect(db.readFileCalls).toHaveBeenCalledWith('k');
+  });
+});
+
+describe('WP-2-4 editor', () => {
+  it('U-29 생성·수정·재시작과 공백·한도·커밋 실패 시 롤백을 검증한다', async () => {
+    const a = book('a', { updatedAt: NOW - 10 });
+    const b = book('b', { name: '둘째', isDefault: false, updatedAt: NOW - 5 });
+    let tick = NOW;
+    const db = memoryDb({ books: [a, b], meta: { defaultBookId: a.id } });
+    const repo = createNotesRepo(db.adapter, { now: () => ++tick, random: deps.random });
+
+    await expect(repo.createEditorItem({ title: '제목만', content: '  \n\t ' })).rejects.toMatchObject({ code: 'empty' });
+    await expect(repo.createEditorItem({ title: '가'.repeat(121), content: '본문' }))
+      .rejects.toMatchObject({ code: 'invalid', message: 'title_too_long' });
+
+    const created = await repo.createEditorItem({ title: '  제목  ', content: '**굵게**\r\n- 하나', bookId: a.id });
+    expect(created.title).toBe('제목');
+    expect(created.content).toBe('**굵게**\n- 하나');
+    expect(created.bookId).toBe(a.id);
+
+    const updated = await repo.updateEditorItem(created.id, {
+      base: { title: created.title, content: created.content, tags: created.tags, bookId: created.bookId },
+      patch: { title: '수정 제목', content: '**굵게**\n- 하나\n1. 둘', tags: ['Work', '  memo '], bookId: b.id },
+    });
+    expect(updated.title).toBe('수정 제목');
+    expect(updated.tags).toEqual(['work', 'memo']);
+    expect(updated.bookId).toBe(b.id);
+    expect(updated.updatedAt).toBeGreaterThan(created.updatedAt);
+
+    // 실변경 없는 저장은 쓰기와 발행이 없다
+    const listener = vi.fn();
+    repo.subscribe(listener);
+    const noop = await repo.updateEditorItem(created.id, {
+      base: { title: updated.title, bookId: updated.bookId },
+      patch: { title: '  수정 제목 ', bookId: b.id },
+    });
+    expect(noop.updatedAt).toBe(updated.updatedAt);
+    expect(listener).not.toHaveBeenCalled();
+
+    // 커밋 실패 시 기존 행·snapshot 유지
+    db.failNextWrite();
+    await expect(repo.updateEditorItem(created.id, {
+      base: { title: updated.title },
+      patch: { title: '실패할 제목' },
+    })).rejects.toMatchObject({ code: 'quota' });
+    expect(repo.getSnapshot().items[0].title).toBe('수정 제목');
+
+    // 재시작 후 재조회 일치
+    const restarted = createNotesRepo(db.adapter, { now: () => ++tick, random: deps.random });
+    await restarted.init();
+    expect(restarted.getSnapshot().items[0]).toEqual(updated);
+  });
+
+  it('U-30 이동·삭제·동시 편집 경합과 타 필드·사용자 썸네일 보존을 검증한다', async () => {
+    const a = book('a');
+    const b = book('b', { name: '둘째', isDefault: false });
+    let tick = NOW;
+    let seq = 1;
+    const db = memoryDb({ books: [a, b], meta: { defaultBookId: a.id } });
+    const repo = createNotesRepo(db.adapter, { now: () => ++tick, random: (bytes) => bytes.fill(seq++) });
+    const created = await repo.createEditorItem({ title: '원본', content: '본문', bookId: a.id });
+    // 사용자 지정 썸네일 시뮬레이션
+    const seeded = db.read().items[0];
+    await db.adapter.transact(['items'], {}, () => ({
+      write: { items: [{ ...seeded, thumbnailLocalUri: 'idb-file:user-thumb', thumbnailSource: 'user' }] },
+      result: null,
+    }));
+
+    // 서로 다른 필드 변경은 최신 값과 병합·보존
+    const titleSaved = await repo.updateEditorItem(created.id, {
+      base: { title: '원본' },
+      patch: { title: '새 제목' },
+    });
+    const tagsSaved = await repo.updateEditorItem(created.id, {
+      base: { tags: [] },
+      patch: { tags: ['alpha'] },
+    });
+    expect(tagsSaved.title).toBe('새 제목');
+    expect(tagsSaved.tags).toEqual(['alpha']);
+    expect(tagsSaved.thumbnailSource).toBe('user');
+    expect(tagsSaved.thumbnailLocalUri).toBe('idb-file:user-thumb');
+
+    // 같은 필드 동시 수정은 editor_conflict로 거절, 쓰기·발행 0회
+    const onEmit = vi.fn();
+    repo.subscribe(onEmit);
+    await expect(repo.updateEditorItem(created.id, {
+      base: { title: '원본' },
+      patch: { title: '충돌 제목' },
+    })).rejects.toMatchObject({ code: 'invalid', message: 'editor_conflict' });
+    expect(onEmit).not.toHaveBeenCalled();
+    expect(db.read().items[0].title).toBe(titleSaved.title);
+
+    // 삭제된 노트로 이동 거절, 삭제 후 저장 거절
+    await repo.deleteBook(b.id, 'move');
+    await expect(repo.updateEditorItem(created.id, {
+      base: { bookId: a.id },
+      patch: { bookId: b.id },
+    })).rejects.toMatchObject({ code: 'book_unavailable' });
+
+    const c = await repo.createBook({ name: '삭제할 노트' });
+    const moved = await repo.updateEditorItem(created.id, {
+      base: { bookId: a.id },
+      patch: { bookId: c.id },
+    });
+    expect(moved.bookId).toBe(c.id);
+    await repo.deleteBook(c.id, 'delete');
+    await expect(repo.updateEditorItem(created.id, {
+      base: { content: moved.content },
+      patch: { content: '삭제 뒤 저장' },
+    })).rejects.toMatchObject({ code: 'invalid', message: 'item_unavailable' });
+    expect(db.read().items.filter((row) => row.bookId === c.id && row.deletedAt == null)).toHaveLength(0);
+  });
+
+  it('U-31 태그 정규화·순위·자동완성과 파일·URL 메모 편집 및 토큰 주입 차단을 검증한다', async () => {
+    expect(normalizeTags(['  React ', 'react', '', '   ', '한글', 'A'.repeat(20)]))
+      .toEqual(['react', '한글', 'a'.repeat(20)]);
+    expect(() => normalizeTags(['a'.repeat(21)])).toThrowError(NotesError);
+    expect(() => normalizeTags(Array.from({ length: 11 }, (_, i) => `t${i}`))).toThrowError(NotesError);
+    expect(normalizeTags(Array.from({ length: 10 }, (_, i) => `t${i}`))).toHaveLength(10);
+
+    const a = book('a');
+    let tick = NOW;
+    let seq = 1;
+    const db = memoryDb({ books: [a], meta: { defaultBookId: a.id } });
+    const repo = createNotesRepo(db.adapter, { now: () => ++tick, random: (bytes) => bytes.fill(seq++) });
+
+    const m1 = await repo.createEditorItem({ title: null, content: '메모1' });
+    const m2 = await repo.createEditorItem({ title: null, content: '메모2' });
+    await repo.updateEditorItem(m1.id, {
+      base: { tags: [] },
+      patch: { tags: ['ab1', 'ab2', 'ab3', 'ab4', 'ab5', 'ab6'] },
+    });
+    await repo.updateEditorItem(m2.id, {
+      base: { tags: [] },
+      patch: { tags: ['ab6', 'ab2'] },
+    });
+    expect(rankTags(repo.getSnapshot().items).slice(0, 2)).toEqual([
+      { tag: 'ab2', count: 2 }, { tag: 'ab6', count: 2 },
+    ]);
+    expect(suggestTags(repo.getSnapshot().items, ' AB ', ['ab2'])).toEqual(['ab6', 'ab1', 'ab3', 'ab4', 'ab5']);
+
+    // 파일 메모 편집: 토큰 보존, 변조·타 아이템 토큰 주입 거절
+    const fileBlob = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' });
+    const { item: fileItem, attachment } = await repo.addFileItem(Object.assign(fileBlob, { name: 'p.png' }));
+    const editedFile = await repo.updateEditorItem(fileItem.id, {
+      base: { content: fileItem.content },
+      patch: { content: `앞 설명\n![[${attachment.id}]]\n뒤 설명` },
+    });
+    expect(editedFile.type).toBe('image');
+    expect(editedFile.content).toBe(`앞 설명\n![[${attachment.id}]]\n뒤 설명`);
+    await expect(repo.updateEditorItem(fileItem.id, {
+      base: { content: editedFile.content },
+      patch: { content: '토큰 삭제 시도' },
+    })).rejects.toMatchObject({ code: 'invalid', message: 'attachment_token_invalid' });
+    await expect(repo.updateEditorItem(m1.id, {
+      base: { content: m1.content },
+      patch: { content: `주입 ![[${attachment.id}]]` },
+    })).rejects.toMatchObject({ code: 'invalid', message: 'attachment_token_invalid' });
+
+    // 단독 URL 메모에 설명 추가해도 원본 URL·유형 보존
+    const urlItem = await repo.addTextItem('https://youtu.be/abc123');
+    const urlEdited = await repo.updateEditorItem(urlItem.id, {
+      base: { content: urlItem.content },
+      patch: { content: 'https://youtu.be/abc123\n참고 메모' },
+    });
+    expect(urlEdited.type).toBe('video');
+    expect(urlEdited.sourceUrl).toBe('https://youtu.be/abc123');
   });
 });
