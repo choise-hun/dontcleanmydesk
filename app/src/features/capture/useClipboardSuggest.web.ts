@@ -65,7 +65,9 @@ export function useClipboardSuggest({ enabled, knownUrls }: { enabled: boolean; 
     checking.current = true;
     try {
       const url = parseSingleUrl((await readGrantedClipboard()) ?? '');
-      if (!url || knownRef.current.includes(url)) return;
+      if (!url) return;
+      // 저장된 주소는 원문 그대로일 수 있으므로 같은 규칙으로 정규화해 비교한다.
+      if (knownRef.current.some((known) => (parseSingleUrl(known) ?? known) === url)) return;
       const hash = await digest(url);
       if (readHistory().includes(hash) || shownRef.current === hash) return;
       // 한 번 보여 준 링크는 닫기·저장과 상관없이 다시 제안하지 않는다.
@@ -87,6 +89,11 @@ export function useClipboardSuggest({ enabled, knownUrls }: { enabled: boolean; 
       document.removeEventListener('visibilitychange', onFocus);
     };
   }, [check]);
+
+  // 초기화가 끝나 enabled가 true가 되는 시점에도 한 번 확인한다(콜드 런치).
+  useEffect(() => {
+    if (enabled) void check();
+  }, [enabled, check]);
 
   const dismiss = useCallback(() => setSuggestion(null), []);
   return { suggestion: enabled ? suggestion : null, dismiss };
