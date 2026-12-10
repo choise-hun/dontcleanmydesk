@@ -779,3 +779,73 @@ describe('WP-2-4 editor', () => {
     expect(urlEdited.sourceUrl).toBe('https://youtu.be/abc123');
   });
 });
+
+describe('WP-2B-1 addQuickItem', () => {
+  const file = (name: string, type = 'image/png', bytes = [1, 2, 3]) => new File([new Uint8Array(bytes)], name, { type });
+
+  it('U-32 파일 3개와 설명을 메모 1·첨부 3·blob 3으로 선택 순서대로 저장한다', async () => {
+    const { repo, b, read, files, transact } = await fileFixture();
+    const before = files().size;
+    const list = [file('a.webm', 'video/webm'), file('b.png'), file('c.mp3', 'audio/mpeg')];
+    const { item, attachments } = await repo.addQuickItem({ content: '  바다\n둘째 줄  ', files: list, bookId: b.id });
+    expect(transact).toHaveBeenCalledOnce();
+    expect(transact.mock.calls[0][0]).toEqual(['books', 'items', 'attachments', 'files']);
+    expect(attachments.map((at) => at.kind)).toEqual(['video', 'image', 'music']);
+    expect(item.content).toBe(`${attachments.map((at) => `![[${at.id}]]`).join('\n')}\n바다\n둘째 줄`);
+    expect(item).toMatchObject({ bookId: b.id, type: 'video', title: null, sourceUrl: null, thumbnailSource: 'procedural' });
+    expect(displayTitle(item)).toBe('바다');
+    expect(read().items).toEqual([item]);
+    expect(read().attachments).toHaveLength(3);
+    expect(files().size).toBe(before + 3);
+    expect(attachments.every((at) => at.itemId === item.id && at.uploadState === 'local')).toBe(true);
+    for (const [index, at] of attachments.entries()) {
+      await expect(repo.readFile(at.localUri!)).resolves.toBe(list[index]);
+    }
+    expect(repo.getSnapshot().items[0]).toEqual(item);
+    expect(repo.getSnapshot().attachments).toEqual(attachments);
+  });
+
+  it('U-32b 설명이 없으면 첫 파일 이름이 제목이고, 파일이 없으면 텍스트 저장과 같다', async () => {
+    const { repo, b } = await fileFixture();
+    const only = await repo.addQuickItem({ content: '  ', files: [file(' 사진.png ')], bookId: b.id });
+    expect(only.item).toMatchObject({ title: '사진.png', content: `![[${only.attachments[0].id}]]`, type: 'image' });
+    const text = await repo.addQuickItem({ content: 'https://youtu.be/x', files: [], bookId: b.id });
+    expect(text).toMatchObject({ attachments: [], item: { type: 'video', sourceUrl: 'https://youtu.be/x' } });
+    await expect(repo.addQuickItem({ content: ' ', files: [], bookId: b.id })).rejects.toMatchObject({ code: 'empty' });
+  });
+
+  it('U-32c 잘못된 파일이나 11개째는 아무것도 쓰지 않는다', async () => {
+    const { repo, b, read, files, transact } = await fileFixture();
+    await expect(repo.addQuickItem({ content: 'x', files: [file('a.png'), file('a.pdf', 'application/pdf')], bookId: b.id }))
+      .rejects.toMatchObject({ code: 'invalid', message: 'file_unsupported' });
+    await expect(repo.addQuickItem({ content: '', files: Array.from({ length: 11 }, () => file('a.png')), bookId: b.id }))
+      .rejects.toMatchObject({ code: 'invalid', message: 'too_many_files' });
+    expect(transact).not.toHaveBeenCalled();
+    expect(read().items).toEqual([]);
+    expect(files().size).toBe(0);
+  });
+
+  it('U-33 쓰기 중 QuotaExceededError면 메모·첨부·blob이 0건이다', async () => {
+    const { repo, b, read, files, failNextWrite } = await fileFixture();
+    failNextWrite();
+    await expect(repo.addQuickItem({ content: '설명', files: [file('a.png'), file('b.png')], bookId: b.id }))
+      .rejects.toMatchObject({ code: 'quota' });
+    expect(read().items).toEqual([]);
+    expect(read().attachments).toEqual([]);
+    expect(files().size).toBe(0);
+    expect(repo.getSnapshot().items).toEqual([]);
+    expect(repo.getSnapshot().attachments).toEqual([]);
+  });
+
+  it('U-34 삭제된 노트가 대상이면 book_unavailable이고 쓰기가 없다', async () => {
+    const a = book('a');
+    const gone = book('gone', { isDefault: false, deletedAt: NOW });
+    const db = memoryDb({ books: [a, gone], meta: { defaultBookId: a.id } });
+    const repo = createNotesRepo(db.adapter, counterDeps());
+    await expect(repo.addQuickItem({ content: '설명', files: [file('a.png')], bookId: gone.id }))
+      .rejects.toMatchObject({ code: 'book_unavailable' });
+    expect(db.read().items).toEqual([]);
+    expect(db.read().attachments).toEqual([]);
+    expect(db.files().size).toBe(0);
+  });
+});

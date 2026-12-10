@@ -30,7 +30,7 @@ async function create(page, name, preset) {
 async function save(page, content) {
   const input = page.locator('#quickInput');
   await input.fill(content);
-  await input.press('Enter');
+  await page.locator('#quickDone').click();
   await expect(input).toHaveValue('');
 }
 

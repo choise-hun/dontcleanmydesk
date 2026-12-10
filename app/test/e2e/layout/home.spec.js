@@ -8,6 +8,7 @@ const HOME = (process.env.WP2_BASE_URL || 'http://localhost:8081').replace(/\/$/
 const input = (page) => page.locator('#quickInput');
 const rows = (page) => page.locator('#memoList > li');
 const empty = (page) => page.locator('#memoEmpty');
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
 async function start(page) {
   await page.goto(HOME);
@@ -16,7 +17,7 @@ async function start(page) {
 
 async function save(page, text) {
   await input(page).fill(text);
-  await input(page).press('Enter');
+  await page.locator('#quickDone').click();
   await expect(input(page)).toHaveValue('');
 }
 
@@ -24,7 +25,7 @@ test('E-01 저장, 포커스, 새로고침 유지', async ({ page }) => {
   await start(page);
   await expect(input(page)).toBeFocused();
   await page.evaluate(() => {
-    document.querySelector('#quickInput').addEventListener('keydown', () => {
+    document.querySelector('#quickDone').addEventListener('click', () => {
       const start = performance.now();
       const observer = new MutationObserver(() => {
         if (!document.querySelector('#memoList > li')) return;
@@ -59,7 +60,7 @@ test('E-02 네트워크 차단 뒤에도 저장', async ({ page, context }) => {
   await expect(rows(page).first()).toContainText('오프라인 생각');
 });
 
-test('E-03 IME 확정 Enter는 저장하지 않는다', async ({ page, context }) => {
+test('E-03 Enter는 개행이고 IME 조합 중 Ctrl+Enter도 저장하지 않는다', async ({ page, context }) => {
   await start(page);
   await input(page).focus();
   const cdp = await context.newCDPSession(page);
@@ -73,25 +74,30 @@ test('E-03 IME 확정 Enter는 저장하지 않는다', async ({ page, context }
   expect(await page.evaluate(() => window.memoImeEnter)).toEqual({ key: 'Enter', isComposing: true });
   await expect(empty(page)).toBeVisible();
   await expect(page.locator('#quickForm')).toHaveAttribute('aria-busy', 'false');
-  await cdp.send('Input.insertText', { text: '한' });
-  await expect(input(page)).toHaveValue('한');
+  // CDP 조합 확정은 환경마다 값이 달라 초안을 알려진 값으로 되돌린 뒤 이어 간다.
+  await input(page).fill('한');
   const blocked = await input(page).evaluate((field) => !field.dispatchEvent(new KeyboardEvent('keydown', {
-    key: 'Enter', keyCode: 229, bubbles: true, cancelable: true,
+    key: 'Enter', keyCode: 229, ctrlKey: true, bubbles: true, cancelable: true,
   })));
   expect(blocked).toBe(true);
   await expect(page.locator('#quickForm')).toHaveAttribute('aria-busy', 'false');
+  await expect(empty(page)).toBeVisible();
+  // 일반 Enter는 개행만 넣고 저장하지 않는다. Ctrl+Enter가 저장한다.
   await input(page).press('Enter');
+  await expect(input(page)).toHaveValue(/^한\n+$/);
+  await expect(empty(page)).toBeVisible();
+  await input(page).press('Control+Enter');
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page).first()).toContainText('한');
+  await expect(input(page)).toHaveValue('');
+  await expect(input(page)).toBeFocused();
 });
 
-test('E-04 같은 입력의 연속 Enter는 한 번 저장', async ({ page }) => {
+test('E-04 같은 입력의 연속 완료는 한 번 저장', async ({ page }) => {
   await start(page);
   await input(page).fill('한 번만');
-  await input(page).evaluate((field) => {
-    for (let n = 0; n < 2; n++) {
-      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    }
+  await page.locator('#quickDone').evaluate((button) => {
+    for (let n = 0; n < 2; n++) button.click();
   });
   await expect(input(page)).toHaveValue('');
   await expect(rows(page)).toHaveCount(1);
@@ -140,7 +146,7 @@ test('E-06 용량 초과 시 입력 보존', async ({ page }) => {
   });
   await start(page);
   await input(page).fill('지워지면 안 되는 메모');
-  await input(page).press('Enter');
+  await page.locator('#quickDone').click();
   await expect(page.locator('#quickError')).toHaveText('저장 공간이 부족해 저장하지 못했어요.');
   await expect(input(page)).toHaveValue('지워지면 안 되는 메모');
   await expect(input(page)).toBeFocused();
@@ -165,7 +171,7 @@ test('E-07 새 홈과 레거시 저장소 격리', async ({ page }) => {
 });
 
 for (const width of [320, ...WIDTHS]) {
-  for (const state of ['empty', 'five', 'tools', 'error', 'shelf', ...(width === 390 ? ['dark', 'shelf-dark'] : [])]) {
+  for (const state of ['empty', 'five', 'tools', 'chips', 'error', 'shelf', ...(width === 390 ? ['dark', 'shelf-dark'] : [])]) {
     test(`E-08 홈 배치 ${width}px ${state}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       if (state.endsWith('dark')) await page.emulateMedia({ colorScheme: 'dark' });
@@ -179,6 +185,17 @@ for (const width of [320, ...WIDTHS]) {
       if (state === 'tools') {
         await input(page).focus();
         await expect(page.locator('#quickTools')).toBeVisible();
+      }
+      if (state === 'chips') {
+        // 배치 약속: #quickAttachments는 pane:left,right, 완료는 tools-right:right(WP-2B-1).
+        await page.locator('#quickFile').setInputFiles([
+          { name: '아주 긴 파일 이름 '.repeat(6) + '.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') },
+          { name: 'b.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') },
+        ]);
+        await expect(page.locator('#quickAttachments > li')).toHaveCount(2);
+        await input(page).focus();
+        await expect(page.locator('#quickTools')).toBeVisible();
+        await expect(page.locator('#quickDone')).toBeEnabled();
       }
       if (state === 'five' || state === 'dark') {
         for (const text of ['첫 줄', '둘째 줄', '긴 메모 '.repeat(48), '넷째 줄', '다섯째 줄']) await save(page, text);

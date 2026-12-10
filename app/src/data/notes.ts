@@ -93,6 +93,8 @@ export const CONTENT_COLORS: readonly string[] = [
 export type NotesErrorCode = 'unavailable' | 'quota' | 'book_unavailable' | 'empty' | 'write_failed' | 'invalid' | 'default_book';
 export type CoverPresetId = typeof COVER_PRESET_IDS[number];
 export interface BookInput { name: string; period?: string | null; coverPreset?: string | null }
+export interface QuickItemInput { content: string; files: readonly (Blob & { name?: string })[]; bookId?: string }
+export const QUICK_FILE_LIMIT = 10;
 export type BookDeleteMode = 'move' | 'delete';
 export interface EditorCreateInput { title: string | null; content: string; bookId?: string; tags?: readonly string[] }
 export interface EditorPatch { title?: string | null; content?: string; tags?: string[]; bookId?: string }
@@ -148,6 +150,7 @@ export interface NotesRepo {
   updateBook(id: string, input: BookInput): Promise<Book>;
   deleteBook(id: string, mode: BookDeleteMode): Promise<{ moved: number; deleted: number }>;
   addFileItem(file: Blob & { name?: string }, bookId?: string): Promise<{ item: Item; attachment: Attachment }>;
+  addQuickItem(input: QuickItemInput): Promise<{ item: Item; attachments: Attachment[] }>;
   applyMedia(itemId: string, attachmentId: string, info: MediaInfo): Promise<boolean>;
   readFile(localUri: string): Promise<Blob | null>;
 }
@@ -603,6 +606,55 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       emit();
       askPersist();
       return { item, attachment };
+    },
+    async addQuickItem({ content, files, bookId }) {
+      const text = normalizeItemContent(content).trim();
+      if (files.length === 0) {
+        if (!text) throw new NotesError('empty');
+        return { item: await writeTextRecord(null, text, bookId), attachments: [] };
+      }
+      // 검사는 init·시계·난수·트랜잭션 전에 한다(D9).
+      if (files.length > QUICK_FILE_LIMIT) throw new NotesError('invalid', 'too_many_files');
+      const checks = files.map((file) => {
+        const check = checkFile(file);
+        if (!check.ok) throw new NotesError('invalid', check.reason);
+        return check;
+      });
+      await init();
+      const target = bookId ?? snapshot.defaultBookId;
+      if (target === null) throw new NotesError('book_unavailable');
+      const now = deps.now();
+      const itemId = uuidv7(now, deps.random);
+      const stored: StoredFile[] = [];
+      const attachments = files.map((file, index): Attachment => {
+        const key = uuidv7(now, deps.random);
+        const mimeType = file.type.toLowerCase();
+        stored.push({ key, blob: file, mimeType, bytes: file.size, createdAt: now });
+        return {
+          id: uuidv7(now, deps.random), itemId, kind: checks[index].kind, mimeType, localUri: FILE_URI_PREFIX + key,
+          remoteKey: null, bytes: file.size, width: null, height: null, durationMs: null, uploadState: 'local',
+          createdAt: now, updatedAt: now, deletedAt: null,
+        };
+      });
+      const tokens = attachments.map((at) => `![[${at.id}]]`).join('\n');
+      const title = text ? null : (files[0].name?.trim().slice(0, LIMITS.itemTitle) || null);
+      const item = newItem(itemId, target, now, {
+        type: checks[0].kind, title, content: text ? `${tokens}\n${text}` : tokens, sourceUrl: null,
+        color: contentColor(`${text}\n${attachments.map((at) => `${at.mimeType}:${at.bytes}`).join(',')}`),
+      });
+      // 메모·첨부·원본 blob을 한 트랜잭션에 쓴다. 하나라도 실패하면 전부 쓰지 않는다.
+      await db.transact(['books', 'items', 'attachments', 'files'], { books: [target] }, ({ books }) => {
+        if (!books[0] || books[0].deletedAt != null) throw new NotesError('book_unavailable');
+        return { write: { items: [item], attachments, files: stored }, result: null };
+      });
+      snapshot = {
+        ...snapshot,
+        items: [item, ...snapshot.items].sort(newestItem),
+        attachments: [...snapshot.attachments, ...attachments],
+      };
+      emit();
+      askPersist();
+      return { item, attachments };
     },
     async applyMedia(itemId, attachmentId, info) {
       await init();

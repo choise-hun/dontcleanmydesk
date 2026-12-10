@@ -314,6 +314,97 @@
   color: var(--accent-ink);
 }
 
+.inputWrap {
+  position: relative;
+}
+
+.draftList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.draftChip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  padding-left: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface2);
+}
+
+.draftThumb {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  overflow: hidden;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  font-weight: 700;
+}
+
+.draftThumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.draftName {
+  overflow: hidden;
+  max-width: 120px;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.root .draftRemove {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: transparent;
+}
+
+.quickBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.root .doneButton {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin-left: auto;
+  padding: 0;
+  border-color: var(--accent);
+  background-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.root .doneButton:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.root .doneButton[aria-busy="true"] {
+  opacity: 0.65;
+}
+
 .quickTools {
   display: none;
   justify-self: start;
