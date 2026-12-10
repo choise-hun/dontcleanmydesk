@@ -8,7 +8,7 @@ import { checkFile, proceduralFace } from '@/data/capture';
 import {
   type Book, displayTitle, formatMemoDate, type Item, notes, NotesError, QUICK_FILE_LIMIT, rankTags, shelfBooks, useNotes,
 } from '@/data/notes';
-import BookSheet, { coverClass, CoverTitle } from '@/features/books/BookSheet.web';
+import BookSheet, { coverClass, CoverFace } from '@/features/books/BookSheet.web';
 import { fileMessage, useCapture } from '@/features/capture/useCapture.web';
 import { useClipboardSuggest } from '@/features/capture/useClipboardSuggest.web';
 import MemoEditor from '@/features/editor/MemoEditor.web';
@@ -291,7 +291,7 @@ export default function HomeScreen() {
                 <button type="button" data-book-id={book.id} aria-pressed={effectiveFilter === book.id}
                   className={`${styles.coverButton} ${coverClass(book.coverPreset)}`}
                   onClick={() => setFilterBookId(effectiveFilter === book.id ? null : book.id)}>
-                  <CoverTitle name={book.name} />
+                  <CoverFace uri={book.coverLocalUri} name={book.name} />
                 </button>
                 <button type="button" aria-label={`${book.name} 편집`} className={styles.coverEdit}
                   onClick={(event) => openSheet(book, event.currentTarget)}>

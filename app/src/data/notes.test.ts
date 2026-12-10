@@ -49,6 +49,7 @@ function memoryDb(seed: Partial<TxGot> = {}, seedFiles: StoredFile[] = []) {
         meta: { ...data.meta, ...structuredClone(write.meta) },
       };
       if (write.files?.length) files = new Map([...files, ...write.files.map((file) => [file.key, file] as const)]);
+      for (const key of write.deleteFiles ?? []) files.delete(key);
       return result;
     });
     queue = next.then(() => undefined, () => undefined);
@@ -847,5 +848,76 @@ describe('WP-2B-1 addQuickItem', () => {
     expect(db.read().items).toEqual([]);
     expect(db.read().attachments).toEqual([]);
     expect(db.files().size).toBe(0);
+  });
+});
+
+describe('WP-2B-3 book cover', () => {
+  const image = (bytes: number[], type = 'image/webp') => new Blob([new Uint8Array(bytes)], { type });
+  const fixture = () => {
+    const a = book('a');
+    const fx = memoryDb({ books: [a], meta: { defaultBookId: a.id } });
+    return { ...fx, a };
+  };
+
+  it('U-36 이미지 표지는 idb-file:cover:<bookId>: 키로 저장되고 readFile로 읽히며 대체 표지가 남는다', async () => {
+    const { repo, files } = fixture();
+    const created = await repo.createBook({ name: '사진', coverImage: image([1, 2, 3]) });
+    expect(created.coverLocalUri).toMatch(new RegExp(`^idb-file:cover:${created.id}:`));
+    expect(created.coverPreset).toBe('cover-2');
+    expect([...files().keys()]).toContain(created.coverLocalUri!.slice('idb-file:'.length));
+    expect(await repo.readFile(created.coverLocalUri!)).toBeInstanceOf(Blob);
+    expect(await repo.createBook({ name: '이미지 아님', coverImage: image([1], 'text/plain') }).catch((e: NotesError) => e.message))
+      .toBe('cover_invalid');
+  });
+
+  it('U-37 표지 교체는 새 blob 쓰기·이전 blob 삭제를 한 트랜잭션에서 하고 실패하면 둘 다 그대로다', async () => {
+    const { adapter, files, read, transact, failNextWrite } = fixture();
+    let time = NOW;
+    const repo = createNotesRepo(adapter, { ...deps, now: () => time++ });
+    const created = await repo.createBook({ name: '사진', coverImage: image([1]) });
+    const oldKey = created.coverLocalUri!.slice('idb-file:'.length);
+    transact.mockClear();
+    failNextWrite();
+    await expect(repo.updateBook(created.id, { name: '사진', coverImage: image([2]) })).rejects.toMatchObject({ code: 'quota' });
+    expect(files().has(oldKey)).toBe(true);
+    expect(read().books.find((row) => row.id === created.id)?.coverLocalUri).toBe(created.coverLocalUri);
+    const sizeBefore = files().size;
+    transact.mockClear();
+    const next = await repo.updateBook(created.id, { name: '사진', coverImage: image([2, 2]) });
+    expect(transact).toHaveBeenCalledOnce();
+    expect(next.coverLocalUri).not.toBe(created.coverLocalUri);
+    expect(files().has(oldKey)).toBe(false);
+    expect(files().has(next.coverLocalUri!.slice('idb-file:'.length))).toBe(true);
+    expect(files().size).toBe(sizeBefore);
+    // 생략하면 유지, null이면 제거(blob도 삭제)
+    expect((await repo.updateBook(created.id, { name: '이름만' })).coverLocalUri).toBe(next.coverLocalUri);
+    const removed = await repo.updateBook(created.id, { name: '제거', coverPreset: 'solid-2', coverImage: null });
+    expect(removed).toMatchObject({ coverLocalUri: null, coverPreset: 'solid-2' });
+    expect(files().size).toBe(sizeBefore - 1);
+  });
+
+  it('U-37b 이 노트 표지 형식이 아닌 키는 지우지 않는다', async () => {
+    const other: StoredFile = { key: 'thumb-1', blob: image([9]), mimeType: 'image/webp', bytes: 1, createdAt: NOW };
+    const a = book('a');
+    const b = book('b', { isDefault: false, coverLocalUri: 'idb-file:thumb-1' });
+    const fx = memoryDb({ books: [a, b], meta: { defaultBookId: a.id } }, [other]);
+    await fx.repo.updateBook('b', { name: '첫 노트', coverImage: null });
+    expect(fx.files().has('thumb-1')).toBe(true);
+  });
+
+  it('U-38 단색 solid-1~8은 저장·재읽기되고 cover-9·solid-0은 거부한다', async () => {
+    const { repo, read } = fixture();
+    const created = await repo.createBook({ name: '단색', coverPreset: 'solid-3' });
+    expect(read().books.find((row) => row.id === created.id)).toMatchObject({ coverPreset: 'solid-3', coverLocalUri: null });
+    for (const bad of ['cover-9', 'solid-0', 'solid-9']) {
+      await expect(repo.createBook({ name: 'x', coverPreset: bad })).rejects.toMatchObject({ message: 'cover_invalid' });
+    }
+  });
+
+  it('U-39 기존 v2 행(cover-*, coverLocalUri=null)은 이관 없이 기본 표지로 읽힌다', async () => {
+    const { repo, a } = fixture();
+    await repo.init();
+    expect(repo.getSnapshot().books[0]).toEqual(a);
+    expect(repo.getSnapshot().books[0].coverLocalUri).toBeNull();
   });
 });

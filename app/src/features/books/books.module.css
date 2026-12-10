@@ -1,5 +1,6 @@
 .cover {
   position: relative;
+  overflow: hidden;
   aspect-ratio: 3 / 4;
   border-radius: var(--radius-card);
   background-color: var(--cover-base);
@@ -17,6 +18,26 @@
 .preset6 { --cover-base: var(--art-7); --cover-band: var(--art-4); --cover-corner: var(--art-5); }
 .preset7 { --cover-base: var(--art-4); --cover-band: var(--art-6); --cover-corner: var(--art-5); }
 .preset8 { --cover-base: var(--art-8); --cover-band: var(--art-7); --cover-corner: var(--art-6); }
+
+/* 단색: 무늬 없이 base 색 한 면(Q-10 저채도 8색). */
+.solid { background-image: none; }
+.solid1 { --cover-base: var(--art-1); }
+.solid2 { --cover-base: var(--art-2); }
+.solid3 { --cover-base: var(--art-3); }
+.solid4 { --cover-base: var(--art-4); }
+.solid5 { --cover-base: var(--art-5); }
+.solid6 { --cover-base: var(--art-6); }
+.solid7 { --cover-base: var(--art-7); }
+.solid8 { --cover-base: var(--art-8); }
+
+.coverImage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
 
 .coverTitle {
   position: absolute;
@@ -44,6 +65,7 @@
   max-height: 100dvh;
   margin: 0 auto;
   padding: 16px 16px max(16px, env(safe-area-inset-bottom));
+  overflow-y: auto;
   border: 0;
   border-top: 1px solid var(--line);
   border-radius: var(--radius-card);
@@ -105,17 +127,98 @@
   to { transform: scale(1); }
 }
 
+.kinds {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.sheet .kind {
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--surface2);
+  color: var(--ink);
+  font: inherit;
+}
+
+.sheet .kind[aria-checked="true"] {
+  background: var(--ink);
+  color: var(--accent-ink);
+}
+
+.sheet .kind:not(:first-child) { border-left-width: 0; }
+
+.previewEmpty {
+  width: 112px;
+  aspect-ratio: 3 / 4;
+  background: var(--surface2);
+}
+
+.sheet :is(.pickButton, .textButton) {
+  min-height: 44px;
+  font: inherit;
+}
+
+.sheet .pickButton {
+  border: 1px solid var(--line);
+  background: var(--surface2);
+  color: var(--ink);
+}
+
+.sheet .textButton {
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+.periodRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.stackWrap { position: relative; }
+
 .stack {
   display: flex;
   isolation: isolate;
   overflow-x: auto;
   padding: 20px 28px 14px;
+  scrollbar-width: none;
 }
+
+.stack::-webkit-scrollbar { display: none; }
+
+.sheet .stackNav {
+  position: absolute;
+  top: 50%;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  transform: translateY(-50%);
+  border: 1px solid color-mix(in srgb, var(--surface) 50%, transparent);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+  backdrop-filter: blur(8px);
+  color: var(--ink);
+  box-shadow: 0 1px 2px var(--shadow-contact), 0 3px 6px var(--shadow-direction);
+}
+
+.navPrev { left: 0; }
+.navNext { right: 0; }
 
 .sheet .stackCard {
   flex: 0 0 70px;
   width: 70px;
   align-items: end;
+  align-self: flex-start;
   padding: 0 0 8px;
   border: 0;
   z-index: calc(20 - var(--stack-abs));

@@ -206,3 +206,99 @@ for (const [width, colorScheme] of [...[320, ...WIDTHS].map((width) => [width, '
     }
   });
 }
+
+async function pngBuffer(page) {
+  const base64 = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 80;
+    canvas.height = 40;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#6a8';
+    context.fillRect(0, 0, 80, 40);
+    context.fillStyle = '#c33';
+    context.fillRect(25, 0, 30, 40);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  return Buffer.from(base64, 'base64');
+}
+
+test('E-36 단색·기본·이미지 표지를 고르고 3:4 이미지가 책장과 새로고침 뒤에 유지된다', async ({ page }) => {
+  await start(page);
+  await newBook(page).click();
+  const kind = (label) => page.getByRole('radio', { name: label, exact: true });
+  await expect(kind('기본')).toHaveAttribute('aria-checked', 'true');
+  await kind('단색').click();
+  await expect(page.getByRole('radio', { name: '단색 표지 3' })).toBeVisible();
+  await page.getByRole('radio', { name: '단색 표지 3' }).click();
+  await kind('이미지').click();
+  await expect(page.locator('#coverPick')).toHaveText('이미지 고르기');
+  await expect(page.locator('#coverStack')).toHaveCount(0);
+  await nameField(page).fill('사진첩');
+  await page.locator('#bookSave').click();
+  await expect(page.locator('#bookSheetError')).toHaveText('표지로 쓸 이미지를 골라 주세요.');
+  await page.locator('#coverFile').setInputFiles({ name: 'wide.png', mimeType: 'image/png', buffer: await pngBuffer(page) });
+  await expect(page.locator('#coverPreview img')).toHaveCount(1);
+  await expect(page.locator('#coverPick')).toHaveText('다른 이미지');
+  const ratio = await page.locator('#coverPreview img').evaluate((img) => img.naturalWidth / img.naturalHeight);
+  expect(ratio).toBeCloseTo(0.75, 1);
+  await page.locator('#bookSave').click();
+  await expect(sheet(page)).toBeHidden();
+  const shelfImage = covers(page).first().locator('img');
+  await expect(shelfImage).toHaveCount(1);
+  await page.reload();
+  await expect(covers(page).first().locator('img')).toHaveCount(1);
+  await edit(page, '사진첩').click();
+  await expect(kind('이미지')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('#coverPreview img')).toHaveCount(1);
+  await kind('단색').click();
+  await expect(page.getByRole('radio', { name: '단색 표지 3' })).toHaveAttribute('aria-checked', 'true');
+  await page.locator('#bookSave').click();
+  await expect(sheet(page)).toBeHidden();
+  await expect(covers(page).first().locator('img')).toHaveCount(0);
+  await expect(covers(page).first()).toHaveClass(/solid3/);
+});
+
+for (const width of [320, ...WIDTHS]) {
+  test(`E-37 표지 스택 ${width}px 스크롤바 없음, 끝에서 화살표가 사라지고 이동한다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await start(page);
+    await newBook(page).click();
+    const stack = page.locator('#coverStack');
+    expect(await stack.evaluate((el) => el.offsetHeight - el.clientHeight)).toBe(0);
+    expect(await stack.evaluate((el) => getComputedStyle(el).scrollbarWidth)).toBe('none');
+    await radio(page, 1).click();
+    await expect(page.locator('#coverPrev')).toHaveCount(0);
+    const checked = (n) => expect(radio(page, n)).toHaveAttribute('aria-checked', 'true');
+    await page.locator('#coverNext').click();
+    await checked(2);
+    await expect(page.locator('#coverPrev')).toBeVisible();
+    await radio(page, 2).focus();
+    await page.keyboard.press('ArrowRight');
+    await checked(3);
+    await radio(page, 8).click();
+    await expect(page.locator('#coverNext')).toHaveCount(0);
+    await page.locator('#coverPrev').click();
+    await checked(7);
+  });
+}
+
+test('E-38 시기 설명 토글은 값을 유지·저장하고 값이 있으면 열린 채 시작한다', async ({ page }) => {
+  await start(page);
+  await newBook(page).click();
+  const toggle = page.locator('#bookPeriodToggle');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#bookPeriod')).toBeHidden();
+  await toggle.click();
+  await page.locator('#bookPeriod').fill('11월의 산책');
+  await toggle.click();
+  await expect(page.locator('#bookPeriod')).toBeHidden();
+  await toggle.click();
+  await expect(page.locator('#bookPeriod')).toHaveValue('11월의 산책');
+  await toggle.click();
+  await nameField(page).fill('산책');
+  await page.locator('#bookSave').click();
+  await expect(sheet(page)).toBeHidden();
+  await edit(page, '산책').click();
+  await expect(page.locator('#bookPeriodToggle')).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#bookPeriod')).toHaveValue('11월의 산책');
+});

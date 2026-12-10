@@ -136,6 +136,37 @@ export async function inspectMedia(blob: Blob, kind: AttachmentKind, opts: { tim
   }
 }
 
+const COVER_LONG_EDGE = 1200;
+const COVER_MAX_BYTES = 20 * 1024 * 1024;
+
+/** 사용자 표지: 가운데 기준 3:4로 자르고 긴 변 1200px로 줄여 WebP(미지원 시 JPEG)로 만든다(FR-BOOK-02, Q-16-c). */
+export async function cropCover(file: Blob, opts: { timeoutMs?: number } = {}): Promise<Blob> {
+  if (!file.type.startsWith('image/') || file.size > COVER_MAX_BYTES) throw new Error('cover_invalid');
+  const ms = opts.timeoutMs ?? 8000;
+  const bitmap = await withTimeout(createImageBitmap(file), ms);
+  try {
+    const wide = bitmap.width * 4 > bitmap.height * 3;
+    const sw = wide ? Math.floor(bitmap.height * 3 / 4) : bitmap.width;
+    const sh = wide ? bitmap.height : Math.floor(bitmap.width * 4 / 3);
+    if (sw < 1 || sh < 1) throw new Error('cover_invalid');
+    const scale = Math.min(1, COVER_LONG_EDGE / sh);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(sw * scale));
+    canvas.height = Math.max(1, Math.round(sh * scale));
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('cover_invalid');
+    context.drawImage(bitmap, Math.floor((bitmap.width - sw) / 2), Math.floor((bitmap.height - sh) / 2), sw, sh,
+      0, 0, canvas.width, canvas.height);
+    // canvas.toBlob은 미지원 형식이면 PNG를 돌려준다(MDN) → JPEG로 다시 만든다(D15).
+    let blob = await toBlob(canvas, 'image/webp');
+    if (blob?.type !== 'image/webp') blob = await toBlob(canvas, 'image/jpeg');
+    if (!blob) throw new Error('cover_invalid');
+    return blob;
+  } finally {
+    bitmap.close();
+  }
+}
+
 /** 저장 blob의 객체 URL. 늦게 온 결과는 버리고 언마운트·URI 변경 때 revoke한다(D25). */
 export function useFileUrl(localUri: string | null): string | null {
   const [state, setState] = useState<{ uri: string; url: string } | null>(null);
