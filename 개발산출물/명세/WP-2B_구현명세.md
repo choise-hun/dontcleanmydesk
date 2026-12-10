@@ -153,18 +153,19 @@ Docker 8081은 `localhost`라 보안 컨텍스트로 인정되어 서비스 워�
 | --- | --- | --- | --- |
 | 기본 | `cover-1`~`cover-8` | `null` | 현행. 기존 행은 모두 `기본`으로 읽힌다(이관 없음) |
 | 단색 | `solid-1`~`solid-8`(신규 ID) | `null` | `COVER_PRESET_IDS`와 별도 `SOLID_COVER_IDS`. 렌더는 base 색 단일 면 + 세로 제목 |
-| 이미지 | 직전 기본/단색 ID 유지(대체 표지) | `files` store 키 `cover:<bookId>:<uuidv7>` | 요구사항 §6.3 "사용자 이미지가 있으면 `coverPreset` 무시". 이미지 읽기 실패 시 `coverPreset`으로 그린다 |
+| 이미지 | 직전 기본/단색 ID 유지(대체 표지) | `idb-file:cover:<bookId>:<uuidv7>` (`FILE_URI_PREFIX` + `files` store 키 `cover:<bookId>:<uuidv7>`) | 요구사항 §6.3 "사용자 이미지가 있으면 `coverPreset` 무시". 이미지 읽기 실패 시 `coverPreset`으로 그린다 |
 
 - **스키마 변경 없음:** 새 필드·새 store 없이 기존 `coverPreset`·`coverLocalUri`만 쓴다. IndexedDB 버전은 v2 유지. `coverRemoteKey`는 동기화(WP-6 이후)까지 `null`.
 - **`BookInput` 확장(공개 계약 변경):** `{ name; period?; coverPreset?; coverImage?: Blob | null }`. `coverImage`가 `Blob`이면 새 이미지로 교체, `null`이면 이미지 제거(단색/기본으로 전환), 생략이면 유지. `coverPreset`은 `cover-*`·`solid-*`만 허용하고 그 밖은 기존 `invalid`(`cover_invalid`).
 - **이미지 처리(불변식 1·8):** S-05에서 이미지 선택 즉시 `media.web.ts`의 신규 `cropCover(file): Promise<Blob>`가 **가운데 기준 3:4 자동 자르기** + 긴 변 1200px 축소 + WebP(미지원 시 JPEG, WP-2-3 D15)로 만든다. 저장 버튼 전까지 메모리에만 두고 시트를 닫으면 버린다. 위치 조정 UI는 두지 않는다(Q-16-c). 허용 MIME `image/*`, 원본 20MB 상한(WP-2-3 이미지 상한 재사용).
+- **URI 규칙:** 메모 썸네일과 같이 `coverLocalUri`에는 `FILE_URI_PREFIX`(`idb-file:`)를 붙인 값을 저장하고, `files` store에는 접두를 뗀 키로 저장한다. `notes.readFile`은 접두가 없으면 `null`을 반환하므로(`app/src/data/notes.ts:57,639-642`) 접두를 빼면 이미지가 항상 대체 표지로 그려진다.
 - **책장 렌더:** 홈 책장·S-05 미리보기 모두 `coverLocalUri`가 있으면 `useFileUrl`로 이미지를 `object-fit:cover` 3:4에 그리고 세로 제목을 그 위에 둔다(그림자는 Q-10 차콜 2단 그대로).
 
 ### 4.3 표지 blob 수명주기
 
 | ID | 계약 |
 | --- | --- |
-| D-B5 | 이미지 교체·이미지 제거 저장 시 **같은 트랜잭션에서** 새 blob 쓰기 + `books` 행 갱신 + 이전 표지 blob 물리 삭제. 이를 위해 내부 인터페이스 `TxWrite`에 `deleteFiles?: string[]`를 추가하고 `localDb.web.ts`가 `files` store `delete`로 처리한다. 삭제 대상은 그 노트의 이전 `coverLocalUri` 키 하나로 한정(키 접두 `cover:<bookId>:` 검증). |
+| D-B5 | 이미지 교체·이미지 제거 저장 시 **같은 트랜잭션에서** 새 blob 쓰기 + `books` 행 갱신 + 이전 표지 blob 물리 삭제. 이를 위해 내부 인터페이스 `TxWrite`에 `deleteFiles?: string[]`를 추가하고 `localDb.web.ts`가 `files` store `delete`로 처리한다. 삭제 대상은 그 노트의 이전 `coverLocalUri`에서 `idb-file:` 접두를 뗀 `files` 키 하나로 한정하고, 그 키가 `cover:<bookId>:`로 시작하는지 검증한다(접두가 없거나 형식이 다르면 삭제하지 않는다). |
 | D-B6 | 노트 삭제(소프트 삭제)는 표지 blob을 지우지 않는다 — 30일 복구 기간 보호. 영구 정리는 `PEND-07`에서 메모 첨부와 함께 처리한다. |
 | D-B7 | 저장 실패(쿼터 등) 시 이전 표지·행 그대로, 시트는 고른 이미지·이름을 유지하고 기존 `writeMessage` 문구를 쓴다. |
 
@@ -172,7 +173,7 @@ Docker 8081은 `localhost`라 보안 컨텍스트로 인정되어 서비스 워�
 
 | ID | 확인 | 종류 |
 | --- | --- | --- |
-| U-36 | `createBook({coverImage})` → `coverLocalUri` 키 형식·blob 저장, `coverPreset`은 대체 표지로 유지 | 단위 |
+| U-36 | `createBook({coverImage})` → `coverLocalUri`가 `idb-file:cover:<bookId>:` 형식이고 `notes.readFile(coverLocalUri)`가 blob을 돌려줌, `coverPreset`은 대체 표지로 유지 | 단위 |
 | U-37 | 이미지 교체 → 새 blob 있음·이전 blob 없음, 한 트랜잭션. 쓰기 실패 주입 → 이전 blob·행 그대로 | 단위 |
 | U-38 | `solid-3` 저장·재읽기, `cover-9`·`solid-0` → `cover_invalid` | 단위 |
 | U-39 | 기존 v2 행(`cover-*`, `coverLocalUri=null`)은 `기본`으로 읽힘(이관 없음) | 단위 |

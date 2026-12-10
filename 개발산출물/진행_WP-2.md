@@ -185,6 +185,7 @@
 - 선행 확인: `main` `3072caf`(PR #10·#11 머지) = `origin/main`, `git pull --ff-only` Already up to date, 작업 트리 깨끗함, 열린 PR 0건.
 - 입력: CLAUDE.md, 이 파일 §2·§3, 상용 계획 §1·§2, WP-2-4 명세 §1·§6·§7, WP-2-3 명세 §1.2·결과 §5, 요구사항 FR-CAP-01·04·08·FR-BOOK-01·02·§6.3, 현재 코드(`index.web.tsx`, `useCapture.web.ts`, `notes.ts`, `localDb.web.ts`, `BookSheet.web.tsx`, `books.module.css`, `pwa.web.ts`, `sw.js`, `manifest.webmanifest`, `Dockerfile`).
 - 결과: [WP-2B 명세](명세/WP-2B_구현명세.md) 작성. 3 Step 분할(2B-1 빠른 작성 / 2B-2 설치·공유·클립보드 / 2B-3 표지), Step별 계약·저장소 연산(`addQuickItem`, `BookInput.coverImage`, 내부 `TxWrite.deleteFiles`)·표적 검증 ID(U-32~39, E-26~38)·불변식 대조·미확인 항목, 결정 Q-16·Q-17·Q-18·Q-19 정리. §2·§3 표 갱신, 상용 계획 WP-2B 행·인수인계 메모 반영.
+- PR [#12](https://github.com/choise-hun/dontcleanmydesk/pull/12)(`docs/wp-2b-spec` → `main`): CI `CI ok` pass(문서 전용, app·server skip). Codex 리뷰 P2 1건(표지 `coverLocalUri`에 `idb-file:` 접두 필요 — `readFile`이 접두 없는 값은 `null`) 타당 → 명세 §4.2·D-B5·U-36 수정.
 - 승인 범위와 미실행: 사용자 지시는 명세·진행 파일 갱신이다. 소스·테스트 구현, 빌드·테스트 실행, 화면 조작, PR 머지는 하지 않았다. 다음 착수 조건은 Q-16·Q-17 결정과 2B-1 구현 승인이다.
 
 ## 5. 겪은 문제
