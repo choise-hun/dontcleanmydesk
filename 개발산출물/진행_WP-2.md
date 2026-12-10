@@ -208,7 +208,7 @@
 - 선행 확인: 작업 트리 깨끗함(`step/WP-2B-3`), PR #13 `MERGED`(2026-12-10T04:26:47Z) → `main` 전환·`git pull --ff-only`로 `6c00386`.
 - 입력: AGENTS.md, 이 파일, WP-2B 명세, WP-2-4 결과·명세 §6, WP-2-3 명세 D2·D14·D22·D23, 요구사항 FR-EDT-03~06·S-02·§6·A-18, 현재 코드(`notes.ts`, `localDb.web.ts`, `localDb.ts`, `MemoEditor.web.tsx`, `index.web.tsx`, `useCapture.web.ts`, `media.web.ts`, `capture.ts`), `~/config/rules/ux-standards.md`.
 - 결과: [WP-2C 명세](명세/WP-2C_구현명세.md) 작성 — 3 Step 분할(2C-1 삭제·정리 / 2C-2 파일 첨부 편집 / 2C-3 링크 카드·재생), 저장소 연산(`deleteItem`·`restoreItem`·`purgeExpired`·`insertAttachments`), `LocalDb` 확장(`fileKeys`·`deleteRows`), `updateEditorItem`·`applyMedia` 규칙 개정, 오류 메시지(`too_many_attachments`·`link_invalid`, 코드는 `invalid` 재사용), DOM ID, 표적 검증 U-40~49·E-39~53, 결정 Q-20~Q-24. §2·§3 표 갱신.
-- 승인 범위와 미실행: 사용자 지시는 명세·진행 파일 갱신이다. 소스·테스트 구현, 빌드·테스트 실행, 화면 조작은 하지 않았다. 다음 착수 조건은 Q-20·Q-21 결정과 2C-1 구현 승인이다.
+- 승인 범위와 미실행: 사용자 지시는 명세·진행 파일 갱신이다. 소스·테스트 구현, 빌드·테스트 실행, 화면 조작은 하지 않았다. PR [#14](https://github.com/choise-hun/dontcleanmydesk/pull/14)(`docs/wp-2c-spec` → `main`). 다음 착수 조건은 Q-20·Q-21 결정과 2C-1 구현 승인이다.
 
 ## 5. 겪은 문제
 
