@@ -1,7 +1,8 @@
 {
-  "name": "어질러진 방",
-  "short_name": "어질러진 방",
+  "name": "dontcleanmydesk",
+  "short_name": "dontcleanmydesk",
   "description": "마구잡이로 저장하고, 어질러진 책상처럼 흩뿌려 보는 아이디어 수집함",
+  "id": "/",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#e9c99b",

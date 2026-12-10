@@ -1,13 +1,13 @@
 // S-01 다중 입력(WP-2-3 D13·D18~D22): 첨부·드롭·붙여넣기를 같은 저장 큐로 보낸다.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { notes, NotesError } from '@/data/notes';
+import { type Attachment, notes, NotesError } from '@/data/notes';
 import { inspectMedia } from '@/platform/media.web';
 
 const TOAST_MS = 5000;
 const LIMIT_TEXT = { image: '이미지는 20MB', music: '음악은 50MB', video: '영상은 200MB' } as const;
 
-function fileMessage(file: File, error: unknown): string {
+export function fileMessage(file: File, error: unknown): string {
   const name = file.name || '파일';
   if (error instanceof NotesError) {
     if (error.message === 'file_unsupported') return `${name}: 사진·영상·음악 파일만 저장할 수 있어요.`;
@@ -36,12 +36,21 @@ function droppedText(data: DataTransfer): string {
   return (uri || data.getData('text/plain')).trim();
 }
 
-export function useCapture(opts: { enabled: boolean; targetBookId: string | undefined }): {
+export function useCapture(opts: {
+  enabled: boolean;
+  targetBookId: string | undefined;
+  /** 입력창에 포커스가 있을 때 붙여넣은 파일을 초안 첨부 목록으로 보낸다(WP-2B-1 D-C4). */
+  onDraftFiles?: (files: File[]) => void;
+}): {
   dragging: boolean;
   toast: string;
   captureFiles(files: readonly File[]): void;
+  notify(message: string): void;
+  enqueueMedia(itemId: string, files: readonly File[], attachments: readonly Attachment[]): void;
 } {
   const { enabled, targetBookId } = opts;
+  const draftFilesRef = useRef(opts.onDraftFiles);
+  useLayoutEffect(() => { draftFilesRef.current = opts.onDraftFiles; }, [opts.onDraftFiles]);
   const [dragging, setDragging] = useState(false);
   const [toast, setToast] = useState('');
   const targetRef = useRef(targetBookId);
@@ -64,6 +73,19 @@ export function useCapture(opts: { enabled: boolean; targetBookId: string | unde
     clearTimeout(timer.current);
     setToast(message);
     if (message) timer.current = setTimeout(() => { if (mounted.current) setToast(''); }, TOAST_MS);
+  }, []);
+
+  // 후처리는 저장 커밋 뒤 직렬 큐 하나에서 돈다(D13). 메모 썸네일은 첫 파일 결과만 쓴다.
+  const enqueueMedia = useCallback((itemId: string, files: readonly File[], attachments: readonly Attachment[]) => {
+    files.forEach((file, index) => {
+      const attachment = attachments[index];
+      mediaQueue.current = mediaQueue.current
+        .then(async () => {
+          const info = await inspectMedia(file, attachment.kind);
+          await notes.applyMedia(itemId, attachment.id, index === 0 ? info : { ...info, thumbnail: null });
+        })
+        .catch((cause: unknown) => console.warn('[thumb]', cause));
+    });
   }, []);
 
   const captureFiles = useCallback((files: readonly File[]) => {
@@ -119,7 +141,9 @@ export function useCapture(opts: { enabled: boolean; targetBookId: string | unde
       const files = Array.from(data.files);
       if (files.length) {
         event.preventDefault();
-        captureFiles(files);
+        const toDraft = draftFilesRef.current;
+        if (toDraft && event.target instanceof HTMLElement && event.target.id === 'quickInput') toDraft(files);
+        else captureFiles(files);
         return;
       }
       if (editable(event.target)) return;
@@ -170,5 +194,5 @@ export function useCapture(opts: { enabled: boolean; targetBookId: string | unde
   }, [enabled, captureFiles, captureText]);
 
   // 시트가 열리거나 오류 상태가 되면 오버레이를 남기지 않는다.
-  return { dragging: enabled && dragging, toast, captureFiles };
+  return { dragging: enabled && dragging, toast, captureFiles, notify: show, enqueueMedia };
 }

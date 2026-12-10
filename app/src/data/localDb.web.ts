@@ -57,6 +57,7 @@ function writeRows(tx: IDBTransaction, write: TxWrite) {
     for (const row of write[name] ?? []) tx.objectStore(name).put(row);
   }
   for (const file of write.files ?? []) tx.objectStore('files').put(file);
+  for (const key of write.deleteFiles ?? []) tx.objectStore('files').delete(key);
   for (const [key, value] of Object.entries(write.meta ?? {})) tx.objectStore('meta').put(value, key);
 }
 

@@ -86,13 +86,18 @@ export interface MediaInfo {
 export const LIMITS = { bookName: 40, bookPeriod: 80, itemTitle: 120, tagLength: 20, tagCount: 10 } as const;
 export const DEFAULT_BOOK_NAME = '첫 노트';
 export const COVER_PRESET_IDS = ['cover-1', 'cover-2', 'cover-3', 'cover-4', 'cover-5', 'cover-6', 'cover-7', 'cover-8'] as const;
+export const SOLID_COVER_IDS = ['solid-1', 'solid-2', 'solid-3', 'solid-4', 'solid-5', 'solid-6', 'solid-7', 'solid-8'] as const;
+export const COVER_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 export const CONTENT_COLORS: readonly string[] = [
   '#c8a88b', '#aab1a0', '#c5ac95', '#ac99a0', '#a9b8bd', '#cebb87', '#c5a29a', '#b2a9a0',
 ];
 
 export type NotesErrorCode = 'unavailable' | 'quota' | 'book_unavailable' | 'empty' | 'write_failed' | 'invalid' | 'default_book';
 export type CoverPresetId = typeof COVER_PRESET_IDS[number];
-export interface BookInput { name: string; period?: string | null; coverPreset?: string | null }
+/** coverImage: Blob이면 교체, null이면 제거, 생략이면 유지(D-B5). coverPreset은 이미지가 없을 때·읽기 실패 때의 대체 표지다. */
+export interface BookInput { name: string; period?: string | null; coverPreset?: string | null; coverImage?: Blob | null }
+export interface QuickItemInput { content: string; files: readonly (Blob & { name?: string })[]; bookId?: string }
+export const QUICK_FILE_LIMIT = 10;
 export type BookDeleteMode = 'move' | 'delete';
 export interface EditorCreateInput { title: string | null; content: string; bookId?: string; tags?: readonly string[] }
 export interface EditorPatch { title?: string | null; content?: string; tags?: string[]; bookId?: string }
@@ -118,6 +123,8 @@ export interface TxWrite {
   items?: Item[];
   attachments?: Attachment[];
   files?: StoredFile[];
+  /** files store 키 물리 삭제. 표지 교체·제거 때만 쓴다(D-B5). */
+  deleteFiles?: string[];
   meta?: Record<string, unknown>;
 }
 export interface LocalDb {
@@ -148,6 +155,7 @@ export interface NotesRepo {
   updateBook(id: string, input: BookInput): Promise<Book>;
   deleteBook(id: string, mode: BookDeleteMode): Promise<{ moved: number; deleted: number }>;
   addFileItem(file: Blob & { name?: string }, bookId?: string): Promise<{ item: Item; attachment: Attachment }>;
+  addQuickItem(input: QuickItemInput): Promise<{ item: Item; attachments: Attachment[] }>;
   applyMedia(itemId: string, attachmentId: string, info: MediaInfo): Promise<boolean>;
   readFile(localUri: string): Promise<Blob | null>;
 }
@@ -300,12 +308,29 @@ function sameTokens(a: readonly string[], b: readonly string[]): boolean {
 export function normalizeBookInput(input: BookInput, fallbackPreset: CoverPresetId) {
   const name = input.name.trim();
   const period = input.period?.trim() || null;
-  const coverPreset = COVER_PRESET_IDS.find((id) => id === (input.coverPreset ?? fallbackPreset));
+  const wanted = input.coverPreset ?? fallbackPreset;
+  const coverPreset = [...COVER_PRESET_IDS, ...SOLID_COVER_IDS].find((id) => id === wanted);
   if (!name) throw new NotesError('invalid', 'name_required');
   if (name.length > LIMITS.bookName) throw new NotesError('invalid', 'name_too_long');
   if (period && period.length > LIMITS.bookPeriod) throw new NotesError('invalid', 'period_too_long');
   if (!coverPreset) throw new NotesError('invalid', 'cover_invalid');
+  const image = input.coverImage;
+  if (image && (!image.type.startsWith('image/') || image.size === 0 || image.size > COVER_IMAGE_MAX_BYTES)) {
+    throw new NotesError('invalid', 'cover_invalid');
+  }
   return { name, period, coverPreset };
+}
+
+function coverFile(bookId: string, blob: Blob, key: string, now: number): StoredFile {
+  return { key: `cover:${bookId}:${key}`, blob, mimeType: blob.type, bytes: blob.size, createdAt: now };
+}
+
+/** 이전 표지 blob 키. 이 노트의 표지 형식이 아니면 지우지 않는다(D-B5). */
+function ownCoverKey(book: Book): string | null {
+  const uri = book.coverLocalUri;
+  if (!uri?.startsWith(FILE_URI_PREFIX)) return null;
+  const key = uri.slice(FILE_URI_PREFIX.length);
+  return key.startsWith(`cover:${book.id}:`) ? key : null;
 }
 
 export function pickCoverPreset(books: readonly Book[]): CoverPresetId {
@@ -604,6 +629,55 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       askPersist();
       return { item, attachment };
     },
+    async addQuickItem({ content, files, bookId }) {
+      const text = normalizeItemContent(content).trim();
+      if (files.length === 0) {
+        if (!text) throw new NotesError('empty');
+        return { item: await writeTextRecord(null, text, bookId), attachments: [] };
+      }
+      // 검사는 init·시계·난수·트랜잭션 전에 한다(D9).
+      if (files.length > QUICK_FILE_LIMIT) throw new NotesError('invalid', 'too_many_files');
+      const checks = files.map((file) => {
+        const check = checkFile(file);
+        if (!check.ok) throw new NotesError('invalid', check.reason);
+        return check;
+      });
+      await init();
+      const target = bookId ?? snapshot.defaultBookId;
+      if (target === null) throw new NotesError('book_unavailable');
+      const now = deps.now();
+      const itemId = uuidv7(now, deps.random);
+      const stored: StoredFile[] = [];
+      const attachments = files.map((file, index): Attachment => {
+        const key = uuidv7(now, deps.random);
+        const mimeType = file.type.toLowerCase();
+        stored.push({ key, blob: file, mimeType, bytes: file.size, createdAt: now });
+        return {
+          id: uuidv7(now, deps.random), itemId, kind: checks[index].kind, mimeType, localUri: FILE_URI_PREFIX + key,
+          remoteKey: null, bytes: file.size, width: null, height: null, durationMs: null, uploadState: 'local',
+          createdAt: now, updatedAt: now, deletedAt: null,
+        };
+      });
+      const tokens = attachments.map((at) => `![[${at.id}]]`).join('\n');
+      const title = text ? null : (files[0].name?.trim().slice(0, LIMITS.itemTitle) || null);
+      const item = newItem(itemId, target, now, {
+        type: checks[0].kind, title, content: text ? `${tokens}\n${text}` : tokens, sourceUrl: null,
+        color: contentColor(`${text}\n${attachments.map((at) => `${at.mimeType}:${at.bytes}`).join(',')}`),
+      });
+      // 메모·첨부·원본 blob을 한 트랜잭션에 쓴다. 하나라도 실패하면 전부 쓰지 않는다.
+      await db.transact(['books', 'items', 'attachments', 'files'], { books: [target] }, ({ books }) => {
+        if (!books[0] || books[0].deletedAt != null) throw new NotesError('book_unavailable');
+        return { write: { items: [item], attachments, files: stored }, result: null };
+      });
+      snapshot = {
+        ...snapshot,
+        items: [item, ...snapshot.items].sort(newestItem),
+        attachments: [...snapshot.attachments, ...attachments],
+      };
+      emit();
+      askPersist();
+      return { item, attachments };
+    },
     async applyMedia(itemId, attachmentId, info) {
       await init();
       const now = deps.now();
@@ -645,10 +719,12 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       await init();
       const values = normalizeBookInput(input, pickCoverPreset(snapshot.books));
       const now = deps.now();
+      const id = uuidv7(now, deps.random);
+      const cover = input.coverImage ? coverFile(id, input.coverImage, uuidv7(now, deps.random), now) : null;
       const book: Book = {
         ...values,
-        id: uuidv7(now, deps.random),
-        coverLocalUri: null,
+        id,
+        coverLocalUri: cover ? FILE_URI_PREFIX + cover.key : null,
         coverRemoteKey: null,
         themeId: null,
         isDefault: false,
@@ -657,7 +733,9 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         updatedAt: now,
         deletedAt: null,
       };
-      await db.transact(['books'], {}, () => ({ write: { books: [book] }, result: book }));
+      await db.transact(['books', 'files'], {}, () => ({
+        write: { books: [book], files: cover ? [cover] : undefined }, result: book,
+      }));
       snapshot = { ...snapshot, books: [book, ...snapshot.books].sort(newestBook) };
       emit();
       return book;
@@ -667,13 +745,20 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       const values = normalizeBookInput(input, COVER_PRESET_IDS[0]);
       const keepCoverPreset = input.coverPreset == null;
       const now = deps.now();
-      const updated = await db.transact(['books'], { books: [id] }, ({ books }) => {
+      const cover = input.coverImage ? coverFile(id, input.coverImage, uuidv7(now, deps.random), now) : null;
+      const updated = await db.transact(['books', 'files'], { books: [id] }, ({ books }) => {
         const book = books[0];
         if (!book || book.deletedAt != null) throw new NotesError('book_unavailable');
         const row = {
           ...book, ...values, coverPreset: keepCoverPreset ? book.coverPreset : values.coverPreset, updatedAt: now,
         };
-        return { write: { books: [row] }, result: row };
+        // 새 blob 쓰기·행 갱신·이전 blob 삭제를 한 트랜잭션에 둔다(D-B5).
+        const replaced = input.coverImage !== undefined ? ownCoverKey(book) : null;
+        if (input.coverImage !== undefined) row.coverLocalUri = cover ? FILE_URI_PREFIX + cover.key : null;
+        return {
+          write: { books: [row], files: cover ? [cover] : undefined, deleteFiles: replaced ? [replaced] : undefined },
+          result: row,
+        };
       });
       snapshot = { ...snapshot, books: [updated, ...snapshot.books.filter((book) => book.id !== id)].sort(newestBook) };
       emit();

@@ -2,12 +2,15 @@
 import '@/styles/tokens.css';
 
 import { Link, useLocalSearchParams, useRouter } from 'expo-router';
-import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { proceduralFace } from '@/data/capture';
-import { type Book, displayTitle, formatMemoDate, type Item, notes, NotesError, rankTags, shelfBooks, useNotes } from '@/data/notes';
-import BookSheet, { coverClass, CoverTitle } from '@/features/books/BookSheet.web';
-import { useCapture } from '@/features/capture/useCapture.web';
+import { checkFile, proceduralFace } from '@/data/capture';
+import {
+  type Book, displayTitle, formatMemoDate, type Item, notes, NotesError, QUICK_FILE_LIMIT, rankTags, shelfBooks, useNotes,
+} from '@/data/notes';
+import BookSheet, { coverClass, CoverFace } from '@/features/books/BookSheet.web';
+import { fileMessage, useCapture } from '@/features/capture/useCapture.web';
+import { useClipboardSuggest } from '@/features/capture/useClipboardSuggest.web';
 import MemoEditor from '@/features/editor/MemoEditor.web';
 // @ts-expect-error Expo web CSS Module import (no global *.module.css d.ts in repo)
 import rawStyles from '@/features/home/home.module.css';
@@ -29,12 +32,56 @@ function MemoThumb({ item, alignment }: { item: Item; alignment: string }) {
   );
 }
 
+interface DraftFile { key: number; file: File }
+
+// 초안 첨부 칩: 사진은 미리보기, 영상·음악은 글자 하나로 구분한다(WP-2B-1 D-C3).
+function DraftChip({ draft, onRemove }: { draft: DraftFile; onRemove: () => void }) {
+  const { file } = draft;
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!file.type.startsWith('image/')) return undefined;
+    let current = true;
+    let objectUrl: string | null = null;
+    void Promise.resolve().then(() => {
+      if (!current) return;
+      objectUrl = URL.createObjectURL(file);
+      setUrl(objectUrl);
+    });
+    return () => {
+      current = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [file]);
+  const name = file.name || '파일';
+  return (
+    <li className={styles.draftChip} data-align-group="chips:center-y">
+      <span className={styles.draftThumb} aria-hidden="true" data-align-group="chips:center-y">
+        {url ? <img src={url} alt="" /> : file.type.startsWith('video/') ? 'V' : 'M'}
+      </span>
+      <span className={styles.draftName} data-layout-ignore="G3: 첨부 이름은 한 줄 말줄임">{name}</span>
+      <button type="button" className={styles.draftRemove} aria-label={`${name} 제거`} onClick={onRemove}>
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="1.75" strokeLinecap="round">
+          <path d="M6 6l12 12M18 6 6 18" />
+        </svg>
+      </button>
+    </li>
+  );
+}
+
 function saveMessage(error: unknown): string {
   if (error instanceof NotesError) {
     if (error.code === 'quota') return '저장 공간이 부족해 저장하지 못했어요.';
     if (error.code === 'book_unavailable') return '노트를 찾지 못해 저장하지 못했어요. 다시 시도해 주세요.';
   }
   return '저장하지 못했어요. 다시 시도해 주세요.';
+}
+
+// 공유로 들어온 값은 초안을 덮지 않고 끝에 덧붙인다. 이미 끝에 있으면 다시 붙이지 않는다(WP-2B-2 D-S2).
+function appendShared(current: string, shared: string): string {
+  if (!current.trim()) return shared;
+  if (current.trimEnd().endsWith(shared)) return current;
+  return `${current.trimEnd()}\n${shared}`;
 }
 
 function initialize() {
@@ -50,7 +97,7 @@ export default function HomeScreen() {
   const [draft, setDraft] = useState(shared);
   if (shared !== previousShare) {
     setPreviousShare(shared);
-    if (shared) setDraft(shared);
+    if (shared) setDraft((current) => appendShared(current, shared));
   }
 
   const { status, books, items, attachments, defaultBookId } = useNotes();
@@ -83,9 +130,53 @@ export default function HomeScreen() {
   const firstReady = useRef(true);
   const latestShare = useRef(shared);
   const fileInput = useRef<HTMLInputElement>(null);
-  const capture = useCapture({ enabled: status !== 'error' && !sheet && !editor, targetBookId: effectiveFilter });
+  const [drafts, setDrafts] = useState<DraftFile[]>([]);
+  const draftsRef = useRef(drafts);
+  const draftSeq = useRef(0);
+  const notifyRef = useRef<(message: string) => void>(() => undefined);
+  useLayoutEffect(() => { draftsRef.current = drafts; }, [drafts]);
+  const addDraftFiles = useCallback((files: File[]) => {
+    const accepted: File[] = [];
+    let rejected = '';
+    for (const file of files) {
+      const check = checkFile(file);
+      if (!check.ok) {
+        rejected ||= fileMessage(file, new NotesError('invalid', check.reason));
+      } else if (draftsRef.current.length + accepted.length >= QUICK_FILE_LIMIT) {
+        rejected ||= `첨부는 ${QUICK_FILE_LIMIT}개까지 담을 수 있어요.`;
+      } else {
+        accepted.push(file);
+      }
+    }
+    if (accepted.length) {
+      setDrafts((current) => [...current, ...accepted.map((file) => ({ key: ++draftSeq.current, file }))]);
+    }
+    if (rejected) notifyRef.current(rejected);
+  }, []);
+  const capture = useCapture({
+    enabled: status !== 'error' && !sheet && !editor, targetBookId: effectiveFilter, onDraftFiles: addDraftFiles,
+  });
+  useLayoutEffect(() => { notifyRef.current = capture.notify; }, [capture.notify]);
 
   useEffect(initialize, []);
+  // D-S3: 공유 값을 초안에 옮긴 뒤 주소에서 지워 새로고침·뒤로가기로 다시 들어오지 않게 한다.
+  useEffect(() => {
+    if (!shared) return undefined;
+    // 라우터가 마운트된 뒤에 지워야 첫 진입에서도 반영된다.
+    const timer = setTimeout(() => router.setParams({ url: undefined, title: undefined, text: undefined }), 0);
+    return () => clearTimeout(timer);
+  }, [shared, router]);
+  const knownUrls = useMemo(() => items.flatMap((item) => item.sourceUrl ? [item.sourceUrl] : []), [items]);
+  const clip = useClipboardSuggest({ enabled: status === 'ready' && !sheet && !editor, knownUrls });
+  async function saveSuggested(url: string) {
+    clip.dismiss();
+    try {
+      await notes.addTextItem(url, effectiveFilter);
+      setNow(Date.now());
+    } catch (error) {
+      setSaveError(saveMessage(error));
+    }
+  }
   useLayoutEffect(() => { latestShare.current = shared; }, [shared]);
 
   useEffect(() => {
@@ -122,12 +213,22 @@ export default function HomeScreen() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (savingRef.current || !draft.trim()) return;
+    const text = draft;
+    const saved = drafts;
+    if (savingRef.current || (!text.trim() && !saved.length)) return;
     savingRef.current = true;
     setSaving(true);
     try {
-      await notes.addTextItem(draft, effectiveFilter);
-      setDraft((current) => current === draft ? '' : current);
+      if (saved.length) {
+        const files = saved.map(({ file }) => file);
+        const { item, attachments } = await notes.addQuickItem({ content: text, files, bookId: effectiveFilter });
+        capture.enqueueMedia(item.id, files, attachments);
+      } else {
+        await notes.addTextItem(text, effectiveFilter);
+      }
+      // 저장 중에 이어 친 글자·추가한 첨부는 다음 초안으로 남긴다.
+      setDraft((current) => current === text ? '' : current);
+      setDrafts((current) => current.filter((row) => !saved.includes(row)));
       setSaveError('');
       setNow(Date.now());
       if (shared && latestShare.current === shared && input.current) {
@@ -190,7 +291,7 @@ export default function HomeScreen() {
                 <button type="button" data-book-id={book.id} aria-pressed={effectiveFilter === book.id}
                   className={`${styles.coverButton} ${coverClass(book.coverPreset)}`}
                   onClick={() => setFilterBookId(effectiveFilter === book.id ? null : book.id)}>
-                  <CoverTitle name={book.name} />
+                  <CoverFace uri={book.coverLocalUri} name={book.name} />
                 </button>
                 <button type="button" aria-label={`${book.name} 편집`} className={styles.coverEdit}
                   onClick={(event) => openSheet(book, event.currentTarget)}>
@@ -205,37 +306,74 @@ export default function HomeScreen() {
       )}
       <section id="quickPane" className={styles.pane} aria-labelledby="quickPaneLabel">
         <h2 id="quickPaneLabel" className={styles.visuallyHidden}>메모</h2>
+        {clip.suggestion && (
+          <div id="clipSuggest" role="status" className={styles.clipSuggest} data-align-group="pane:left,right">
+            <p className={styles.clipText}>복사한 링크를 저장할까요?<small data-layout-ignore="G3: 도메인은 한 줄 말줄임">{clip.suggestion.host}</small></p>
+            <button id="clipSave" type="button" className={styles.clipSave}
+              onClick={() => { void saveSuggested(clip.suggestion?.url ?? ''); }}>저장</button>
+            <button id="clipDismiss" type="button" aria-label="제안 닫기" className={styles.draftRemove} onClick={clip.dismiss}>
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                strokeWidth="1.75" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
+            </button>
+          </div>
+        )}
         <form id="quickForm" className={styles.quickForm} aria-busy={saving} onSubmit={submit}
-          data-align-group="pane:left,right;tools-left:left">
-          <label htmlFor="quickInput" className={styles.visuallyHidden}>빠른 메모</label>
-          <textarea id="quickInput" ref={input} className={styles.input}
-            placeholder="아이디어를 적거나 붙여넣기" autoComplete="off" enterKeyHint="done"
-            aria-describedby="quickError" disabled={status === 'error'} value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter') return;
-              event.preventDefault();
-              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-              event.currentTarget.form?.requestSubmit();
-            }}
-          />
-          <button id="quickExpand" type="button" aria-label="전체 화면으로 작성" className={styles.expandButton}
-            disabled={status !== 'ready'}
-            onClick={(event) => openEditor(null, event.currentTarget, draft)}>
-            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-              strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
-            </svg>
-          </button>
-          <div id="quickTools" role="toolbar" aria-label="빠른 입력 도구" className={styles.quickTools}
-            data-align-group="tools-left:left">
-            {/* 누르는 동안 입력창 포커스를 유지해 도구 바가 닫히지 않게 한다. */}
-            <button id="quickAttach" type="button" aria-label="첨부" className={styles.toolButton}
-              disabled={status === 'error'} onPointerDown={(event) => event.preventDefault()}
-              onClick={() => fileInput.current?.click()}>
-              <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M20.5 11.5 12.6 19.4a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" />
+          data-align-group="pane:left,right;tools-left:left;tools-right:right">
+          {drafts.length > 0 && (
+            <ul id="quickAttachments" aria-label="첨부할 파일" className={styles.draftList}
+              data-align-group="pane:left,right">
+              {drafts.map((row) => (
+                <DraftChip key={row.key} draft={row}
+                  onRemove={() => setDrafts((current) => current.filter((other) => other !== row))} />
+              ))}
+            </ul>
+          )}
+          <div className={styles.inputWrap}>
+            <label htmlFor="quickInput" className={styles.visuallyHidden}>빠른 메모</label>
+            <textarea id="quickInput" ref={input} className={styles.input}
+              placeholder="아이디어를 적거나 붙여넣기" autoComplete="off" enterKeyHint="enter"
+              aria-describedby="quickError" disabled={status === 'error'} value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                // Enter는 개행이다. 저장은 완료 버튼 또는 Ctrl/⌘+Enter.
+                if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return;
+                event.preventDefault();
+                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                event.currentTarget.form?.requestSubmit();
+              }}
+            />
+            <button id="quickExpand" type="button" aria-label="전체 화면으로 작성" className={styles.expandButton}
+              disabled={status !== 'ready' || drafts.length > 0}
+              aria-describedby={drafts.length > 0 ? 'quickExpandHint' : undefined}
+              onClick={(event) => openEditor(null, event.currentTarget, draft)}>
+              <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+              </svg>
+            </button>
+            <span id="quickExpandHint" className={styles.visuallyHidden}>첨부가 있으면 여기서 저장해 주세요</span>
+          </div>
+          <div id="quickBar" className={styles.quickBar}>
+            <div id="quickTools" role="toolbar" aria-label="빠른 입력 도구" className={styles.quickTools}
+              data-align-group="tools-left:left">
+              {/* 누르는 동안 입력창 포커스를 유지해 도구 바가 닫히지 않게 한다. */}
+              <button id="quickAttach" type="button" aria-label="첨부" className={styles.toolButton}
+                disabled={status === 'error'} onPointerDown={(event) => event.preventDefault()}
+                onClick={() => fileInput.current?.click()}>
+                <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M20.5 11.5 12.6 19.4a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" />
+                </svg>
+              </button>
+            </div>
+            {/* 누르는 동안 입력창 포커스를 유지해 입력 도구가 닫히지 않게 한다. */}
+            <button id="quickDone" type="submit" aria-label="완료" className={styles.doneButton}
+              data-align-group="tools-right:right" aria-busy={saving}
+              disabled={status !== 'ready' || (!draft.trim() && drafts.length === 0)}
+              onPointerDown={(event) => event.preventDefault()}>
+              <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M5 12.5 10 17.5 19 7" />
               </svg>
             </button>
           </div>
@@ -244,84 +382,84 @@ export default function HomeScreen() {
               const files = Array.from(event.currentTarget.files ?? []);
               // 같은 파일을 다시 고를 수 있게 값을 비운다.
               event.currentTarget.value = '';
-              capture.captureFiles(files);
+              addDraftFiles(files);
             }} />
         </form>
-        <p id="quickError" role="alert" className={styles.error}>{status !== 'error' && saveError}</p>
-        {status === 'ready' && tagCounts.length > 0 && (
-          <div id="memoTags" role="group" aria-label="태그 필터" className={styles.memoTags}
-            data-align-group="pane:left,right">
-            <button type="button" aria-pressed={effectiveTag === null} className={styles.tagButton}
-              onClick={() => setFilterTag(null)}>전체</button>
-            {tagCounts.map(({ tag }) => (
-              <button key={tag} type="button" aria-pressed={effectiveTag === tag} className={styles.tagButton}
-                onClick={() => setFilterTag(effectiveTag === tag ? null : tag)}>#{tag}</button>
-            ))}
+          <p id="quickError" role="alert" className={styles.error}>{status !== 'error' && saveError}</p>
+          {status === 'ready' && tagCounts.length > 0 && (
+            <div id="memoTags" role="group" aria-label="태그 필터" className={styles.memoTags}
+              data-align-group="pane:left,right">
+              <button type="button" aria-pressed={effectiveTag === null} className={styles.tagButton}
+                onClick={() => setFilterTag(null)}>전체</button>
+              {tagCounts.map(({ tag }) => (
+                <button key={tag} type="button" aria-pressed={effectiveTag === tag} className={styles.tagButton}
+                  onClick={() => setFilterTag(effectiveTag === tag ? null : tag)}>#{tag}</button>
+              ))}
+            </div>
+          )}
+          {(status === 'idle' || status === 'loading') && <p id="homeLoading" role="status">불러오는 중…</p>}
+          {status === 'error' && (
+            <div id="homeInitError" role="alert" className={styles.initError}>
+              <p>이 브라우저에 메모를 저장할 수 없어요.</p>
+              <button id="homeRetry" type="button" onClick={initialize}>다시 시도</button>
+            </div>
+          )}
+          {status === 'ready' && (shown.length === 0 ? (
+            <p id="memoEmpty" className={styles.empty} data-align-group="pane:left,right">
+              {effectiveTag
+                ? `#${effectiveTag} 태그가 붙은 메모가 없습니다.`
+                : activeBook ? '이 노트에는 아직 메모가 없습니다.' : '아직 메모가 없어요. 위 입력창에 첫 아이디어를 적어 보세요.'}
+            </p>
+          ) : (
+            <ul id="memoList" aria-label="메모 목록" className={styles.list} data-align-group="pane:left,right">
+              {shown.map((item) => {
+                const alignment = `row-${item.id}:center-y`;
+                const title = displayTitle(item);
+                return (
+                  <li key={item.id} className={styles.memoRow} data-item-id={item.id} data-type={item.type}
+                    data-align-group={alignment}>
+                    <MemoThumb item={item} alignment={alignment} />
+                    <div className={styles.memoText} data-align-group={alignment}>
+                      <p className={styles.memoTitle} data-layout-ignore="G3: 메모 제목은 한 줄로 표시">{title}</p>
+                      <p className={styles.memoMeta}>
+                        {bookNames.get(item.bookId) ?? '노트 없음'} · {formatMemoDate(item.createdAt, now)}
+                      </p>
+                    </div>
+                    <button type="button" className={styles.memoOpen} aria-label={`${title} 열기`}
+                      onClick={(event) => openEditor(item.id, event.currentTarget)} />
+                  </li>
+                );
+              })}
+            </ul>
+          ))}
+        </section>
+        {capture.dragging && (
+          <div id="dropOverlay" className={styles.dropOverlay} aria-hidden="true">
+            <p>여기에 놓으면 메모로 저장돼요</p>
           </div>
         )}
-        {(status === 'idle' || status === 'loading') && <p id="homeLoading" role="status">불러오는 중…</p>}
-        {status === 'error' && (
-          <div id="homeInitError" role="alert" className={styles.initError}>
-            <p>이 브라우저에 메모를 저장할 수 없어요.</p>
-            <button id="homeRetry" type="button" onClick={initialize}>다시 시도</button>
-          </div>
-        )}
-        {status === 'ready' && (shown.length === 0 ? (
-          <p id="memoEmpty" className={styles.empty} data-align-group="pane:left,right">
-            {effectiveTag
-              ? `#${effectiveTag} 태그가 붙은 메모가 없습니다.`
-              : activeBook ? '이 노트에는 아직 메모가 없습니다.' : '아직 메모가 없어요. 위 입력창에 첫 아이디어를 적어 보세요.'}
-          </p>
-        ) : (
-          <ul id="memoList" aria-label="메모 목록" className={styles.list} data-align-group="pane:left,right">
-            {shown.map((item) => {
-              const alignment = `row-${item.id}:center-y`;
-              const title = displayTitle(item);
-              return (
-                <li key={item.id} className={styles.memoRow} data-item-id={item.id} data-type={item.type}
-                  data-align-group={alignment}>
-                  <MemoThumb item={item} alignment={alignment} />
-                  <div className={styles.memoText} data-align-group={alignment}>
-                    <p className={styles.memoTitle} data-layout-ignore="G3: 메모 제목은 한 줄로 표시">{title}</p>
-                    <p className={styles.memoMeta}>
-                      {bookNames.get(item.bookId) ?? '노트 없음'} · {formatMemoDate(item.createdAt, now)}
-                    </p>
-                  </div>
-                  <button type="button" className={styles.memoOpen} aria-label={`${title} 열기`}
-                    onClick={(event) => openEditor(item.id, event.currentTarget)} />
-                </li>
-              );
-            })}
-          </ul>
-        ))}
-      </section>
-      {capture.dragging && (
-        <div id="dropOverlay" className={styles.dropOverlay} aria-hidden="true">
-          <p>여기에 놓으면 메모로 저장돼요</p>
-        </div>
-      )}
-      <div id="captureToast" role="status" aria-live="polite" className={styles.toast}>{capture.toast}</div>
-      {sheet && <BookSheet open book={sheet.book} books={books}
-        itemCount={sheet.book ? items.filter((item) => item.bookId === sheet.book?.id).length : 0}
-        onClose={({ deletedId }) => {
-          if (deletedId) setFilterBookId(null);
-          setSheet(null);
-          (deletedId || !sheet.trigger.isConnected ? newBookButton.current : sheet.trigger)?.focus();
-        }} />}
-      {editor && <MemoEditor key={editor.sessionId} sessionId={editor.sessionId} itemId={editor.itemId}
-        initialBookId={editor.bookId} initialContent={editor.initialContent}
-        books={books} items={items} attachments={attachments}
-        onCommittedInitialDraft={(committed) => {
-          setDraft((current) => current === committed ? '' : current);
-        }}
-        onClose={() => {
-          const trigger = editor.trigger;
-          setEditor(null);
-          setNow(Date.now());
-          requestAnimationFrame(() => {
-            (trigger.isConnected ? trigger : input.current)?.focus();
-          });
-        }} />}
-    </main>
-  );
-}
+        <div id="captureToast" role="status" aria-live="polite" className={styles.toast}>{capture.toast}</div>
+        {sheet && <BookSheet open book={sheet.book} books={books}
+          itemCount={sheet.book ? items.filter((item) => item.bookId === sheet.book?.id).length : 0}
+          onClose={({ deletedId }) => {
+            if (deletedId) setFilterBookId(null);
+            setSheet(null);
+            (deletedId || !sheet.trigger.isConnected ? newBookButton.current : sheet.trigger)?.focus();
+          }} />}
+        {editor && <MemoEditor key={editor.sessionId} sessionId={editor.sessionId} itemId={editor.itemId}
+          initialBookId={editor.bookId} initialContent={editor.initialContent}
+          books={books} items={items} attachments={attachments}
+          onCommittedInitialDraft={(committed) => {
+            setDraft((current) => current === committed ? '' : current);
+          }}
+          onClose={() => {
+            const trigger = editor.trigger;
+            setEditor(null);
+            setNow(Date.now());
+            requestAnimationFrame(() => {
+              (trigger.isConnected ? trigger : input.current)?.focus();
+            });
+          }} />}
+      </main>
+    );
+  }

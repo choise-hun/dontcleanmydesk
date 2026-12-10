@@ -17,8 +17,18 @@ async function start(page) {
 
 async function saveText(page, text) {
   await input(page).fill(text);
-  await input(page).press('Enter');
+  await page.locator('#quickDone').click();
   await expect(input(page)).toHaveValue('');
+}
+
+// 창 드롭은 첨부 목록을 거치지 않고 파일 1개 = 메모 1개로 즉시 저장한다(WP-2B-1 D-C4).
+async function dropFiles(page, files) {
+  await page.evaluate((list) => {
+    const dt = new DataTransfer();
+    for (const { name, type, bytes } of list) dt.items.add(new File([new Uint8Array(bytes)], name, { type }));
+    document.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    document.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }, files);
 }
 
 async function makeMediaBuffers(page) {
@@ -153,7 +163,7 @@ test('E-17 URL 단독 입력 분류와 문장 속 URL 텍스트 저장 및 200ms
   expect(Math.round(thumbBox.height)).toBe(44);
 
   await page.evaluate(() => {
-    document.querySelector('#quickInput').addEventListener('keydown', () => {
+    document.querySelector('#quickDone').addEventListener('click', () => {
       const startTs = performance.now();
       const observer = new MutationObserver(() => {
         if (document.querySelectorAll('#memoList > li').length < 2) return;
@@ -175,16 +185,10 @@ test('E-18 첨부 3종 저장 후 절차 얼굴과 썸네일 후처리 및 새�
   await start(page);
   const { pngBytes, webmBytes, mp3Bytes } = await makeMediaBuffers(page);
 
-  await input(page).focus();
-  await expect(page.locator('#quickTools')).toBeVisible();
-  const [chooser] = await Promise.all([
-    page.waitForEvent('filechooser'),
-    page.locator('#quickAttach').click(),
-  ]);
-  await chooser.setFiles([
-    { name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(pngBytes) },
-    { name: 'clip.webm', mimeType: 'video/webm', buffer: Buffer.from(webmBytes) },
-    { name: 'song.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from(mp3Bytes) },
+  await dropFiles(page, [
+    { name: 'photo.png', type: 'image/png', bytes: pngBytes },
+    { name: 'clip.webm', type: 'video/webm', bytes: webmBytes },
+    { name: 'song.mp3', type: 'audio/mpeg', bytes: mp3Bytes },
   ]);
 
   await expect(rows(page)).toHaveCount(3);
@@ -337,17 +341,162 @@ test('E-21 files 쓰기 QuotaExceededError 시 부분 커밋 없이 롤백하고
     };
   });
 
-  await input(page).focus();
-  const [chooser] = await Promise.all([
-    page.waitForEvent('filechooser'),
-    page.locator('#quickAttach').click(),
-  ]);
-  await chooser.setFiles([{ name: 'fail.png', mimeType: 'image/png', buffer: Buffer.from(pngBytes) }]);
+  await dropFiles(page, [{ name: 'fail.png', type: 'image/png', bytes: pngBytes }]);
 
   await expect(toast(page)).toContainText('저장 공간이 부족해 fail.png을(를) 저장하지 못했어요.');
   await expect(page.locator('#memoEmpty')).toBeVisible();
   await page.reload();
   await expect(page.locator('#memoEmpty')).toBeVisible();
+});
+
+const chips = (page) => page.locator('#quickAttachments > li');
+const done = (page) => page.locator('#quickDone');
+
+async function attach(page, files) {
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator('#quickAttach').click()]);
+  await chooser.setFiles(files);
+}
+
+test('E-26 Enter는 개행이고 완료 클릭 뒤 200ms 안에 맨 위 행이 생기며 입력 비움·포커스 유지', async ({ page }) => {
+  await start(page);
+  await expect(done(page)).toBeDisabled();
+  await input(page).fill('첫 줄');
+  await input(page).press('Enter');
+  await input(page).pressSequentially('둘째 줄');
+  await expect(input(page)).toHaveValue('첫 줄\n둘째 줄');
+  await expect(rows(page)).toHaveCount(0);
+  await page.evaluate(() => {
+    document.querySelector('#quickDone').addEventListener('click', () => {
+      const start = performance.now();
+      const observer = new MutationObserver(() => {
+        if (!document.querySelector('#memoList > li')) return;
+        window.memoDoneDuration = performance.now() - start;
+        observer.disconnect();
+      });
+      observer.observe(document.querySelector('#quickPane'), { childList: true, subtree: true });
+    }, { once: true, capture: true });
+  });
+  await expect(done(page)).toBeEnabled();
+  await done(page).click();
+  await expect(rows(page)).toHaveCount(1);
+  expect(await page.evaluate(() => window.memoDoneDuration)).toBeLessThanOrEqual(200);
+  await expect(rows(page).first().locator('p').first()).toHaveText('첫 줄');
+  await expect(input(page)).toHaveValue('');
+  await expect(input(page)).toBeFocused();
+  await expect(done(page)).toBeDisabled();
+});
+
+test('E-27 첨부 2개를 칩으로 담고 하나 제거한 뒤 설명과 완료로 메모 1개 저장', async ({ page }) => {
+  await start(page);
+  const { pngBytes } = await makeMediaBuffers(page);
+  await input(page).focus();
+  await attach(page, [
+    { name: 'a.png', mimeType: 'image/png', buffer: Buffer.from(pngBytes) },
+    { name: 'b.png', mimeType: 'image/png', buffer: Buffer.from(pngBytes) },
+  ]);
+  await expect(chips(page)).toHaveCount(2);
+  await expect(rows(page)).toHaveCount(0);
+  await expect(page.locator('#quickExpand')).toBeDisabled();
+  await expect(page.locator('#quickExpand')).toHaveAccessibleDescription('첨부가 있으면 여기서 저장해 주세요');
+  await expect(done(page)).toBeEnabled();
+  await page.getByRole('button', { name: 'b.png 제거' }).click();
+  await expect(chips(page)).toHaveCount(1);
+  await input(page).fill('바다에서');
+  await done(page).click();
+  await expect(rows(page)).toHaveCount(1);
+  await expect(chips(page)).toHaveCount(0);
+  const row = rows(page).first();
+  await expect(row).toHaveAttribute('data-type', 'image');
+  await expect(row.locator('p').first()).toHaveText('바다에서');
+  await expect(row.locator('img[class*="thumbImg"]')).toBeVisible({ timeout: 10000 });
+  await page.reload();
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page).first().locator('img[class*="thumbImg"]')).toBeVisible({ timeout: 10000 });
+  const counts = await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open('collage-notes');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const count = (name) => new Promise((resolve, reject) => {
+      const req = db.transaction(name).objectStore(name).count();
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    return { items: await count('items'), attachments: await count('attachments') };
+  });
+  expect(counts).toEqual({ items: 1, attachments: 1 });
+});
+
+test('E-28 완료 연타는 메모 1개만 만들고 저장 중 이어 친 글자는 다음 초안으로 남는다', async ({ page }) => {
+  await start(page);
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'items') {
+        const field = document.querySelector('#quickInput');
+        // 저장 도중 사용자가 이어 친 글자를 흉내 낸다.
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, field.value + ' 이어서');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      return put.apply(this, args);
+    };
+  });
+  await input(page).fill('한 번만');
+  await done(page).evaluate((button) => {
+    for (let n = 0; n < 3; n++) button.click();
+  });
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page).first().locator('p').first()).toHaveText('한 번만');
+  await expect(input(page)).toHaveValue('한 번만 이어서');
+  await page.reload();
+  await expect(rows(page)).toHaveCount(1);
+});
+
+test('E-29 창 드롭 파일 2개는 기존처럼 즉시 메모 2개(첨부 목록 미사용)', async ({ page }) => {
+  await start(page);
+  const { pngBytes } = await makeMediaBuffers(page);
+  await dropFiles(page, [
+    { name: 'd1.png', type: 'image/png', bytes: pngBytes },
+    { name: 'd2.png', type: 'image/png', bytes: pngBytes },
+  ]);
+  await expect(rows(page)).toHaveCount(2);
+  await expect(chips(page)).toHaveCount(0);
+});
+
+test('E-29b 입력창 안 파일 붙여넣기는 첨부 목록에 담는다', async ({ page }) => {
+  await start(page);
+  const { pngBytes } = await makeMediaBuffers(page);
+  await input(page).focus();
+  await page.evaluate((bytes) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array(bytes)], 'pasted.png', { type: 'image/png' }));
+    const event = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+    document.querySelector('#quickInput').dispatchEvent(event);
+  }, pngBytes);
+  await expect(chips(page)).toHaveCount(1);
+  await expect(rows(page)).toHaveCount(0);
+});
+
+test('E-30 저장 실패(쿼터)면 초안·칩이 남고 오류 글자를 보인다', async ({ page }) => {
+  await start(page);
+  const { pngBytes } = await makeMediaBuffers(page);
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'files') throw new DOMException('Full', 'QuotaExceededError');
+      return put.apply(this, args);
+    };
+  });
+  await input(page).focus();
+  await attach(page, [{ name: 'fail.png', mimeType: 'image/png', buffer: Buffer.from(pngBytes) }]);
+  await input(page).fill('남아야 하는 설명');
+  await done(page).click();
+  await expect(page.locator('#quickError')).toHaveText('저장 공간이 부족해 저장하지 못했어요.');
+  await expect(input(page)).toHaveValue('남아야 하는 설명');
+  await expect(chips(page)).toHaveCount(1);
+  await expect(page.locator('#memoEmpty')).toBeVisible();
+  await expect(input(page)).toBeFocused();
 });
 
 for (const width of [320, ...WIDTHS]) {
@@ -364,14 +513,9 @@ for (const width of [320, ...WIDTHS]) {
       await saveText(page, 'https://youtu.be/abc');
       await saveText(page, 'https://open.spotify.com/track/1');
 
-      await input(page).focus();
-      const [chooser] = await Promise.all([
-        page.waitForEvent('filechooser'),
-        page.locator('#quickAttach').click(),
-      ]);
-      await chooser.setFiles([
-        { name: 'ok.png', mimeType: 'image/png', buffer: Buffer.from(pngBytes) },
-        { name: 'bad.pdf', mimeType: 'application/pdf', buffer: Buffer.from([1, 2, 3]) },
+      await dropFiles(page, [
+        { name: 'ok.png', type: 'image/png', bytes: pngBytes },
+        { name: 'bad.pdf', type: 'application/pdf', bytes: [1, 2, 3] },
       ]);
 
       await expect(rows(page)).toHaveCount(5);

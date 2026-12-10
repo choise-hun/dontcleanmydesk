@@ -49,6 +49,7 @@ function memoryDb(seed: Partial<TxGot> = {}, seedFiles: StoredFile[] = []) {
         meta: { ...data.meta, ...structuredClone(write.meta) },
       };
       if (write.files?.length) files = new Map([...files, ...write.files.map((file) => [file.key, file] as const)]);
+      for (const key of write.deleteFiles ?? []) files.delete(key);
       return result;
     });
     queue = next.then(() => undefined, () => undefined);
@@ -777,5 +778,146 @@ describe('WP-2-4 editor', () => {
     });
     expect(urlEdited.type).toBe('video');
     expect(urlEdited.sourceUrl).toBe('https://youtu.be/abc123');
+  });
+});
+
+describe('WP-2B-1 addQuickItem', () => {
+  const file = (name: string, type = 'image/png', bytes = [1, 2, 3]) => new File([new Uint8Array(bytes)], name, { type });
+
+  it('U-32 파일 3개와 설명을 메모 1·첨부 3·blob 3으로 선택 순서대로 저장한다', async () => {
+    const { repo, b, read, files, transact } = await fileFixture();
+    const before = files().size;
+    const list = [file('a.webm', 'video/webm'), file('b.png'), file('c.mp3', 'audio/mpeg')];
+    const { item, attachments } = await repo.addQuickItem({ content: '  바다\n둘째 줄  ', files: list, bookId: b.id });
+    expect(transact).toHaveBeenCalledOnce();
+    expect(transact.mock.calls[0][0]).toEqual(['books', 'items', 'attachments', 'files']);
+    expect(attachments.map((at) => at.kind)).toEqual(['video', 'image', 'music']);
+    expect(item.content).toBe(`${attachments.map((at) => `![[${at.id}]]`).join('\n')}\n바다\n둘째 줄`);
+    expect(item).toMatchObject({ bookId: b.id, type: 'video', title: null, sourceUrl: null, thumbnailSource: 'procedural' });
+    expect(displayTitle(item)).toBe('바다');
+    expect(read().items).toEqual([item]);
+    expect(read().attachments).toHaveLength(3);
+    expect(files().size).toBe(before + 3);
+    expect(attachments.every((at) => at.itemId === item.id && at.uploadState === 'local')).toBe(true);
+    for (const [index, at] of attachments.entries()) {
+      await expect(repo.readFile(at.localUri!)).resolves.toBe(list[index]);
+    }
+    expect(repo.getSnapshot().items[0]).toEqual(item);
+    expect(repo.getSnapshot().attachments).toEqual(attachments);
+  });
+
+  it('U-32b 설명이 없으면 첫 파일 이름이 제목이고, 파일이 없으면 텍스트 저장과 같다', async () => {
+    const { repo, b } = await fileFixture();
+    const only = await repo.addQuickItem({ content: '  ', files: [file(' 사진.png ')], bookId: b.id });
+    expect(only.item).toMatchObject({ title: '사진.png', content: `![[${only.attachments[0].id}]]`, type: 'image' });
+    const text = await repo.addQuickItem({ content: 'https://youtu.be/x', files: [], bookId: b.id });
+    expect(text).toMatchObject({ attachments: [], item: { type: 'video', sourceUrl: 'https://youtu.be/x' } });
+    await expect(repo.addQuickItem({ content: ' ', files: [], bookId: b.id })).rejects.toMatchObject({ code: 'empty' });
+  });
+
+  it('U-32c 잘못된 파일이나 11개째는 아무것도 쓰지 않는다', async () => {
+    const { repo, b, read, files, transact } = await fileFixture();
+    await expect(repo.addQuickItem({ content: 'x', files: [file('a.png'), file('a.pdf', 'application/pdf')], bookId: b.id }))
+      .rejects.toMatchObject({ code: 'invalid', message: 'file_unsupported' });
+    await expect(repo.addQuickItem({ content: '', files: Array.from({ length: 11 }, () => file('a.png')), bookId: b.id }))
+      .rejects.toMatchObject({ code: 'invalid', message: 'too_many_files' });
+    expect(transact).not.toHaveBeenCalled();
+    expect(read().items).toEqual([]);
+    expect(files().size).toBe(0);
+  });
+
+  it('U-33 쓰기 중 QuotaExceededError면 메모·첨부·blob이 0건이다', async () => {
+    const { repo, b, read, files, failNextWrite } = await fileFixture();
+    failNextWrite();
+    await expect(repo.addQuickItem({ content: '설명', files: [file('a.png'), file('b.png')], bookId: b.id }))
+      .rejects.toMatchObject({ code: 'quota' });
+    expect(read().items).toEqual([]);
+    expect(read().attachments).toEqual([]);
+    expect(files().size).toBe(0);
+    expect(repo.getSnapshot().items).toEqual([]);
+    expect(repo.getSnapshot().attachments).toEqual([]);
+  });
+
+  it('U-34 삭제된 노트가 대상이면 book_unavailable이고 쓰기가 없다', async () => {
+    const a = book('a');
+    const gone = book('gone', { isDefault: false, deletedAt: NOW });
+    const db = memoryDb({ books: [a, gone], meta: { defaultBookId: a.id } });
+    const repo = createNotesRepo(db.adapter, counterDeps());
+    await expect(repo.addQuickItem({ content: '설명', files: [file('a.png')], bookId: gone.id }))
+      .rejects.toMatchObject({ code: 'book_unavailable' });
+    expect(db.read().items).toEqual([]);
+    expect(db.read().attachments).toEqual([]);
+    expect(db.files().size).toBe(0);
+  });
+});
+
+describe('WP-2B-3 book cover', () => {
+  const image = (bytes: number[], type = 'image/webp') => new Blob([new Uint8Array(bytes)], { type });
+  const fixture = () => {
+    const a = book('a');
+    const fx = memoryDb({ books: [a], meta: { defaultBookId: a.id } });
+    return { ...fx, a };
+  };
+
+  it('U-36 이미지 표지는 idb-file:cover:<bookId>: 키로 저장되고 readFile로 읽히며 대체 표지가 남는다', async () => {
+    const { repo, files } = fixture();
+    const created = await repo.createBook({ name: '사진', coverImage: image([1, 2, 3]) });
+    expect(created.coverLocalUri).toMatch(new RegExp(`^idb-file:cover:${created.id}:`));
+    expect(created.coverPreset).toBe('cover-2');
+    expect([...files().keys()]).toContain(created.coverLocalUri!.slice('idb-file:'.length));
+    expect(await repo.readFile(created.coverLocalUri!)).toBeInstanceOf(Blob);
+    expect(await repo.createBook({ name: '이미지 아님', coverImage: image([1], 'text/plain') }).catch((e: NotesError) => e.message))
+      .toBe('cover_invalid');
+  });
+
+  it('U-37 표지 교체는 새 blob 쓰기·이전 blob 삭제를 한 트랜잭션에서 하고 실패하면 둘 다 그대로다', async () => {
+    const { adapter, files, read, transact, failNextWrite } = fixture();
+    let time = NOW;
+    const repo = createNotesRepo(adapter, { ...deps, now: () => time++ });
+    const created = await repo.createBook({ name: '사진', coverImage: image([1]) });
+    const oldKey = created.coverLocalUri!.slice('idb-file:'.length);
+    transact.mockClear();
+    failNextWrite();
+    await expect(repo.updateBook(created.id, { name: '사진', coverImage: image([2]) })).rejects.toMatchObject({ code: 'quota' });
+    expect(files().has(oldKey)).toBe(true);
+    expect(read().books.find((row) => row.id === created.id)?.coverLocalUri).toBe(created.coverLocalUri);
+    const sizeBefore = files().size;
+    transact.mockClear();
+    const next = await repo.updateBook(created.id, { name: '사진', coverImage: image([2, 2]) });
+    expect(transact).toHaveBeenCalledOnce();
+    expect(next.coverLocalUri).not.toBe(created.coverLocalUri);
+    expect(files().has(oldKey)).toBe(false);
+    expect(files().has(next.coverLocalUri!.slice('idb-file:'.length))).toBe(true);
+    expect(files().size).toBe(sizeBefore);
+    // 생략하면 유지, null이면 제거(blob도 삭제)
+    expect((await repo.updateBook(created.id, { name: '이름만' })).coverLocalUri).toBe(next.coverLocalUri);
+    const removed = await repo.updateBook(created.id, { name: '제거', coverPreset: 'solid-2', coverImage: null });
+    expect(removed).toMatchObject({ coverLocalUri: null, coverPreset: 'solid-2' });
+    expect(files().size).toBe(sizeBefore - 1);
+  });
+
+  it('U-37b 이 노트 표지 형식이 아닌 키는 지우지 않는다', async () => {
+    const other: StoredFile = { key: 'thumb-1', blob: image([9]), mimeType: 'image/webp', bytes: 1, createdAt: NOW };
+    const a = book('a');
+    const b = book('b', { isDefault: false, coverLocalUri: 'idb-file:thumb-1' });
+    const fx = memoryDb({ books: [a, b], meta: { defaultBookId: a.id } }, [other]);
+    await fx.repo.updateBook('b', { name: '첫 노트', coverImage: null });
+    expect(fx.files().has('thumb-1')).toBe(true);
+  });
+
+  it('U-38 단색 solid-1~8은 저장·재읽기되고 cover-9·solid-0은 거부한다', async () => {
+    const { repo, read } = fixture();
+    const created = await repo.createBook({ name: '단색', coverPreset: 'solid-3' });
+    expect(read().books.find((row) => row.id === created.id)).toMatchObject({ coverPreset: 'solid-3', coverLocalUri: null });
+    for (const bad of ['cover-9', 'solid-0', 'solid-9']) {
+      await expect(repo.createBook({ name: 'x', coverPreset: bad })).rejects.toMatchObject({ message: 'cover_invalid' });
+    }
+  });
+
+  it('U-39 기존 v2 행(cover-*, coverLocalUri=null)은 이관 없이 기본 표지로 읽힌다', async () => {
+    const { repo, a } = fixture();
+    await repo.init();
+    expect(repo.getSnapshot().books[0]).toEqual(a);
+    expect(repo.getSnapshot().books[0].coverLocalUri).toBeNull();
   });
 });

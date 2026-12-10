@@ -17,7 +17,7 @@ async function start(page) {
 
 async function saveQuick(page, text) {
   await quickInput(page).fill(text);
-  await quickInput(page).press('Enter');
+  await page.locator('#quickDone').click();
   await expect(quickInput(page)).toHaveValue('');
 }
 
@@ -320,6 +320,7 @@ test('E-24 키보드 진입·서식·태그 필터·노트 이동·첨부/URL·�
     mimeType: 'image/png',
     buffer: makePngBuffer(),
   });
+  await page.locator('#quickDone').click();
   await expect(rows(page)).toHaveCount(3);
 
   // 1. 키보드 진입 후 제목·Markdown 4종·미리보기·태그·노트 이동
