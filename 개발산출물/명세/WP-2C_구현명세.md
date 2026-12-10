@@ -110,7 +110,7 @@ export const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 | D-M3 | 10개 상한: 파일 블록과 링크 카드(2C-3)를 합쳐 10개다. 남은 칸보다 많이 고르면 앞에서부터 남은 칸만 넣는다. 나머지는 `#editorNotice role="status"`에 `첨부는 10개까지예요 (N개 제외)`로 알린다. 이미 10개면 아무것도 바꾸지 않고 같은 안내만 한다. 파일 종류·크기 거부는 WP-2-3 `checkFile` 문구를 그대로 쓴다. | Q-04 A, FR-CAP-06·07 문구 재사용 |
 | D-M4 | 블록마다 오른쪽 위에 `⋯`(`aria-label="첨부 더 보기"`, 44×44, `data-block-more`)를 두고 메뉴에 `위로`·`아래로`·`빼기`를 둔다. 첫 블록에서는 `위로`, 마지막 블록에서는 `아래로`가 비활성이다. 블록 밖의 상시 버튼은 늘리지 않는다. | S-09, 화면 노출 기준(부가 기능은 `⋯`) |
 | D-M5 | `위로`·`아래로`는 **첨부 블록끼리** 순서를 바꾼다. 앞뒤 블록과 자리를 바꾸고 글 조각은 그대로 둔다. 글 중간으로 옮기려면 커서 위치 삽입(D-M2)을 쓴다. 바뀐 뒤 포커스는 옮겨진 블록의 `⋯`에 둔다. | 예측 가능한 순서 규칙, S-03 포커스 유지 |
-| D-M6 | `빼기`는 확인 없이 바로 블록을 뺀다. 그 자리에 한 줄짜리 자리표시 `첨부를 뺐어요` + `되돌리기` 버튼(`data-removed-token`)이 남고, **에디터를 닫을 때까지** 유지된다(시간 제한 없음). `되돌리기`는 같은 자리에 토큰을 다시 넣는다. 저장은 기존 500ms 자동 저장 흐름을 탄다. | S-13(되돌릴 수 있으면 바로 실행 + 되돌리기), 모달 안이라 홈 스낵바를 쓸 수 없음(P10) |
+| D-M6 | `빼기`는 확인 없이 바로 블록을 뺀다. 그 자리에 한 줄짜리 자리표시 `첨부를 뺐어요` + `되돌리기` 버튼(`data-removed-token`)이 남고, **에디터를 닫을 때까지** 유지된다(시간 제한 없음). `되돌리기`는 같은 자리에 토큰을 다시 넣는다. 저장은 기존 500ms 자동 저장 흐름을 탄다. 그사이 빈 칸을 다른 첨부가 채워 이미 10개면, 에디터는 토큰을 넣지 않는다. 자리표시를 그대로 두고 `#editorNotice`에 `첨부는 10개까지예요. 다른 첨부를 뺀 뒤 되돌려 주세요.`를 보인다. 저장소도 같은 경우를 `too_many_attachments`로 거부한다(§3.2). | S-13(되돌릴 수 있으면 바로 실행 + 되돌리기), 모달 안이라 홈 스낵바를 쓸 수 없음(P10) |
 | D-M7 | 대표 썸네일은 **첫 유효 블록**을 자동으로 따른다. 첫 블록이 바뀌어 다른 파일이 되면 자동 썸네일(`resize`·`frame`·`cover`)을 비우고 `procedural`로 되돌린다. 그런 다음 에디터가 새 첫 파일의 blob을 읽어 `inspectMedia` → `applyMedia`로 다시 만든다. `thumbnailSource=user`는 건드리지 않는다. "썸네일 바꾸기"(FR-THM-06)는 P4라 만들지 않는다. | FR-EDT-04, 불변식 7 |
 
 ### 3.2 저장소 계약(Q-23 승인 대상)
@@ -132,6 +132,7 @@ insertAttachments(id: string, input: { baseContent: string; at: number; files: r
   - 파일 토큰을 빼면, 그 메모가 소유한 활성 첨부를 같은 트랜잭션에서 소프트 삭제한다(`deletedAt=updatedAt=now`). blob은 30일 정리(2C-1)에 맡긴다.
   - 파일 토큰을 다시 넣으면(되돌리기), 그 메모가 소유하고 소프트 삭제됐으며 아직 영구 삭제되지 않은 첨부만 되살린다(`deletedAt=null`).
   - 처음 보는 토큰, 남의 첨부 토큰, 중복 토큰은 기존 `attachment_token_invalid`로 거부한다. 새 파일은 `insertAttachments`로만 들어온다.
+  - **상한 재검사(2C-2부터):** 바뀐 뒤 블록 수(파일 토큰 + 링크 카드)가 10을 넘으면 `invalid / too_many_attachments`로 거부하고 쓰지 않는다. 예를 들어 10개에서 하나를 빼고 다른 파일을 넣은 뒤, 뺀 블록을 `되돌리기`하면 11개가 되므로 거부된다. 2C-3의 D-L3은 이 검사에 링크 카드를 더할 뿐이다.
   - 바뀐 뒤 첫 블록 기준으로 재분류하고 썸네일을 초기화한다(위와 같음). 읽기 범위는 `attachments:'all'`로 넓힌다(되살릴 후보 확인).
 - **`applyMedia` 조건 추가:** 썸네일은 `attachmentId`가 현재 본문의 **첫 파일 블록**이고 `thumbnailSource==='procedural'`일 때만 쓴다. 첨부 치수는 지금처럼 항상 쓴다. 이렇게 하면 P9의 "먼저 끝난 파일이 썸네일이 되는" 경합이 없어진다.
 - **오류 메시지 추가(코드는 `invalid` 재사용):** `too_many_attachments`. 에디터 `errorMessage`에 `첨부는 10개까지예요.`를 추가한다.
@@ -143,12 +144,12 @@ insertAttachments(id: string, input: { baseContent: string; at: number; files: r
 | --- | --- | --- |
 | U-45 | `insertAttachments` 글 중간 삽입 → 줄바꿈 규칙대로 토큰이 들어감, 토큰 안 오프셋은 토큰 끝으로 옮김, 메모·첨부·blob 한 트랜잭션, 첫 블록이면 유형 갱신, `typeLocked`면 유지 | 단위 |
 | U-46 | 블록 9개 + 파일 2개 → `too_many_attachments`·쓰기 0. 기준 본문 불일치 → `editor_conflict`. blob 쿼터 실패 → 0건 | 단위 |
-| U-47 | `updateEditorItem`: 순서 변경 허용, 토큰 빼기 → 첨부 소프트 삭제(blob 유지), 다시 넣기 → 같은 첨부 되살림, 남의·처음 보는·중복 토큰 → `attachment_token_invalid` | 단위 |
+| U-47 | `updateEditorItem`: 순서 변경 허용, 토큰 빼기 → 첨부 소프트 삭제(blob 유지), 다시 넣기 → 같은 첨부 되살림, 남의·처음 보는·중복 토큰 → `attachment_token_invalid`. 10개 → 1개 빼기 → 1개 삽입 → 뺀 토큰 다시 넣기 → `too_many_attachments`·쓰기 0 | 단위 |
 | U-48 | 첫 블록이 바뀌면 자동 썸네일이 `procedural`로 돌아가고 `user`는 유지. 첫 파일이 아닌 첨부의 `applyMedia`는 썸네일을 쓰지 않음(치수만) | 단위 |
 | E-44 | 글 두 줄 사이에 커서 → `첨부`로 이미지 → 그 자리에 블록, 새로고침 뒤 순서 유지, S-01 목록 썸네일 생성 | E2E |
 | E-45 | 블록 `⋯` → `빼기` → 자리표시 `되돌리기` → 같은 자리 복원. 빼고 닫은 뒤 새로고침 → 블록 없음, 첫 블록이 바뀌어 S-01 썸네일이 새 첫 파일로 바뀜 | E2E |
 | E-46 | `위로`·`아래로`로 두 블록 교환 → 새로고침 뒤 유지, 첫 블록 종류가 바뀌면 유형도 바뀜(`typeLocked` 아닌 경우) | E2E |
-| E-47 | 9개 상태에서 3개 선택 → 1개만 들어가고 `2개 제외` 안내. 10개에서 선택 → 변화 없음 | E2E |
+| E-47 | 9개 상태에서 3개 선택 → 1개만 들어가고 `2개 제외` 안내. 10개에서 선택 → 변화 없음. 10개에서 1개 빼기 → 다른 파일 넣기 → `되돌리기` → 블록 10개 유지, 자리표시와 안내 남음 | E2E |
 | E-48 | 삽입 중 연타·입력 → 블록 중복 없음, 입력 보존. 쿼터 실패 모의 → 본문·첨부 그대로, 오류 글자 | E2E |
 | E-49 | 도구 바 `#editorAttach` 위치(①구간 첫 버튼), 블록 `⋯`·자리표시 4폭+다크 G0~G8, 44px | E2E 배치 |
 
@@ -162,6 +163,7 @@ insertAttachments(id: string, input: { baseContent: string; at: number; files: r
 | D-L2 | 넣기: 도구 바 `#editorLink`(링크 선형 25px, `aria-label="링크"`, S-02 A ②구간이라 `기울임` 다음 자리). 누르면 도구 바 자리가 한 줄 입력 `#editorLinkBar`로 바뀐다: `input#editorLinkInput type=url`(라벨 `링크 주소`), `추가`, `취소`. 입력을 열 때 클립보드는 읽지 않는다. `추가`를 누르면 마지막 커서 위치에 카드 토큰을 넣고 기존 `updateEditorItem` 자동 저장으로 저장한다(새 연산 없음). 주소가 잘못됐으면 입력을 지우지 않고 아래에 `http 또는 https 주소를 넣어 주세요`를 보인다. Esc·`취소`면 도구 바로 돌아가고 포커스는 `#editorLink`로 간다. |
 | D-L3 | 상한은 D-M3과 같다(파일 + 카드 10개). 저장소 `updateEditorItem`·`insertAttachments`가 함께 센다. |
 | D-L4 | 재분류: 첫 유효 블록이 카드면 `type = classifyUrl(url)`(`video`/`music`/`link`)이고 `sourceUrl`도 그 주소가 된다. 주소가 바뀌면 `linkMeta = null`이다. `typeLocked`면 유형은 유지한다. 첫 블록이 파일이면 기존처럼 `sourceUrl`을 보존한다. 에디터 위쪽의 `sourceUrl` 링크 줄은, 같은 주소의 카드가 본문에 있으면 숨긴다(중복 표시 방지). |
+| D-L5a | **카드에서 온 `sourceUrl` 되돌리기:** 저장 전 현재 본문의 카드 목록에 `current.sourceUrl`이 있었는데 새 본문의 카드 목록에는 없으면, 그 `sourceUrl`은 카드에서 온 값으로 본다. 이때 `sourceUrl`·`linkMeta`를 비우고 새 본문으로 다시 판정한다. 남은 첫 블록이 카드면 D-L4를 따른다. 첫 블록이 파일이면 그 파일 종류가 유형이 되고 `sourceUrl=null`이다. 블록이 없으면 `classifyText(새 본문)`으로 판정한다(단독 URL이면 그 주소, 아니면 `text`). `typeLocked`면 유형만 유지한다. 카드 목록에 없던 기존 `sourceUrl`(단독 URL로 저장된 예전 메모)은 지금 규칙(`notes.ts:547-558`)대로 보존한다. |
 | D-L5 | 카드 모양: 블록 안 `a[data-block-kind="link"]`(`href`, `target="_blank"`, `rel="noopener noreferrer"`). 도메인을 굵게, 전체 주소를 한 줄 말줄임으로 보이고, `linkMeta.title`이 있으면 그것을 먼저 보인다. 썸네일 이미지는 WP-3(`og:image`) 전까지 없다. 블록 `⋯`(빼기·위로·아래로)는 파일 블록과 같다. |
 
 ### 4.2 재생·확대 계약(Q-24)
@@ -178,8 +180,8 @@ insertAttachments(id: string, input: { baseContent: string; at: number; files: r
 
 | ID | 확인 | 종류 |
 | --- | --- | --- |
-| U-49 | `extractLinkCards`·`extractAttachmentTokens` 분리, `link_invalid`(ftp·공백·`]` 포함), 파일 9 + 카드 2 → `too_many_attachments`, 첫 블록 카드 → `type`/`sourceUrl` 갱신·`linkMeta` 초기화, `typeLocked` 유지 | 단위 |
-| E-50 | `링크` → 주소 → `추가` → 커서 자리에 카드, 새로고침 뒤 유지, 카드 `target=_blank`·`rel` 확인, 잘못된 주소는 입력 유지 + 안내, 위쪽 `sourceUrl` 줄 중복 없음 | E2E |
+| U-49 | `extractLinkCards`·`extractAttachmentTokens` 분리, `link_invalid`(ftp·공백·`]` 포함), 파일 9 + 카드 2 → `too_many_attachments`, 첫 블록 카드 → `type`/`sourceUrl` 갱신·`linkMeta` 초기화, `typeLocked` 유지. 텍스트 메모에 카드 추가 후 빼기 → `sourceUrl=null`·`type='text'`. 카드 2개 중 첫 카드 빼기 → 둘째 카드 주소로 바뀜. 단독 URL로 저장된 예전 메모의 `sourceUrl`은 글을 덧붙여도 유지 | 단위 |
+| E-50 | `링크` → 주소 → `추가` → 커서 자리에 카드, 새로고침 뒤 유지, 카드 `target=_blank`·`rel` 확인, 잘못된 주소는 입력 유지 + 안내, 위쪽 `sourceUrl` 줄 중복 없음. 카드를 빼고 새로고침하면 위쪽 링크 줄도 다시 나타나지 않음 | E2E |
 | E-51 | webm 영상·ogg/webm 음악 픽스처: 재생 → `paused=false`·`currentTime` 증가, 하나를 재생하면 다른 것이 멈춤, 닫으면 멈춤 | E2E |
 | E-52 | 이미지 → `#mediaViewer` 열림, Esc → 보기 창만 닫히고 에디터 유지, 포커스 복귀. 재생 실패(깨진 blob) → 대체 문구 + `원본 파일 열기` | E2E |
 | E-53 | 미리보기 모드에서 블록 표시, `#editorLinkBar`·카드·플레이어 4폭+다크 G0~G8, 44px, W1-04(홈 초기 JS ≤ 500KB) 유지 | E2E 배치 |
