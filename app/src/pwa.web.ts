@@ -7,7 +7,8 @@ export function setupPwa() {
     link.href = '/manifest.webmanifest';
     document.head.appendChild(link);
   }
-  if ('serviceWorker' in navigator && location.hostname !== 'localhost') {
+  // D-P1: 프로덕션 빌드(expo export)에서만 등록한다. 개발 서버는 오래된 번들 캐시를 막기 위해 제외.
+  if ('serviceWorker' in navigator && process.env.NODE_ENV === 'production') {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
 }

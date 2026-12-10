@@ -10,6 +10,7 @@ import {
 } from '@/data/notes';
 import BookSheet, { coverClass, CoverTitle } from '@/features/books/BookSheet.web';
 import { fileMessage, useCapture } from '@/features/capture/useCapture.web';
+import { useClipboardSuggest } from '@/features/capture/useClipboardSuggest.web';
 import MemoEditor from '@/features/editor/MemoEditor.web';
 // @ts-expect-error Expo web CSS Module import (no global *.module.css d.ts in repo)
 import rawStyles from '@/features/home/home.module.css';
@@ -76,6 +77,13 @@ function saveMessage(error: unknown): string {
   return '저장하지 못했어요. 다시 시도해 주세요.';
 }
 
+// 공유로 들어온 값은 초안을 덮지 않고 끝에 덧붙인다. 이미 끝에 있으면 다시 붙이지 않는다(WP-2B-2 D-S2).
+function appendShared(current: string, shared: string): string {
+  if (!current.trim()) return shared;
+  if (current.trimEnd().endsWith(shared)) return current;
+  return `${current.trimEnd()}\n${shared}`;
+}
+
 function initialize() {
   // The repository reports initialization errors through its snapshot.
   void notes.init().catch(() => undefined);
@@ -89,7 +97,7 @@ export default function HomeScreen() {
   const [draft, setDraft] = useState(shared);
   if (shared !== previousShare) {
     setPreviousShare(shared);
-    if (shared) setDraft(shared);
+    if (shared) setDraft((current) => appendShared(current, shared));
   }
 
   const { status, books, items, attachments, defaultBookId } = useNotes();
@@ -151,6 +159,24 @@ export default function HomeScreen() {
   useLayoutEffect(() => { notifyRef.current = capture.notify; }, [capture.notify]);
 
   useEffect(initialize, []);
+  // D-S3: 공유 값을 초안에 옮긴 뒤 주소에서 지워 새로고침·뒤로가기로 다시 들어오지 않게 한다.
+  useEffect(() => {
+    if (!shared) return undefined;
+    // 라우터가 마운트된 뒤에 지워야 첫 진입에서도 반영된다.
+    const timer = setTimeout(() => router.setParams({ url: undefined, title: undefined, text: undefined }), 0);
+    return () => clearTimeout(timer);
+  }, [shared, router]);
+  const knownUrls = useMemo(() => items.flatMap((item) => item.sourceUrl ? [item.sourceUrl] : []), [items]);
+  const clip = useClipboardSuggest({ enabled: status === 'ready' && !sheet && !editor, knownUrls });
+  async function saveSuggested(url: string) {
+    clip.dismiss();
+    try {
+      await notes.addTextItem(url, effectiveFilter);
+      setNow(Date.now());
+    } catch (error) {
+      setSaveError(saveMessage(error));
+    }
+  }
   useLayoutEffect(() => { latestShare.current = shared; }, [shared]);
 
   useEffect(() => {
@@ -280,6 +306,17 @@ export default function HomeScreen() {
       )}
       <section id="quickPane" className={styles.pane} aria-labelledby="quickPaneLabel">
         <h2 id="quickPaneLabel" className={styles.visuallyHidden}>메모</h2>
+        {clip.suggestion && (
+          <div id="clipSuggest" role="status" className={styles.clipSuggest} data-align-group="pane:left,right">
+            <p className={styles.clipText}>복사한 링크를 저장할까요?<small data-layout-ignore="G3: 도메인은 한 줄 말줄임">{clip.suggestion.host}</small></p>
+            <button id="clipSave" type="button" className={styles.clipSave}
+              onClick={() => { void saveSuggested(clip.suggestion?.url ?? ''); }}>저장</button>
+            <button id="clipDismiss" type="button" aria-label="제안 닫기" className={styles.draftRemove} onClick={clip.dismiss}>
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                strokeWidth="1.75" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
+            </button>
+          </div>
+        )}
         <form id="quickForm" className={styles.quickForm} aria-busy={saving} onSubmit={submit}
           data-align-group="pane:left,right;tools-left:left;tools-right:right">
           {drafts.length > 0 && (
