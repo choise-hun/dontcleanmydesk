@@ -762,9 +762,10 @@ describe('WP-2-4 editor', () => {
     });
     expect(editedFile.type).toBe('image');
     expect(editedFile.content).toBe(`앞 설명\n![[${attachment.id}]]\n뒤 설명`);
+    // WP-2C-2: 토큰 빼기는 허용된다(첨부는 소프트 삭제). 처음 보는 토큰 주입은 계속 거절한다.
     await expect(repo.updateEditorItem(fileItem.id, {
       base: { content: editedFile.content },
-      patch: { content: '토큰 삭제 시도' },
+      patch: { content: `${editedFile.content}\n![[unknown]]` },
     })).rejects.toMatchObject({ code: 'invalid', message: 'attachment_token_invalid' });
     await expect(repo.updateEditorItem(m1.id, {
       base: { content: m1.content },
@@ -1057,5 +1058,147 @@ describe('WP-2C-1 메모 삭제·복구·정리', () => {
     expect(await fx.repo.applyMedia('m', 'p', { width: 1, height: 1, durationMs: null, thumbnail: null })).toBe(false);
     expect(fx.read()).toEqual(before);
     expect(fx.repo.getSnapshot().items).toEqual([]);
+  });
+});
+
+describe('WP-2C-2 S-02 파일 첨부 편집', () => {
+  const png = (name: string) => new File([new Uint8Array([1, 2, 3])], name, { type: 'image/png' });
+  const mp3 = (name: string) => new File([new Uint8Array([1, 2, 3])], name, { type: 'audio/mpeg' });
+  const tok = (id: string) => `![[${id}]]`;
+  // 같은 시각·같은 난수면 ID가 겹치므로 증가 난수 deps를 쓴다.
+  const mkDb = (seed: Parameters<typeof memoryDb>[0]) => {
+    const fx = memoryDb(seed);
+    return { ...fx, repo: createNotesRepo(fx.adapter, counterDeps()) };
+  };
+
+  it('U-45 insertAttachments는 줄바꿈 규칙대로 토큰을 넣고 토큰 안 위치는 끝으로 옮기며 한 트랜잭션에 쓴다', async () => {
+    const a = book('a');
+    const fx = mkDb({ books: [a], meta: { defaultBookId: 'a' }, items: [memo('m', 'a', { content: '첫 줄\n둘째 줄' })] });
+    await fx.repo.init();
+    fx.transact.mockClear();
+    const first = await fx.repo.insertAttachments('m', { baseContent: '첫 줄\n둘째 줄', at: '첫 줄\n'.length, files: [png('a.png'), mp3('b.mp3')] });
+    expect(fx.transact).toHaveBeenCalledOnce();
+    expect(fx.transact.mock.calls[0][0]).toEqual(['books', 'items', 'attachments', 'files']);
+    const [p1, p2] = first.attachments;
+    expect([p1.kind, p2.kind]).toEqual(['image', 'music']);
+    expect(first.item.content).toBe(`첫 줄\n${tok(p1.id)}\n${tok(p2.id)}\n둘째 줄`);
+    expect(first.item.type).toBe('image'); // 첫 유효 블록이 생겼으므로 유형이 따라간다
+    expect(fx.read().attachments).toHaveLength(2);
+    expect(fx.files().size).toBe(2);
+
+    // 줄 한가운데: 앞뒤에 줄바꿈이 붙는다.
+    const mid = await fx.repo.insertAttachments('m', { baseContent: first.item.content, at: 1, files: [png('c.png')] });
+    expect(mid.item.content).toBe(`첫\n${tok(mid.attachments[0].id)}\n 줄\n${tok(p1.id)}\n${tok(p2.id)}\n둘째 줄`);
+
+    // 토큰 안을 가리키는 위치는 토큰 끝으로 옮긴다.
+    const at = mid.item.content.indexOf(tok(p1.id)) + 3;
+    const inside = await fx.repo.insertAttachments('m', { baseContent: mid.item.content, at, files: [png('d.png')] });
+    const d = inside.attachments[0];
+    expect(inside.item.content).toContain(`${tok(p1.id)}\n${tok(d.id)}\n${tok(p2.id)}`);
+
+    // 맨 앞에 넣으면 첫 블록이 되어 유형이 바뀌고, typeLocked면 유지한다.
+    const head = await fx.repo.insertAttachments('m', { baseContent: inside.item.content, at: 0, files: [mp3('e.mp3')] });
+    expect(head.item.type).toBe('music');
+    const b = book('b');
+    const lockedFx = mkDb({ books: [b], meta: { defaultBookId: 'b' }, items: [memo('l', 'b', { content: '글', typeLocked: true })] });
+    await lockedFx.repo.init();
+    const locked = await lockedFx.repo.insertAttachments('l', { baseContent: '글', at: 0, files: [png('f.png')] });
+    expect(locked.item.type).toBe('text');
+  });
+
+  it('U-46 상한 초과·기준 본문 불일치·쿼터 실패는 쓰기 0이다', async () => {
+    const a = book('a');
+    const ids = Array.from({ length: 9 }, (_, i) => `p${i}`);
+    const content = ids.map(tok).join('\n');
+    const fx = mkDb({
+      books: [a], meta: { defaultBookId: 'a' }, items: [memo('m', 'a', { content, type: 'image' })],
+      attachments: ids.map((id) => attach(id, 'm')),
+    });
+    await fx.repo.init();
+    const before = fx.read();
+    await expect(fx.repo.insertAttachments('m', { baseContent: content, at: 0, files: [png('x.png'), png('y.png')] }))
+      .rejects.toMatchObject({ code: 'invalid', message: 'too_many_attachments' });
+    await expect(fx.repo.insertAttachments('m', { baseContent: '다른 본문', at: 0, files: [png('x.png')] }))
+      .rejects.toMatchObject({ code: 'invalid', message: 'editor_conflict' });
+    fx.failNextWrite();
+    await expect(fx.repo.insertAttachments('m', { baseContent: content, at: 0, files: [png('x.png')] }))
+      .rejects.toMatchObject({ code: 'quota' });
+    expect(fx.read()).toEqual(before);
+    expect(fx.files().size).toBe(0);
+    expect(fx.repo.getSnapshot().attachments).toHaveLength(9);
+    await expect(fx.repo.insertAttachments('m', { baseContent: content, at: 0, files: [] }))
+      .rejects.toMatchObject({ code: 'empty' });
+  });
+
+  it('U-47 updateEditorItem은 순서 변경·토큰 빼기·되돌리기를 허용하고 남의·중복·상한 초과는 거부한다', async () => {
+    const a = book('a');
+    const fx = mkDb({
+      books: [a], meta: { defaultBookId: 'a' },
+      items: [memo('m', 'a', { content: `${tok('p')}\n${tok('q')}`, type: 'image' }), memo('o', 'a')],
+      attachments: [attach('p', 'm'), attach('q', 'm', { kind: 'video', mimeType: 'video/mp4' }), attach('x', 'o')],
+    });
+    await fx.repo.init();
+    const c0 = `${tok('p')}\n${tok('q')}`;
+    // 순서 변경 → 첫 블록이 q(video)로 바뀌어 유형이 따라간다.
+    const swapped = await fx.repo.updateEditorItem('m', { base: { content: c0 }, patch: { content: `${tok('q')}\n${tok('p')}` } });
+    expect(swapped.type).toBe('video');
+    // 빼기 → 소유 첨부 소프트 삭제, blob 유지(쓰기에 deleteFiles 없음), snapshot에서 제외
+    const c1 = swapped.content;
+    const removed = await fx.repo.updateEditorItem('m', { base: { content: c1 }, patch: { content: `${tok('q')}\n글` } });
+    const rowP = fx.read().attachments.find((at) => at.id === 'p');
+    expect(rowP?.deletedAt).not.toBeNull();
+    expect(fx.repo.getSnapshot().attachments.map((at) => at.id).sort()).toEqual(['q', 'x']);
+    // 다시 넣기 → 같은 첨부 되살림
+    const restored = await fx.repo.updateEditorItem('m', { base: { content: removed.content }, patch: { content: `${tok('q')}\n${tok('p')}` } });
+    expect(fx.read().attachments.find((at) => at.id === 'p')?.deletedAt).toBeNull();
+    expect(fx.repo.getSnapshot().attachments.map((at) => at.id).sort()).toEqual(['p', 'q', 'x']);
+    // 남의 첨부·처음 보는·중복 토큰
+    for (const bad of [`${restored.content}\n${tok('x')}`, `${restored.content}\n${tok('zz')}`, `${restored.content}\n${tok('p')}`]) {
+      await expect(fx.repo.updateEditorItem('m', { base: { content: restored.content }, patch: { content: bad } }))
+        .rejects.toMatchObject({ code: 'invalid', message: 'attachment_token_invalid' });
+    }
+  });
+
+  it('U-47b 10개에서 하나를 빼고 다른 파일을 넣은 뒤 뺀 토큰을 되돌리면 too_many_attachments이고 쓰기 0이다', async () => {
+    const a = book('a');
+    const ids = Array.from({ length: 10 }, (_, i) => `p${i}`);
+    const content = ids.map(tok).join('\n');
+    const fx = mkDb({
+      books: [a], meta: { defaultBookId: 'a' }, items: [memo('m', 'a', { content, type: 'image' })],
+      attachments: ids.map((id) => attach(id, 'm')),
+    });
+    await fx.repo.init();
+    const without = ids.slice(1).map(tok).join('\n');
+    const removed = await fx.repo.updateEditorItem('m', { base: { content }, patch: { content: without } });
+    const { item } = await fx.repo.insertAttachments('m', { baseContent: removed.content, at: removed.content.length, files: [png('n.png')] });
+    const before = fx.read();
+    await expect(fx.repo.updateEditorItem('m', { base: { content: item.content }, patch: { content: `${tok('p0')}\n${item.content}` } }))
+      .rejects.toMatchObject({ code: 'invalid', message: 'too_many_attachments' });
+    expect(fx.read()).toEqual(before);
+  });
+
+  it('U-48 첫 블록이 바뀌면 자동 썸네일을 비우고(user는 유지) 첫 파일이 아닌 applyMedia는 썸네일을 쓰지 않는다', async () => {
+    const a = book('a');
+    const content = `${tok('p')}\n${tok('q')}`;
+    const mk = (extra: Partial<Item>) => memo('m', 'a', { content, type: 'image', thumbnailLocalUri: 'idb-file:t', thumbnailSource: 'resize', ...extra });
+    const atts = [attach('p', 'm'), attach('q', 'm')];
+    const fx = mkDb({ books: [a], meta: { defaultBookId: 'a' }, items: [mk({})], attachments: atts });
+    await fx.repo.init();
+    const swapped = await fx.repo.updateEditorItem('m', { base: { content }, patch: { content: `${tok('q')}\n${tok('p')}` } });
+    expect(swapped).toMatchObject({ thumbnailLocalUri: null, thumbnailSource: 'procedural' });
+
+    const fu = mkDb({ books: [a], meta: { defaultBookId: 'a' }, items: [mk({ thumbnailSource: 'user' })], attachments: atts });
+    await fu.repo.init();
+    const kept = await fu.repo.updateEditorItem('m', { base: { content }, patch: { content: `${tok('q')}\n${tok('p')}` } });
+    expect(kept).toMatchObject({ thumbnailLocalUri: 'idb-file:t', thumbnailSource: 'user' });
+
+    const fa = mkDb({ books: [a], meta: { defaultBookId: 'a' }, items: [mk({ thumbnailLocalUri: null, thumbnailSource: 'procedural' })], attachments: atts });
+    await fa.repo.init();
+    const info = { width: 4, height: 3, durationMs: null, thumbnail: { blob: new Blob(['t'], { type: 'image/png' }), source: 'resize' as const } };
+    await fa.repo.applyMedia('m', 'q', info);
+    expect(fa.read().items[0]).toMatchObject({ thumbnailLocalUri: null, thumbnailSource: 'procedural' });
+    expect(fa.read().attachments.find((at) => at.id === 'q')).toMatchObject({ width: 4, height: 3 });
+    await fa.repo.applyMedia('m', 'p', info);
+    expect(fa.read().items[0].thumbnailSource).toBe('resize');
   });
 });

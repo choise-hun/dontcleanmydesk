@@ -103,6 +103,7 @@ export interface PurgeCounts { items: number; attachments: number; books: number
 export type BookDeleteMode = 'move' | 'delete';
 export interface EditorCreateInput { title: string | null; content: string; bookId?: string; tags?: readonly string[] }
 export interface EditorPatch { title?: string | null; content?: string; tags?: string[]; bookId?: string }
+export interface InsertAttachmentsInput { baseContent: string; at: number; files: readonly (Blob & { name?: string })[] }
 export interface EditorUpdateInput { base: EditorPatch; patch: EditorPatch }
 
 export class NotesError extends Error {
@@ -173,6 +174,8 @@ export interface NotesRepo {
   purgeExpired(): Promise<PurgeCounts>;
   addFileItem(file: Blob & { name?: string }, bookId?: string): Promise<{ item: Item; attachment: Attachment }>;
   addQuickItem(input: QuickItemInput): Promise<{ item: Item; attachments: Attachment[] }>;
+  /** 저장된 메모 본문의 `at`(문자 오프셋) 위치에 파일 블록을 넣는다. baseContent는 에디터가 마지막으로 저장한 본문이다(WP-2C-2). */
+  insertAttachments(id: string, input: InsertAttachmentsInput): Promise<{ item: Item; attachments: Attachment[] }>;
   applyMedia(itemId: string, attachmentId: string, info: MediaInfo): Promise<boolean>;
   readFile(localUri: string): Promise<Blob | null>;
 }
@@ -318,8 +321,19 @@ function sameTags(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((value, index) => value === b[index]);
 }
 
-function sameTokens(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((value, index) => value === b[index]);
+/** 첫 유효 블록 = 본문 순서상 처음 나오는, 이 메모가 소유한 활성 첨부(D-M7). */
+function firstBlockAttachment(content: string, rows: readonly Attachment[], itemId: string): Attachment | null {
+  for (const token of extractAttachmentTokens(content)) {
+    const at = rows.find((row) => row.id === token && row.itemId === itemId && active(row));
+    if (at) return at;
+  }
+  return null;
+}
+
+/** 첫 블록이 바뀌면 자동 썸네일(resize·frame·cover)을 비운다. user·og 등은 건드리지 않는다(불변식 7). */
+function resetAutoThumbnail(item: Item): Item {
+  if (item.thumbnailSource !== 'resize' && item.thumbnailSource !== 'frame' && item.thumbnailSource !== 'cover') return item;
+  return { ...item, thumbnailLocalUri: null, thumbnailRemoteKey: null, thumbnailSource: 'procedural' };
 }
 
 export function normalizeBookInput(input: BookInput, fallbackPreset: CoverPresetId) {
@@ -566,14 +580,15 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       const baseTokens = hasContent && typeof base.content === 'string'
         ? extractAttachmentTokens(normalizeItemContent(base.content)) : [];
       const nextTokens = hasContent && nextContent !== undefined ? extractAttachmentTokens(nextContent) : [];
-      const attachmentIds = hasContent ? Array.from(new Set(baseTokens.filter(Boolean))) : [];
-      const stores: StoreName[] = attachmentIds.length > 0 ? ['books', 'items', 'attachments'] : ['books', 'items'];
+      // 첨부 토큰을 빼거나 되살릴 수 있으므로 토큰이 있는 저장은 소유 첨부 전체를 읽는다(WP-2C-2).
+      const needAttachments = hasContent && (baseTokens.length > 0 || nextTokens.length > 0);
+      const stores: StoreName[] = needAttachments ? ['books', 'items', 'attachments'] : ['books', 'items'];
       const read: TxRead = {
         books: hasBookId && nextBookId ? [nextBookId] : 'all',
         items: [id],
-        attachments: attachmentIds.length > 0 ? attachmentIds : undefined,
+        attachments: needAttachments ? 'all' : undefined,
       };
-      const outcome = await db.transact<{ item: Item; changed: boolean }>(stores, read, (got) => {
+      const outcome = await db.transact<{ item: Item; changed: boolean; removed: string[]; restored: Attachment[] }>(stores, read, (got) => {
         const current = got.items[0];
         if (!current || !active(current)) throw new NotesError('invalid', 'item_unavailable');
         if (hasTitle && Object.prototype.hasOwnProperty.call(base, 'title') && current.title !== (base.title ?? null)) {
@@ -596,14 +611,40 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         let finalType = current.type;
         let finalSourceUrl = current.sourceUrl;
         let finalLinkMeta = current.linkMeta;
+        const now = deps.now();
+        let removedRows: Attachment[] = [];
+        let restoredRows: Attachment[] = [];
+        let resetThumb = false;
         if (hasContent && nextContent !== undefined) {
           const currentTokens = extractAttachmentTokens(current.content);
-          if (!sameTokens(currentTokens, nextTokens)) throw new NotesError('invalid', 'attachment_token_invalid');
-          const hasValidAttachment = currentTokens.length > 0 && got.attachments.some(
-            (at) => active(at) && at.itemId === current.id && currentTokens.includes(at.id),
-          );
+          // 기준 본문 없이 첨부가 있는 메모를 저장하면 소유 첨부를 읽지 않았으므로 판정할 수 없다.
+          if (!needAttachments && currentTokens.length > 0) throw new NotesError('invalid', 'editor_conflict');
+          const owned = got.attachments.filter((at) => at.itemId === current.id);
+          const nextSet = new Set(nextTokens);
+          if (nextSet.size !== nextTokens.length) throw new NotesError('invalid', 'attachment_token_invalid');
+          const currentSet = new Set(currentTokens);
+          for (const token of nextTokens) {
+            const at = owned.find((row) => row.id === token);
+            // 새 파일은 insertAttachments로만 들어온다. 남의·처음 보는 토큰은 거부한다.
+            if (!at || (active(at) && !currentSet.has(token))) throw new NotesError('invalid', 'attachment_token_invalid');
+            if (!active(at)) restoredRows.push({ ...at, deletedAt: null, updatedAt: now });
+          }
+          if (nextTokens.length > QUICK_FILE_LIMIT) throw new NotesError('invalid', 'too_many_attachments');
+          removedRows = owned
+            .filter((at) => active(at) && currentSet.has(at.id) && !nextSet.has(at.id))
+            .map((at) => ({ ...at, deletedAt: now, updatedAt: now }));
+          const firstBefore = firstBlockAttachment(current.content, got.attachments, current.id);
+          const nextRows = owned.map((at) => restoredRows.find((row) => row.id === at.id) ?? at);
+          const firstAfter = firstBlockAttachment(nextContent, nextRows, current.id);
+          const hasValidAttachment = firstAfter !== null;
           const textOnly = nextContent.replace(/!\[\[[^\]]*\]\]/g, '').trim();
           if (!textOnly && !hasValidAttachment && !current.sourceUrl) throw new NotesError('empty');
+          if (firstAfter && firstAfter.id !== firstBefore?.id) {
+            if (!current.typeLocked) finalType = firstAfter.kind;
+            resetThumb = true;
+          } else if (!firstAfter && firstBefore) {
+            resetThumb = true;
+          }
           if (!hasValidAttachment) {
             const classified = classifyText(nextContent);
             if (classified.sourceUrl) {
@@ -627,8 +668,8 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
           || finalType !== current.type
           || finalSourceUrl !== current.sourceUrl
           || finalLinkMeta !== current.linkMeta;
-        if (!changed) return { write: {}, result: { item: current, changed: false } };
-        const updated: Item = {
+        if (!changed) return { write: {}, result: { item: current, changed: false, removed: [], restored: [] } };
+        const merged: Item = {
           ...current,
           bookId: finalBookId,
           type: finalType,
@@ -637,20 +678,94 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
           sourceUrl: finalSourceUrl,
           linkMeta: finalLinkMeta,
           tags: finalTags,
-          updatedAt: deps.now(),
+          updatedAt: now,
         };
-        return { write: { items: [updated] }, result: { item: updated, changed: true } };
+        const updated = resetThumb ? resetAutoThumbnail(merged) : merged;
+        const attachmentWrites = [...removedRows, ...restoredRows];
+        return {
+          write: { items: [updated], attachments: attachmentWrites.length > 0 ? attachmentWrites : undefined },
+          result: { item: updated, changed: true, removed: removedRows.map((at) => at.id), restored: restoredRows },
+        };
       });
       if (!outcome.changed) return outcome.item;
       // 삭제된 행을 늦은 콜백이 되살리지 않도록 현재 snapshot에 행이 있을 때만 갱신한다.
       if (snapshot.items.some((row) => row.id === outcome.item.id)) {
+        const gone = new Set(outcome.removed);
+        const back = new Set(outcome.restored.map((at) => at.id));
         snapshot = {
           ...snapshot,
           items: snapshot.items.map((row) => row.id === outcome.item.id ? outcome.item : row),
+          attachments: [
+            ...snapshot.attachments.filter((at) => !gone.has(at.id) && !back.has(at.id)),
+            ...outcome.restored,
+          ],
         };
         emit();
       }
       return outcome.item;
+    },
+    async insertAttachments(id, { baseContent, at, files }) {
+      if (files.length === 0) throw new NotesError('empty');
+      // 검사는 init·시계·난수·트랜잭션 전에 한다(D9).
+      const checks = files.map((file) => {
+        const check = checkFile(file);
+        if (!check.ok) throw new NotesError('invalid', check.reason);
+        return check;
+      });
+      await init();
+      const now = deps.now();
+      const base = normalizeItemContent(baseContent);
+      const stored: StoredFile[] = [];
+      const created = files.map((file, index): Attachment => {
+        const key = uuidv7(now, deps.random);
+        const mimeType = file.type.toLowerCase();
+        stored.push({ key, blob: file, mimeType, bytes: file.size, createdAt: now });
+        return {
+          id: uuidv7(now, deps.random), itemId: id, kind: checks[index].kind, mimeType, localUri: FILE_URI_PREFIX + key,
+          remoteKey: null, bytes: file.size, width: null, height: null, durationMs: null, uploadState: 'local',
+          createdAt: now, updatedAt: now, deletedAt: null,
+        };
+      });
+      const block = created.map((row) => `![[${row.id}]]`).join('\n');
+      const updated = await db.transact(['books', 'items', 'attachments', 'files'],
+        { books: 'all', items: [id], attachments: 'all' }, (got) => {
+          const current = got.items[0];
+          if (!current || !active(current)) throw new NotesError('invalid', 'item_unavailable');
+          if (current.content !== base) throw new NotesError('invalid', 'editor_conflict');
+          const book = got.books.find((row) => row.id === current.bookId);
+          if (!book || !active(book)) throw new NotesError('book_unavailable');
+          if (extractAttachmentTokens(current.content).length + created.length > QUICK_FILE_LIMIT) {
+            throw new NotesError('invalid', 'too_many_attachments');
+          }
+          // 토큰 안을 가리키는 위치는 그 토큰 끝으로 옮긴다.
+          let point = Math.min(Math.max(0, Math.trunc(at)), current.content.length);
+          for (const match of current.content.matchAll(/!\[\[[^\]]*\]\]/g)) {
+            const start = match.index ?? 0;
+            if (point > start && point < start + match[0].length) point = start + match[0].length;
+          }
+          const before = current.content.slice(0, point);
+          const after = current.content.slice(point);
+          const content = `${before}${before && !before.endsWith('\n') ? '\n' : ''}${block}`
+            + `${after && !after.startsWith('\n') ? '\n' : ''}${after}`;
+          const firstBefore = firstBlockAttachment(current.content, got.attachments, id);
+          const firstAfter = firstBlockAttachment(content, [...got.attachments, ...created], id);
+          let next: Item = { ...current, content, updatedAt: now };
+          if (firstAfter && firstAfter.id !== firstBefore?.id) {
+            if (!current.typeLocked) next = { ...next, type: firstAfter.kind };
+            next = resetAutoThumbnail(next);
+          }
+          return { write: { items: [next], attachments: created, files: stored }, result: next };
+        });
+      if (snapshot.items.some((row) => row.id === id)) {
+        snapshot = {
+          ...snapshot,
+          items: snapshot.items.map((row) => row.id === id ? updated : row),
+          attachments: [...snapshot.attachments, ...created],
+        };
+        emit();
+      }
+      askPersist();
+      return { item: updated, attachments: created };
     },
     async addFileItem(file, bookId) {
       // 검사는 init·시계·난수·트랜잭션 전에 한다(D9).
@@ -752,7 +867,9 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
             ...at, width: info.width, height: info.height, durationMs: info.durationMs, updatedAt: now,
           };
           // 사용자 지정 등 자동 썸네일이 아닌 값은 덮어쓰지 않는다(불변식 7).
-          if (!info.thumbnail || thumbKey === null || it.thumbnailSource !== 'procedural') {
+          // 썸네일은 현재 본문의 첫 파일 블록일 때만 쓴다. 먼저 끝난 다른 파일이 대표가 되는 경합을 막는다(WP-2C-2).
+          if (!info.thumbnail || thumbKey === null || it.thumbnailSource !== 'procedural'
+            || extractAttachmentTokens(it.content)[0] !== attachmentId) {
             return { write: { attachments: [nextAt] }, result: { at: nextAt, it: null } };
           }
           const { blob, source } = info.thumbnail;
