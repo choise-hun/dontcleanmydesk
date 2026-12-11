@@ -1,5 +1,12 @@
 package desk.room
 
+import desk.room.v1.V1ApiException
+import desk.room.v1.V1ErrorCode
+import desk.room.v1.V1Services
+import desk.room.v1.isV1Path
+import desk.room.v1.respondV1Error
+import desk.room.v1.v1AuthRoutes
+import desk.room.v1.v1LinkPreviewRoute
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -12,6 +19,7 @@ import io.ktor.server.engine.embeddedServer
 import io.ktor.server.http.content.LocalPathContent
 import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.calllogging.CallLogging
+import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.cors.routing.CORS
 import io.ktor.server.plugins.statuspages.StatusPages
@@ -47,6 +55,8 @@ class Deps(
     val store: SyncStore,
     val files: FileStorage,
     val corsOrigins: List<String>,
+    /** `/v1` 서비스. 비우면 [module] 이 같은 DB 로 기본값을 만든다(테스트는 시계·SafeHttp 를 바꿔 넣는다). */
+    val v1: V1Services? = null,
 ) {
     companion object {
         fun fromEnv(): Deps {
@@ -57,12 +67,14 @@ class Deps(
                 env["DB_USER"],
                 env["DB_PASSWORD"],
             )
+            val store = SyncStore(ds)
             return Deps(
                 http = http,
                 meta = LinkMetaService(http),
-                store = SyncStore(ds),
+                store = store,
                 files = LocalFileStorage(Path.of(env["FILES_DIR"] ?: "./data/files")),
                 corsOrigins = (env["CORS_ORIGINS"] ?: "*").split(',').map { it.trim() }.filter { it.isNotEmpty() },
+                v1 = V1Services.create(store.ds, env),
             )
         }
     }
@@ -86,17 +98,43 @@ fun Application.module(deps: Deps) {
         allowHeader(HttpHeaders.ContentType)
         allowMethod(HttpMethod.Put)
         allowMethod(HttpMethod.Post)
+        // refresh 쿠키(Q-31)는 명시한 origin 에서만 받는다. "*" 와 자격 증명은 함께 쓸 수 없다.
+        if ("*" !in deps.corsOrigins) allowCredentials = true
     }
+    // `/api/*` 는 기존 `{"error": "..."}` 를 그대로 쓰고, `/v1/*` 만 `{"error": {"code", "message"}}` 규격을 쓴다(H-ARCH-04).
     install(StatusPages) {
-        exception<Unauthorized> { call, _ -> call.respond(HttpStatusCode.Unauthorized, ErrorBody("인증이 필요합니다")) }
-        exception<SafeHttp.Blocked> { call, e -> call.respond(HttpStatusCode.BadRequest, ErrorBody(e.message ?: "blocked")) }
-        exception<IllegalArgumentException> { call, e -> call.respond(HttpStatusCode.BadRequest, ErrorBody(e.message ?: "bad request")) }
-        exception<java.io.IOException> { call, e -> call.respond(HttpStatusCode.BadGateway, ErrorBody(e.message ?: "upstream failed")) }
+        exception<V1ApiException> { call, e -> call.respondV1Error(e) }
+        exception<Unauthorized> { call, _ ->
+            if (call.isV1Path()) call.respondV1Error(V1ErrorCode.UNAUTHORIZED, "로그인이 필요해요.")
+            else call.respond(HttpStatusCode.Unauthorized, ErrorBody("인증이 필요합니다"))
+        }
+        exception<SafeHttp.Blocked> { call, e ->
+            if (call.isV1Path()) call.respondV1Error(V1ErrorCode.VALIDATION_FAILED, "가져올 수 없는 주소예요.")
+            else call.respond(HttpStatusCode.BadRequest, ErrorBody(e.message ?: "blocked"))
+        }
+        exception<IllegalArgumentException> { call, e ->
+            if (call.isV1Path()) call.respondV1Error(V1ErrorCode.VALIDATION_FAILED, "요청 값이 올바르지 않아요.")
+            else call.respond(HttpStatusCode.BadRequest, ErrorBody(e.message ?: "bad request"))
+        }
+        exception<BadRequestException> { call, e ->
+            if (call.isV1Path()) call.respondV1Error(V1ErrorCode.VALIDATION_FAILED, "요청 본문이 올바르지 않아요.")
+            else { log.error("unhandled", e); call.respond(HttpStatusCode.InternalServerError, ErrorBody("server error")) }
+        }
+        exception<java.io.IOException> { call, e ->
+            if (call.isV1Path()) { log.error("v1 io", e); call.respondV1Error(V1ErrorCode.INTERNAL, "서버 오류가 났어요.") }
+            else call.respond(HttpStatusCode.BadGateway, ErrorBody(e.message ?: "upstream failed"))
+        }
         exception<Throwable> { call, e ->
             log.error("unhandled", e)
-            call.respond(HttpStatusCode.InternalServerError, ErrorBody("server error"))
+            if (call.isV1Path()) call.respondV1Error(V1ErrorCode.INTERNAL, "서버 오류가 났어요.")
+            else call.respond(HttpStatusCode.InternalServerError, ErrorBody("server error"))
+        }
+        // 어떤 라우트에도 걸리지 않은 /v1 요청은 인증보다 먼저 404 로 답한다
+        unhandled { call ->
+            if (call.isV1Path()) call.respondV1Error(V1ErrorCode.NOT_FOUND, "없는 경로예요.")
         }
     }
+    val v1 = deps.v1 ?: V1Services.create(deps.store.ds)
 
     suspend fun ApplicationCall.account(): String {
         val token = request.header(HttpHeaders.Authorization)?.removePrefix("Bearer ")?.trim() ?: throw Unauthorized()
@@ -108,6 +146,11 @@ fun Application.module(deps: Deps) {
     routing {
         get("/health") { call.respondText("ok") }
 
+        route("/v1") {
+            v1AuthRoutes(v1)
+            v1LinkPreviewRoute(v1)
+        }
+
         route("/api") {
             // 링크 미리보기 메타데이터 (og:image → oEmbed)
             get("/meta") {
@@ -118,7 +161,7 @@ fun Application.module(deps: Deps) {
             // CORS 없이 외부 이미지를 가져온다(썸네일 저장용)
             get("/image") {
                 val url = call.urlParam()
-                val res = withContext(Dispatchers.IO) { deps.http.get(url, MAX_IMAGE, "image/avif,image/webp,image/*;q=0.9") }
+                val res = withContext(Dispatchers.IO) { deps.http.getAsync(url, MAX_IMAGE, "image/avif,image/webp,image/*;q=0.9") }
                 val type = res.contentType?.substringBefore(';')?.trim()?.lowercase()
                 if (res.status !in 200..299 || type == null || !type.startsWith("image/")) {
                     call.respond(HttpStatusCode.BadGateway, ErrorBody("not an image"))

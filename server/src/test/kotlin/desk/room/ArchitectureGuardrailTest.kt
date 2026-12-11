@@ -56,6 +56,23 @@ class ArchitectureGuardrailTest {
         }
     }
 
+    // S-10 (WP-3-1): SafeHttp 를 포함한 전체 main 에서 변수명과 무관하게 블로킹 `.send(` 를 금지하고 비동기 경로를 확인한다
+    @Test
+    fun `main 소스 전체에 블로킹 send 호출이 없고 SafeHttp 는 sendAsync await 를 쓴다`() {
+        val blocking = Regex("""\.\s*send\s*\(""")
+        val violations = mutableListOf<String>()
+        for (file in allKotlinFiles()) {
+            val content = file.readText()
+            blocking.findAll(content).forEach { match ->
+                val line = content.take(match.range.first).count { it == '\n' } + 1
+                violations.add("${file.invariantSeparatorsPathString}:$line -> 블로킹 .send( 금지 (sendAsync(...).await() 사용)")
+            }
+        }
+        if (violations.isNotEmpty()) fail("블로킹 HTTP send 감지:\n" + violations.joinToString("\n"))
+        val safeHttp = allKotlinFiles().single { it.fileName.toString() == "SafeHttp.kt" }.readText()
+        if (!safeHttp.contains("sendAsync(") || !safeHttp.contains(".await()")) fail("SafeHttp 는 sendAsync(...).await() 로 요청해야 한다")
+    }
+
     // 프로젝트 불변식(CLAUDE.md §프로젝트 불변식, H-ARCH-12): 서버 코드에 나오면 안 되는 금지 식별자.
     // 비목표(소셜/공유 피드/AI 자동 분류) 및 타 프로젝트 폴백 식별자 추가 방지.
     private val forbiddenIdentifiers: List<String> = listOf("allowAllOrigins", "publicFeed")

@@ -113,7 +113,7 @@ class ServerTest {
         assertTrue(SafeHttp.isInternal(InetAddress.getByName("10.1.2.3")))
         assertTrue(SafeHttp.isInternal(InetAddress.getByName("169.254.169.254")))
         assertTrue(!SafeHttp.isInternal(InetAddress.getByName("93.184.216.34")))
-        assertFailsWith<SafeHttp.Blocked> { SafeHttp().get("http://localhost/", 10) }
+        assertFailsWith<SafeHttp.Blocked> { SafeHttp().getAsync("http://localhost/", 10) }
     }
 
     @Test

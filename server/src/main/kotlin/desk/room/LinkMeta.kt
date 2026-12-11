@@ -1,5 +1,6 @@
 package desk.room
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -30,7 +31,7 @@ class LinkMetaService(private val http: SafeHttp) {
     private val cache = ConcurrentHashMap<String, Pair<Long, LinkMeta>>()
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun fetch(url: String): LinkMeta {
+    suspend fun fetch(url: String): LinkMeta {
         val now = System.currentTimeMillis()
         cache[url]?.let { (at, meta) -> if (now - at < CACHE_MS) return meta }
         val meta = knownProvider(url) ?: fromHtml(url)
@@ -40,7 +41,7 @@ class LinkMetaService(private val http: SafeHttp) {
     }
 
     /** 유튜브·스포티파이 등은 oEmbed 나 정해진 썸네일 URL 이 더 정확하다 */
-    private fun knownProvider(url: String): LinkMeta? {
+    private suspend fun knownProvider(url: String): LinkMeta? {
         val host = runCatching { URI(url).host?.removePrefix("www.")?.removePrefix("m.") }.getOrNull() ?: return null
         youtubeId(url)?.let { id ->
             val o = oembed("https://www.youtube.com/oembed?format=json&url=" + enc(url))
@@ -56,8 +57,8 @@ class LinkMetaService(private val http: SafeHttp) {
         return LinkMeta(url, o.str("title"), null, o.str("provider_name"), o.str("thumbnail_url"), o.str("thumbnail_url")?.let { "oembed" })
     }
 
-    private fun fromHtml(url: String): LinkMeta {
-        val res = http.get(url, MAX_HTML, "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5")
+    private suspend fun fromHtml(url: String): LinkMeta {
+        val res = http.getAsync(url, MAX_HTML, "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5")
         val type = res.contentType?.lowercase() ?: ""
         if (type.startsWith("image/")) return LinkMeta(url, null, null, null, res.url.toString(), "og")
         val html = String(res.body, charsetOf(type))
@@ -69,10 +70,14 @@ class LinkMetaService(private val http: SafeHttp) {
         return if (thumb != null) meta.copy(image = thumb, imageSource = "oembed") else meta
     }
 
-    private fun oembed(endpoint: String): JsonObject? = runCatching {
-        val res = http.get(endpoint, 256 * 1024, "application/json")
+    private suspend fun oembed(endpoint: String): JsonObject? = try {
+        val res = http.getAsync(endpoint, 256 * 1024, "application/json")
         if (res.status !in 200..299) null else json.parseToJsonElement(String(res.body)).jsonObject
-    }.getOrNull()
+    } catch (e: CancellationException) {
+        throw e // 취소는 삼키지 않는다(H-ARCH-03)
+    } catch (e: Exception) {
+        null
+    }
 
     companion object {
         private const val CACHE_MS = 60 * 60 * 1000L
