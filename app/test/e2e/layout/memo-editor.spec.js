@@ -647,3 +647,401 @@ test('E-42 30일 지난 삭제 행은 새로고침 때 사라지고 29일짜리�
   await expect.poll(async () => (await dbRows(page, 'items')).map((row) => row.id).sort())
     .toEqual([live.id, 'recent-29d'].sort());
 });
+
+// ---- WP-2C-2 파일 첨부 편집 (E-44~E-49) & WP-2C-3 링크 카드·재생·확대 (E-50~E-53) ----
+
+function pngInput(name = 'photo.png', buffer = makePngBuffer()) {
+  return { name, mimeType: 'image/png', buffer };
+}
+
+async function makePngBytes(page, color = '#cc4444') {
+  return page.evaluate(async (fill) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 32;
+    canvas.height = 32;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = fill;
+    ctx.fillRect(0, 0, 32, 32);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  }, color);
+}
+
+async function makeMediaBuffers(page) {
+  return page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    const vStream = canvas.captureStream(10);
+    const vRec = new MediaRecorder(vStream, { mimeType: 'video/webm' });
+    const vChunks = [];
+    vRec.ondataavailable = (e) => { if (e.data.size > 0) vChunks.push(e.data); };
+    const vStop = new Promise((resolve) => { vRec.onstop = resolve; });
+    vRec.start();
+    for (let i = 0; i < 6; i++) {
+      ctx.fillStyle = i % 2 === 0 ? '#336699' : '#339966';
+      ctx.fillRect(0, 0, 64, 64);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    vRec.stop();
+    await vStop;
+    for (const t of vStream.getTracks()) t.stop();
+    const videoBytes = Array.from(new Uint8Array(await new Blob(vChunks, { type: 'video/webm' }).arrayBuffer()));
+
+    const audioCtx = new AudioContext();
+    const osc = audioCtx.createOscillator();
+    const dest = audioCtx.createMediaStreamDestination();
+    osc.connect(dest);
+    const aRec = new MediaRecorder(dest.stream, { mimeType: 'audio/webm' });
+    const aChunks = [];
+    aRec.ondataavailable = (e) => { if (e.data.size > 0) aChunks.push(e.data); };
+    const aStop = new Promise((resolve) => { aRec.onstop = resolve; });
+    osc.start();
+    aRec.start();
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    aRec.stop();
+    await aStop;
+    osc.stop();
+    await audioCtx.close();
+    const audioBytes = Array.from(new Uint8Array(await new Blob(aChunks, { type: 'audio/webm' }).arrayBuffer()));
+
+    return { videoBytes, audioBytes };
+  });
+}
+
+test('E-44 글 두 줄 사이에 커서를 두고 첨부하면 그 자리에 블록이 들어가고 새로고침과 S-01 썸네일이 유지된다', async ({ page }) => {
+  await start(page);
+  const pngBytes = await makePngBytes(page);
+  await saveQuick(page, '첫 줄\n둘째 줄');
+  await openRow(page, 0);
+
+  const body = page.locator('#editorBody');
+  await body.focus();
+  await body.evaluate((el) => el.setSelectionRange(4, 4));
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.locator('#editorAttach').click(),
+  ]);
+  await chooser.setFiles(pngInput('inline.png', Buffer.from(pngBytes)));
+
+  await expect(editor(page).locator('[data-token-id]')).toHaveCount(1);
+  await expect(editor(page).locator('textarea[aria-label^="메모 본문"]')).toHaveCount(2);
+  await expect(editor(page).locator('textarea[aria-label^="메모 본문"]').nth(0)).toHaveValue('첫 줄\n');
+  await expect(editor(page).locator('textarea[aria-label^="메모 본문"]').nth(1)).toHaveValue('\n둘째 줄');
+  await expect(page.locator('#editorStatus')).toHaveText('저장됨');
+  await expect.poll(async () => (await readItemsFromDb(page))[0]?.thumbnailLocalUri).toBeTruthy();
+
+  await page.reload();
+  await expect(rows(page).first().locator('img')).toBeVisible();
+  await openRow(page, 0);
+  await expect(editor(page).locator('[data-token-id]')).toHaveCount(1);
+  await expect(editor(page).locator('textarea[aria-label^="메모 본문"]').nth(0)).toHaveValue('첫 줄\n');
+  await expect(editor(page).locator('textarea[aria-label^="메모 본문"]').nth(1)).toHaveValue('\n둘째 줄');
+});
+
+test('E-45 블록 빼기 후 되돌리기로 같은 자리에 복원되고, 빼고 닫으면 새 첫 파일 썸네일로 바뀐다', async ({ page }) => {
+  await start(page);
+  const pngA = await makePngBytes(page, '#cc4444');
+  const pngB = await makePngBytes(page, '#336699');
+  await saveQuick(page, '본문');
+  await openRow(page, 0);
+
+  await page.locator('#editorFile').setInputFiles([
+    pngInput('a.png', Buffer.from(pngA)),
+    pngInput('b.png', Buffer.from(pngB)),
+  ]);
+  await expect(editor(page).locator('[data-token-id]')).toHaveCount(2);
+  await expect.poll(async () => (await readItemsFromDb(page))[0]?.thumbnailLocalUri).toBeTruthy();
+  const firstThumb = (await readItemsFromDb(page))[0].thumbnailLocalUri;
+  const firstToken = await editor(page).locator('[data-token-id]').nth(0).getAttribute('data-token-id');
+  const secondToken = await editor(page).locator('[data-token-id]').nth(1).getAttribute('data-token-id');
+
+  await editor(page).locator('[data-block-more]').nth(0).click();
+  await editor(page).getByRole('menuitem', { name: '빼기' }).click();
+  await expect(editor(page).locator(`[data-removed-token="${firstToken}"]`)).toBeVisible();
+  await expect(editor(page).locator('[data-token-id]')).toHaveCount(1);
+
+  await editor(page).locator(`[data-removed-token="${firstToken}"]`).click();
+  await expect(editor(page).locator('[data-token-id]')).toHaveCount(2);
+  expect(await editor(page).locator('[data-token-id]').nth(0).getAttribute('data-token-id')).toBe(firstToken);
+
+  await editor(page).locator('[data-block-more]').nth(0).click();
+  await editor(page).getByRole('menuitem', { name: '빼기' }).click();
+  await expect(page.locator('#editorStatus')).toHaveText('저장됨');
+  await page.locator('#editorBack').click();
+  await expect(editor(page)).toBeHidden();
+  await expect(rows(page).first().locator('img')).toBeVisible();
+
+  await page.reload();
+  await expect(rows(page).first().locator('img')).toBeVisible();
+  await expect.poll(async () => (await readItemsFromDb(page))[0]?.thumbnailLocalUri).not.toBe(firstThumb);
+  await openRow(page, 0);
+  await expect(editor(page).locator('[data-token-id]')).toHaveCount(1);
+  expect(await editor(page).locator('[data-token-id]').nth(0).getAttribute('data-token-id')).toBe(secondToken);
+});
+
+test('E-46 위로·아래로로 두 블록 순서를 바꾸면 새로고침 뒤 유지되고 첫 블록 종류에 따라 유형이 바뀐다', async ({ page }) => {
+  await start(page);
+  const { videoBytes } = await makeMediaBuffers(page);
+  await saveQuick(page, '순서 바꿀 메모');
+  await openRow(page, 0);
+
+  await page.locator('#editorFile').setInputFiles([
+    pngInput('first.png'),
+    { name: 'second.webm', mimeType: 'video/webm', buffer: Buffer.from(videoBytes) },
+  ]);
+  await expect(editor(page).locator('[data-token-id]')).toHaveCount(2);
+  const firstId = await editor(page).locator('[data-token-id]').nth(0).getAttribute('data-token-id');
+  const secondId = await editor(page).locator('[data-token-id]').nth(1).getAttribute('data-token-id');
+
+  await editor(page).locator('[data-block-more]').nth(0).click();
+  await expect(editor(page).getByRole('menuitem', { name: '위로' })).toBeDisabled();
+  await editor(page).getByRole('menuitem', { name: '아래로' }).click();
+
+  expect(await editor(page).locator('[data-token-id]').nth(0).getAttribute('data-token-id')).toBe(secondId);
+  expect(await editor(page).locator('[data-token-id]').nth(1).getAttribute('data-token-id')).toBe(firstId);
+  await page.locator('#editorBack').click();
+  await expect(editor(page)).toBeHidden();
+
+  await page.reload();
+  const [item] = await readItemsFromDb(page);
+  expect(item.type).toBe('video');
+  await openRow(page, 0);
+  expect(await editor(page).locator('[data-token-id]').nth(0).getAttribute('data-token-id')).toBe(secondId);
+  expect(await editor(page).locator('[data-token-id]').nth(1).getAttribute('data-token-id')).toBe(firstId);
+});
+
+test('E-47 9개+3개 선택은 1개만 들어가고 2개 제외, 10개에서 빼고 삽입 후 되돌리기는 상한으로 막힌다', async ({ page }) => {
+  await start(page);
+  await saveQuick(page, '상한 확인');
+  await openRow(page, 0);
+
+  const nine = Array.from({ length: 9 }, (_, i) => pngInput(`p-${i}.png`));
+  await page.locator('#editorFile').setInputFiles(nine);
+  await expect(editor(page).locator('[data-token-id]')).toHaveCount(9);
+
+  await page.locator('#editorFile').setInputFiles([pngInput('x1.png'), pngInput('x2.png'), pngInput('x3.png')]);
+  await expect(editor(page).locator('[data-token-id]')).toHaveCount(10);
+  await expect(page.locator('#editorNotice')).toContainText('2개 제외');
+
+  await page.locator('#editorFile').setInputFiles(pngInput('over.png'));
+  await expect(editor(page).locator('[data-token-id]')).toHaveCount(10);
+  await expect(page.locator('#editorNotice')).toContainText('첨부는 10개까지예요');
+
+  const removedId = await editor(page).locator('[data-token-id]').nth(0).getAttribute('data-token-id');
+  await editor(page).locator('[data-block-more]').nth(0).click();
+  await editor(page).getByRole('menuitem', { name: '빼기' }).click();
+  await expect(editor(page).locator('[data-token-id]')).toHaveCount(9);
+
+  await page.locator('#editorFile').setInputFiles(pngInput('fill.png'));
+  await expect(editor(page).locator('[data-token-id]')).toHaveCount(10);
+
+  await editor(page).locator(`[data-removed-token="${removedId}"]`).click();
+  await expect(editor(page).locator('[data-token-id]')).toHaveCount(10);
+  await expect(editor(page).locator(`[data-removed-token="${removedId}"]`)).toBeVisible();
+  await expect(page.locator('#editorNotice')).toContainText('첨부는 10개까지예요. 다른 첨부를 뺀 뒤 되돌려 주세요.');
+});
+
+test('E-48 삽입 중 중복 방지·입력 보존과 쿼터 실패 시 본문·첨부 유지 및 오류 안내', async ({ page }) => {
+  await start(page);
+  await saveQuick(page, '원본 본문');
+  await openRow(page, 0);
+
+  // 쿼터 초과 모의: 본문과 첨부가 그대로 남고 오류 안내가 표시된다.
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'files') {
+        IDBObjectStore.prototype.put = put;
+        throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      }
+      return put.apply(this, args);
+    };
+  });
+  await page.locator('#editorFile').setInputFiles(pngInput('quota.png'));
+  await expect(page.locator('#editorNotice')).not.toBeEmpty();
+  await expect(editor(page).locator('[data-token-id]')).toHaveCount(0);
+  await expect(page.locator('#editorBody')).toHaveValue('원본 본문');
+
+  // 연속 삽입 시에도 블록이 중복되지 않고 본문이 보존된다.
+  await page.locator('#editorFile').setInputFiles(pngInput('ok1.png'));
+  await expect(editor(page).locator('[data-token-id]')).toHaveCount(1);
+  await expect(page.locator('#editorAttach')).toBeEnabled();
+});
+
+for (const [width, colorScheme] of [...[320, ...WIDTHS].map((w) => [w, 'light']), [390, 'dark']]) {
+  test(`E-49 도구 바 첨부 위치와 블록 ⋯·자리표시 배치 ${width}px ${colorScheme}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme });
+    await start(page);
+    await saveQuick(page, '배치 테스트');
+    await openRow(page, 0);
+
+    const firstToolId = await page.locator('#editorToolbar > button').first().getAttribute('id');
+    expect(firstToolId).toBe('editorAttach');
+
+    await page.locator('#editorFile').setInputFiles([pngInput('1.png'), pngInput('2.png')]);
+    await expect(editor(page).locator('[data-token-id]')).toHaveCount(2);
+    await editor(page).locator('[data-block-more]').nth(0).click();
+    await editor(page).getByRole('menuitem', { name: '빼기' }).click();
+    await expect(editor(page).locator('[data-removed-token]')).toBeVisible();
+
+    for (const control of await editor(page).locator('[data-block-more], [data-removed-token]').all()) {
+      const { width: w, height: h } = await control.boundingBox();
+      expect(Math.min(w, h)).toBeGreaterThanOrEqual(44);
+    }
+
+    const { fails, warns } = await checkLayout(page, { width });
+    expect(process.env.LAYOUT_STRICT === '1' ? [...fails, ...warns] : fails).toEqual([]);
+  });
+}
+
+test('E-50 링크 카드 입력·유지·rel·잘못된 주소 안내·중복 숨김·빼기 후 미노출', async ({ page }) => {
+  await start(page);
+  await saveQuick(page, '위\n아래');
+  await openRow(page, 0);
+
+  await page.locator('#editorLink').click();
+  await expect(page.locator('#editorLinkBar')).toBeVisible();
+  await page.locator('#editorLinkInput').fill('not-a-url');
+  await page.locator('#editorLinkBar').getByRole('button', { name: '추가' }).click();
+  await expect(page.locator('#editorLinkInput')).toHaveValue('not-a-url');
+  await expect(page.locator('#editorLinkError')).toContainText('http 또는 https 주소를 넣어 주세요');
+
+  await page.locator('#editorLinkInput').fill('https://example.com/watch?v=1');
+  await page.locator('#editorLinkBar').getByRole('button', { name: '추가' }).click();
+  await expect(page.locator('#editorLinkBar')).toBeHidden();
+
+  const card = editor(page).locator('a[data-block-kind="link"]');
+  await expect(card).toHaveCount(1);
+  await expect(card).toHaveAttribute('target', '_blank');
+  await expect(card).toHaveAttribute('rel', 'noopener noreferrer');
+  // 위쪽 sourceUrl 링크 줄이 중복으로 보이지 않아야 한다.
+  await expect(editor(page).locator('a[href="https://example.com/watch?v=1"]')).toHaveCount(1);
+  await expect(page.locator('#editorStatus')).toHaveText('저장됨');
+
+  await page.reload();
+  await openRow(page, 0);
+  await expect(editor(page).locator('a[data-block-kind="link"]')).toHaveCount(1);
+  await expect(editor(page).locator('a[href="https://example.com/watch?v=1"]')).toHaveCount(1);
+
+  await editor(page).locator('[data-block-more]').first().click();
+  await editor(page).getByRole('menuitem', { name: '빼기' }).click();
+  await expect(page.locator('#editorStatus')).toHaveText('저장됨');
+
+  await page.reload();
+  await openRow(page, 0);
+  await expect(editor(page).locator('a[data-block-kind="link"]')).toHaveCount(0);
+  await expect(editor(page).locator('a[href="https://example.com/watch?v=1"]')).toHaveCount(0);
+});
+
+test('E-51 webm 영상·webm 음악 재생과 하나만 재생·닫으면 멈춤', async ({ page }) => {
+  await start(page);
+  const { videoBytes, audioBytes } = await makeMediaBuffers(page);
+  await saveQuick(page, '미디어 재생');
+  await openRow(page, 0);
+
+  await page.locator('#editorFile').setInputFiles([
+    { name: 'clip.webm', mimeType: 'video/webm', buffer: Buffer.from(videoBytes) },
+    { name: 'sound.webm', mimeType: 'audio/webm', buffer: Buffer.from(audioBytes) },
+  ]);
+
+  const video = editor(page).locator('video');
+  const audio = editor(page).locator('audio');
+  await expect(video).toBeVisible();
+  await expect(audio).toBeVisible();
+
+  await video.evaluate((el) => { el.loop = true; return el.play(); });
+  await expect.poll(() => video.evaluate((el) => !el.paused && el.currentTime > 0)).toBe(true);
+
+  await audio.evaluate((el) => el.play());
+  await expect.poll(() => audio.evaluate((el) => !el.paused)).toBe(true);
+  await expect.poll(() => video.evaluate((el) => el.paused)).toBe(true);
+
+  await page.locator('#editorBack').click();
+  await expect(editor(page)).toBeHidden();
+  await expect(audio).toHaveCount(0);
+});
+
+test('E-52 이미지 보기 창 Esc·포커스 복귀와 깨진 blob 재생 실패 대체 문구', async ({ page }) => {
+  await start(page);
+  await saveQuick(page, '보기 창');
+  await openRow(page, 0);
+
+  await page.locator('#editorFile').setInputFiles(pngInput('zoom.png'));
+  const zoomBtn = editor(page).locator('[data-zoom]');
+  await expect(zoomBtn).toBeVisible();
+  // 평상시에는 원본 파일 열기 링크가 없다(D-V4).
+  await expect(editor(page).getByRole('link', { name: '원본 파일 열기' })).toHaveCount(0);
+
+  await zoomBtn.click();
+  await expect(page.locator('#mediaViewer')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#mediaViewer')).toBeHidden();
+  await expect(editor(page)).toBeVisible();
+  await expect(zoomBtn).toBeFocused();
+
+  // 깨진 blob으로 교체 후 새로고침하면 대체 문구와 원본 파일 열기 링크만 보인다.
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('collage-notes');
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction(['attachments', 'files'], 'readwrite');
+      const getAll = tx.objectStore('attachments').getAll();
+      getAll.onsuccess = () => {
+        for (const row of getAll.result) {
+          if (row.localUri?.startsWith('idb-file:')) {
+            tx.objectStore('files').put({
+              key: row.localUri.slice('idb-file:'.length),
+              blob: new Blob(['broken'], { type: 'image/png' }),
+            });
+          }
+        }
+      };
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+  }));
+
+  await page.reload();
+  await openRow(page, 0);
+  await expect(editor(page)).toContainText('이 기기에서 재생할 수 없어요');
+  await expect(editor(page).getByRole('link', { name: '원본 파일 열기' })).toBeVisible();
+});
+
+for (const [width, colorScheme] of [...[320, ...WIDTHS].map((w) => [w, 'light']), [390, 'dark']]) {
+  test(`E-53 미리보기 블록 표시와 링크 바·카드·플레이어 배치 ${width}px ${colorScheme}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme });
+    await start(page);
+    const { videoBytes } = await makeMediaBuffers(page);
+    await saveQuick(page, '미리보기 확인');
+    await openRow(page, 0);
+
+    await page.locator('#editorFile').setInputFiles([
+      pngInput('preview.png'),
+      { name: 'preview.webm', mimeType: 'video/webm', buffer: Buffer.from(videoBytes) },
+    ]);
+    await expect(editor(page).locator('[data-token-id]')).toHaveCount(2);
+
+    await page.locator('#editorLink').click();
+    await expect(page.locator('#editorLinkBar')).toBeVisible();
+    const linkLayout = await checkLayout(page, { width });
+    expect(process.env.LAYOUT_STRICT === '1' ? [...linkLayout.fails, ...linkLayout.warns] : linkLayout.fails).toEqual([]);
+
+    await page.locator('#editorLinkInput').fill('https://example.com/article');
+    await page.locator('#editorLinkBar').getByRole('button', { name: '추가' }).click();
+    await expect(editor(page).locator('a[data-block-kind="link"]')).toHaveCount(1);
+
+    const previewBtn = editor(page).getByRole('button', { name: '미리보기', exact: true });
+    await previewBtn.scrollIntoViewIfNeeded();
+    await previewBtn.click();
+    await expect(editor(page).locator('[data-zoom]')).toBeVisible();
+    await expect(editor(page).locator('video')).toBeVisible();
+    await expect(editor(page).locator('a[data-block-kind="link"]')).toBeVisible();
+
+    const { fails, warns } = await checkLayout(page, { width });
+    expect(process.env.LAYOUT_STRICT === '1' ? [...fails, ...warns] : fails).toEqual([]);
+  });
+}

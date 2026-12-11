@@ -501,21 +501,23 @@ export default function HomeScreen() {
             <p>여기에 놓으면 메모로 저장돼요</p>
           </div>
         )}
-        <div id="captureToast" role="status" aria-live="polite" className={styles.toast}>{capture.toast}</div>
-        {/* 영역은 항상 DOM에 둔다(aria-live). 포커스를 빼앗지 않는다. */}
-        <div id="itemUndo" role="status" aria-live="polite" className={styles.undo}
-          onPointerEnter={() => setUndoHover(true)} onPointerLeave={() => setUndoHover(false)}
-          onFocus={() => setUndoFocus(true)}
-          onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setUndoFocus(false); }}>
-          {undo && (
-            <>
-              <span>{undo.note || '메모를 삭제했어요'}</span>
-              {!undo.note && (
-                <button id="itemUndoAction" type="button" className={styles.undoAction} disabled={undo.busy}
-                  onClick={() => void runUndo()}>실행 취소</button>
-              )}
-            </>
-          )}
+        <div className={styles.toastStack}>
+          {/* 영역은 항상 DOM에 둔다(aria-live). 포커스를 빼앗지 않는다. */}
+          <div id="itemUndo" role="status" aria-live="polite" className={styles.undo}
+            onPointerEnter={() => setUndoHover(true)} onPointerLeave={() => setUndoHover(false)}
+            onFocus={() => setUndoFocus(true)}
+            onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setUndoFocus(false); }}>
+            {undo && (
+              <>
+                <span>{undo.note || '메모를 삭제했어요'}</span>
+                {!undo.note && (
+                  <button id="itemUndoAction" type="button" className={styles.undoAction} disabled={undo.busy}
+                    onClick={() => void runUndo()}>실행 취소</button>
+                )}
+              </>
+            )}
+          </div>
+          <div id="captureToast" role="status" aria-live="polite" className={styles.toast}>{capture.toast}</div>
         </div>
         {sheet && <BookSheet open book={sheet.book} books={books}
           itemCount={sheet.book ? items.filter((item) => item.bookId === sheet.book?.id).length : 0}

@@ -408,8 +408,10 @@ export default function MemoEditor({
   const [linkValue, setLinkValue] = useState('');
   const [linkError, setLinkError] = useState('');
   const [viewer, setViewer] = useState<{ url: string; token: string } | null>(null);
+  const [toolbarScroll, setToolbarScroll] = useState({ left: false, right: false });
 
   const moreRef = useRef<HTMLButtonElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuOpenRef = useRef(false);
   const deletingRef = useRef(false);
@@ -519,9 +521,8 @@ export default function MemoEditor({
 
   // 첫 블록이 바뀌어 저장소가 자동 썸네일을 비웠으면, 새 첫 파일로 후처리를 다시 건다(D-M7).
   function rethumb(saved: Item) {
-    const previous = thumbRef.current;
     thumbRef.current = saved.thumbnailLocalUri;
-    if (!previous || saved.thumbnailLocalUri || saved.thumbnailSource !== 'procedural' || !onAttachmentsInserted) return;
+    if (saved.thumbnailLocalUri || saved.thumbnailSource !== 'procedural' || !onAttachmentsInserted) return;
     const owned = attachmentsRef.current.filter((at) => at.itemId === saved.id && at.deletedAt == null);
     const first = splitContentTokens(saved.content).tokens.map((token) => owned.find((at) => at.id === token)).find(Boolean);
     if (!first?.localUri) return;
@@ -982,6 +983,35 @@ export default function MemoEditor({
     setViewer({ url, token });
   }
 
+  function syncToolbarScroll() {
+    const el = toolbarRef.current;
+    if (!el) {
+      setToolbarScroll({ left: false, right: false });
+      return;
+    }
+    const left = el.scrollLeft > 1;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+    setToolbarScroll((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }
+
+  function scrollToolbar(dir: -1 | 1) {
+    toolbarRef.current?.scrollBy({ left: dir * 160, behavior: 'smooth' });
+  }
+
+  useLayoutEffect(() => {
+    if (linkOpen || unavailable) return;
+    const raf = requestAnimationFrame(syncToolbarScroll);
+    const el = toolbarRef.current;
+    window.addEventListener('resize', syncToolbarScroll);
+    const observer = typeof ResizeObserver !== 'undefined' && el ? new ResizeObserver(syncToolbarScroll) : null;
+    if (observer && el) observer.observe(el);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', syncToolbarScroll);
+      observer?.disconnect();
+    };
+  }, [linkOpen, unavailable, preview]);
+
   function closeViewer() {
     const token = viewer?.token;
     setViewer(null);
@@ -1232,58 +1262,83 @@ export default function MemoEditor({
                 <button type="button" className={styles.actionBtn} onClick={() => closeLinkBar(true)}>취소</button>
               </form>
             ) : (
-            <div id="editorToolbar" role="toolbar" aria-label="서식 도구" className={styles.toolbar}>
-              <button id="editorAttach" type="button" aria-label="첨부" className={styles.toolBtn}
-                disabled={preview || attaching} aria-disabled={committedId === null}
-                title={committedId === null ? '메모를 한 번 저장한 뒤 첨부할 수 있어요' : undefined}
-                onPointerDown={(event) => event.preventDefault()} onClick={openFilePicker}>
-                <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                  strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="m21 11-8.5 8.5a5 5 0 0 1-7-7l9-9a3.3 3.3 0 0 1 4.7 4.7l-9 9a1.7 1.7 0 0 1-2.4-2.4l8.2-8.2" />
-                </svg>
-              </button>
-              <input id="editorFile" ref={fileRef} type="file" multiple accept="image/*,video/*,audio/*" hidden
-                onChange={(event) => {
-                  const picked = Array.from(event.currentTarget.files ?? []);
-                  // 같은 파일을 다시 고를 수 있게 선택값을 비운다.
-                  event.currentTarget.value = '';
-                  void insertFiles(picked);
-                }} />
-              <button type="button" aria-label="굵게" className={styles.toolBtn} disabled={preview}
-                onPointerDown={(event) => event.preventDefault()} onClick={() => onFormat('bold')}>
-                <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M6 4h8a4 4 0 0 1 0 8H6zM6 12h9a4 4 0 0 1 0 8H6z" />
-                </svg>
-              </button>
-              <button type="button" aria-label="기울임" className={styles.toolBtn} disabled={preview}
-                onPointerDown={(event) => event.preventDefault()} onClick={() => onFormat('italic')}>
-                <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-                  <path d="M19 4h-9M14 20H5M15 4 9 20" />
-                </svg>
-              </button>
-              <button id="editorLink" type="button" aria-label="링크" className={styles.toolBtn} disabled={preview || attaching}
-                onPointerDown={(event) => event.preventDefault()} onClick={openLinkBar}>
-                <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                  strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
-                </svg>
-              </button>
-              <button type="button" aria-label="글머리 목록" className={styles.toolBtn} disabled={preview}
-                onPointerDown={(event) => event.preventDefault()} onClick={() => onFormat('ul')}>
-                <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-                  <path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" strokeLinecap="round" />
-                </svg>
-              </button>
-              <button type="button" aria-label="번호 목록" className={styles.toolBtn} disabled={preview}
-                onPointerDown={(event) => event.preventDefault()} onClick={() => onFormat('ol')}>
-                <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-                  <path d="M10 6h10M10 12h10M10 18h10M4 6h2v4M4 10h2M4 15h2l-2 3h2" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </button>
-              <button type="button" aria-label="미리보기" aria-pressed={preview} className={styles.toolBtn}
-                onClick={() => setPreview((v) => !v)}>
-                {preview ? '편집' : '미리보기'}
-              </button>
+            <div className={styles.toolbarWrap}>
+              <div id="editorToolbar" ref={toolbarRef} role="toolbar" aria-label="서식 도구"
+                className={`${styles.toolbar} ${styles.toolbarScroll}`} onScroll={syncToolbarScroll}>
+                <button id="editorAttach" type="button" aria-label="첨부" className={styles.toolBtn}
+                  disabled={preview || attaching} aria-disabled={committedId === null}
+                  title={committedId === null ? '메모를 한 번 저장한 뒤 첨부할 수 있어요' : undefined}
+                  onPointerDown={(event) => event.preventDefault()} onClick={openFilePicker}>
+                  <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m21 11-8.5 8.5a5 5 0 0 1-7-7l9-9a3.3 3.3 0 0 1 4.7 4.7l-9 9a1.7 1.7 0 0 1-2.4-2.4l8.2-8.2" />
+                  </svg>
+                </button>
+                <input id="editorFile" ref={fileRef} type="file" multiple accept="image/*,video/*,audio/*" hidden
+                  onChange={(event) => {
+                    const picked = Array.from(event.currentTarget.files ?? []);
+                    // 같은 파일을 다시 고를 수 있게 선택값을 비운다.
+                    event.currentTarget.value = '';
+                    void insertFiles(picked);
+                  }} />
+                <button type="button" aria-label="굵게" className={styles.toolBtn} disabled={preview}
+                  onPointerDown={(event) => event.preventDefault()} onClick={() => onFormat('bold')}>
+                  <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M6 4h8a4 4 0 0 1 0 8H6zM6 12h9a4 4 0 0 1 0 8H6z" />
+                  </svg>
+                </button>
+                <button type="button" aria-label="기울임" className={styles.toolBtn} disabled={preview}
+                  onPointerDown={(event) => event.preventDefault()} onClick={() => onFormat('italic')}>
+                  <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
+                    <path d="M19 4h-9M14 20H5M15 4 9 20" />
+                  </svg>
+                </button>
+                <button id="editorLink" type="button" aria-label="링크" className={styles.toolBtn} disabled={preview || attaching}
+                  onPointerDown={(event) => event.preventDefault()} onClick={openLinkBar}>
+                  <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
+                  </svg>
+                </button>
+                <button type="button" aria-label="글머리 목록" className={styles.toolBtn} disabled={preview}
+                  onPointerDown={(event) => event.preventDefault()} onClick={() => onFormat('ul')}>
+                  <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
+                    <path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" strokeLinecap="round" />
+                  </svg>
+                </button>
+                <button type="button" aria-label="번호 목록" className={styles.toolBtn} disabled={preview}
+                  onPointerDown={(event) => event.preventDefault()} onClick={() => onFormat('ol')}>
+                  <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
+                    <path d="M10 6h10M10 12h10M10 18h10M4 6h2v4M4 10h2M4 15h2l-2 3h2" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </button>
+                <button type="button" aria-label="미리보기" aria-pressed={preview} className={styles.toolBtn}
+                  onClick={() => setPreview((v) => !v)}>
+                  {preview ? '편집' : '미리보기'}
+                </button>
+              </div>
+              {toolbarScroll.left && (
+                <button type="button" aria-label="도구 바 왼쪽으로 스크롤"
+                  className={`${styles.toolbarNav} ${styles.toolbarNavLeft}`}
+                  onPointerDown={(event) => event.preventDefault()}
+                  onClick={() => scrollToolbar(-1)}>
+                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m15 18-6-6 6-6" />
+                  </svg>
+                </button>
+              )}
+              {toolbarScroll.right && (
+                <button type="button" aria-label="도구 바 오른쪽으로 스크롤"
+                  className={`${styles.toolbarNav} ${styles.toolbarNavRight}`}
+                  onPointerDown={(event) => event.preventDefault()}
+                  onClick={() => scrollToolbar(1)}>
+                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m9 18 6-6-6-6" />
+                  </svg>
+                </button>
+              )}
             </div>
             )}
             {viewer && <MediaViewer url={viewer.url} onClose={closeViewer} />}

@@ -239,3 +239,45 @@ for (const width of [320, ...WIDTHS]) {
     });
   }
 }
+
+for (const [width, colorScheme] of [...[320, ...WIDTHS].map((w) => [w, 'light']), [390, 'dark']]) {
+  test(`E-43 삭제 스낵바·토스트 비중첩 배치 ${width}px ${colorScheme}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme });
+    await start(page);
+    await save(page, '남길 메모');
+    await page.locator('#quickFile').setInputFiles({
+      name: 'bad.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('not-media'),
+    });
+    await expect(page.locator('#captureToast')).not.toBeEmpty();
+
+    await rows(page).first().getByRole('button').click();
+    await expect(page.locator('#memoEditor')).toBeVisible();
+    await page.locator('#editorMore').click();
+    await page.locator('#editorDelete').click();
+    await expect(page.locator('#memoEditor')).toBeHidden();
+
+    const undo = page.locator('#itemUndo');
+    const undoAction = page.locator('#itemUndoAction');
+    const toast = page.locator('#captureToast');
+    await expect(undoAction).toBeVisible();
+    await expect(toast).toBeVisible();
+
+    const actionBox = await undoAction.boundingBox();
+    expect(Math.min(actionBox.width, actionBox.height)).toBeGreaterThanOrEqual(44);
+    const undoBox = await undo.boundingBox();
+    const toastBox = await toast.boundingBox();
+    const overlaps = !(
+      undoBox.x + undoBox.width <= toastBox.x + 0.5 ||
+      toastBox.x + toastBox.width <= undoBox.x + 0.5 ||
+      undoBox.y + undoBox.height <= toastBox.y + 0.5 ||
+      toastBox.y + toastBox.height <= undoBox.y + 0.5
+    );
+    expect(overlaps).toBe(false);
+
+    const { fails, warns } = await checkLayout(page, { width });
+    expect(process.env.LAYOUT_STRICT === '1' ? [...fails, ...warns] : fails).toEqual([]);
+  });
+}
