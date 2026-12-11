@@ -1,8 +1,8 @@
 import { type JSX, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
-  type Attachment, type Book, type EditorPatch, type Item, LIMITS, normalizeTag, normalizeTags, notes, NotesError,
-  QUICK_FILE_LIMIT, suggestTags,
+  type Attachment, type Book, type EditorPatch, type Item, isValidLinkUrl, LIMITS, type LinkMeta, normalizeTag, normalizeTags,
+  notes, NotesError, QUICK_FILE_LIMIT, suggestTags,
 } from '@/data/notes';
 import { checkFile } from '@/data/capture';
 import { fileMessage } from '@/features/capture/useCapture.web';
@@ -14,6 +14,8 @@ const styles = rawStyles as Record<string, string>;
 const AUTO_SAVE_MS = 500;
 const DAYS = ['일', '월', '화', '수', '목', '금', '토'] as const;
 const LIMIT_NOTICE = '첨부는 10개까지예요.';
+const LINK_PREFIX = 'link:';
+const LINK_HINT = 'http 또는 https 주소를 넣어 주세요';
 
 type FormatKind = 'bold' | 'italic' | 'ul' | 'ol';
 
@@ -49,7 +51,8 @@ function isSafeHttpUrl(url: string | null): url is string {
 function splitContentTokens(content: string): { texts: string[]; tokens: string[] } {
   const texts: string[] = [];
   const tokens: string[] = [];
-  const regex = /!\[\[([^\]]*)\]\]/g;
+  // 링크 카드(`link:<url>`)는 `]]` 까지 읽어 저장소 extractBlocks 와 같은 경계로 나눈다.
+  const regex = /!\[\[(link:.*?|[^\]]*)\]\]/g;
   let last = 0;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(content)) !== null) {
@@ -104,36 +107,88 @@ function renderInlineMarkdown(line: string, keyPrefix: string): ReactNode[] {
   return nodes;
 }
 
-function MarkdownPreview({ content }: { content: string }) {
-  const cleaned = content.replace(/!\[\[[^\]]*\]\]/g, '').replace(/\r\n?/g, '\n');
-  const lines = cleaned.split('\n');
+function MarkdownPreview({ texts, renderBlock }: { texts: readonly string[]; renderBlock(index: number): ReactNode }) {
   const blocks: ReactNode[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    if (/^- /.test(lines[i])) {
-      const items: ReactNode[] = [];
-      while (i < lines.length && /^- /.test(lines[i])) {
-        items.push(<li key={`ul-${i}`}>{renderInlineMarkdown(lines[i].slice(2), `ul-${i}`)}</li>);
-        i++;
+  const lastIndex = texts.length - 1;
+  texts.forEach((segment, s) => {
+    // 글 조각과 블록 사이의 줄바꿈은 블록 경계이므로 빈 줄로 그리지 않는다(D-V5).
+    let seg = segment.replace(/\r\n?/g, '\n');
+    if (s > 0 && seg.startsWith('\n')) seg = seg.slice(1);
+    if (s < lastIndex && seg.endsWith('\n')) seg = seg.slice(0, -1);
+    if (seg !== '' || texts.length === 1) {
+      const lines = seg.split('\n');
+      let i = 0;
+      while (i < lines.length) {
+        const key = `${s}-${i}`;
+        if (/^- /.test(lines[i])) {
+          const items: ReactNode[] = [];
+          while (i < lines.length && /^- /.test(lines[i])) {
+            items.push(<li key={`ul-${s}-${i}`}>{renderInlineMarkdown(lines[i].slice(2), `ul-${s}-${i}`)}</li>);
+            i++;
+          }
+          blocks.push(<ul key={`ulg-${s}-${i}`}>{items}</ul>);
+        } else if (/^\d+\. /.test(lines[i])) {
+          const items: ReactNode[] = [];
+          while (i < lines.length && /^\d+\. /.test(lines[i])) {
+            items.push(<li key={`ol-${s}-${i}`}>{renderInlineMarkdown(lines[i].replace(/^\d+\. /, ''), `ol-${s}-${i}`)}</li>);
+            i++;
+          }
+          blocks.push(<ol key={`olg-${s}-${i}`}>{items}</ol>);
+        } else {
+          blocks.push(<p key={`p-${key}`}>{lines[i] ? renderInlineMarkdown(lines[i], `p-${key}`) : '\u00A0'}</p>);
+          i++;
+        }
       }
-      blocks.push(<ul key={`ulg-${i}`}>{items}</ul>);
-    } else if (/^\d+\. /.test(lines[i])) {
-      const items: ReactNode[] = [];
-      while (i < lines.length && /^\d+\. /.test(lines[i])) {
-        items.push(<li key={`ol-${i}`}>{renderInlineMarkdown(lines[i].replace(/^\d+\. /, ''), `ol-${i}`)}</li>);
-        i++;
-      }
-      blocks.push(<ol key={`olg-${i}`}>{items}</ol>);
-    } else {
-      blocks.push(<p key={`p-${i}`}>{lines[i] ? renderInlineMarkdown(lines[i], `p-${i}`) : '\u00A0'}</p>);
-      i++;
     }
-  }
+    const block = s < lastIndex ? renderBlock(s) : null;
+    if (block) blocks.push(<div key={`blk-${s}`}>{block}</div>);
+  });
   return <div className={styles.preview} aria-label="미리보기">{blocks}</div>;
 }
 
-function MediaBlock({ tokenId, attachment, actions }: { tokenId: string; attachment: Attachment | null; actions: ReactNode }) {
+function formatDuration(ms: number | null): string {
+  if (ms == null || ms < 0) return '';
+  const total = Math.round(ms / 1000);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+function LinkCard({ token, url, title, actions }: { token: string; url: string; title: string | null; actions: ReactNode }) {
+  const safe = isValidLinkUrl(url);
+  let domain = url;
+  if (safe) {
+    try {
+      domain = new URL(url).hostname.replace(/^www\./, '');
+    } catch {
+      domain = url;
+    }
+  }
+  return (
+    <div className={`${styles.mediaBlock} ${styles.linkBlock}`} data-token-id={token}>
+      {actions}
+      {safe ? (
+        <a className={styles.linkCard} data-block-kind="link" href={url} target="_blank" rel="noopener noreferrer">
+          {title && <span className={styles.linkCardTitle}>{title}</span>}
+          <span className={styles.linkCardDomain}>{domain}</span>
+          <span className={styles.linkCardUrl}>{url}</span>
+        </a>
+      ) : (
+        <p className={styles.mediaMissing}>사용할 수 없는 링크예요</p>
+      )}
+    </div>
+  );
+}
+
+function FileBlock({ tokenId, attachment, title, actions, onZoom }: {
+  tokenId: string;
+  attachment: Attachment | null;
+  title: string;
+  actions: ReactNode;
+  onZoom(url: string, token: string): void;
+}) {
   const url = useFileUrl(attachment?.localUri ?? null);
+  // 실패는 그 객체 URL에 대해서만 기억한다(파일이 바뀌면 다시 시도).
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const failed = url !== null && failedUrl === url;
   if (!attachment) {
     return (
       <div className={styles.mediaBlock} data-token-id={tokenId}>
@@ -142,18 +197,84 @@ function MediaBlock({ tokenId, attachment, actions }: { tokenId: string; attachm
       </div>
     );
   }
+  const ratio = attachment.width && attachment.height ? attachment.width / attachment.height : undefined;
+  const fail = () => setFailedUrl(url);
+  let body: ReactNode;
+  if (!url) {
+    body = <p className={styles.mediaMissing}>파일을 불러오는 중…</p>;
+  } else if (failed) {
+    // D-V4: 평상시에는 원본 링크를 두지 않고 재생·표시에 실패했을 때만 보인다.
+    body = (
+      <>
+        <p className={styles.mediaMissing}>이 기기에서 재생할 수 없어요</p>
+        <a className={styles.mediaLink} href={url} target="_blank" rel="noopener noreferrer">원본 파일 열기</a>
+      </>
+    );
+  } else if (attachment.kind === 'image') {
+    body = (
+      <button type="button" data-zoom className={styles.mediaZoom} aria-label="이미지 크게 보기"
+        onClick={() => onZoom(url, tokenId)}>
+        <img className={styles.mediaImg} src={url} alt="첨부 이미지" onError={fail} />
+      </button>
+    );
+  } else if (attachment.kind === 'video') {
+    body = (
+      <video className={styles.mediaVideo} style={ratio ? { aspectRatio: String(ratio) } : undefined}
+        src={url} controls preload="metadata" playsInline aria-label="첨부 영상" onError={fail} />
+    );
+  } else {
+    const length = formatDuration(attachment.durationMs);
+    body = (
+      <>
+        <p className={styles.audioLabel}><span>{title.trim() || '음악'}</span>{length && <span>{length}</span>}</p>
+        <audio className={styles.mediaAudio} src={url} controls preload="metadata" aria-label="첨부 음악" onError={fail} />
+      </>
+    );
+  }
   return (
     <div className={styles.mediaBlock} data-token-id={tokenId}>
       {actions}
-      {attachment.kind === 'image' && url && <img className={styles.mediaImg} src={url} alt="첨부 이미지" />}
-      {url ? (
-        <a className={styles.mediaLink} href={url} target="_blank" rel="noopener noreferrer">
-          원본 파일 열기 ({attachment.kind})
-        </a>
-      ) : (
-        <p className={styles.mediaMissing}>파일을 불러오는 중…</p>
-      )}
+      {body}
     </div>
+  );
+}
+
+function MediaBlock({ tokenId, attachment, title, linkTitle, actions, onZoom }: {
+  tokenId: string;
+  attachment: Attachment | null;
+  title: string;
+  linkTitle: string | null;
+  actions: ReactNode;
+  onZoom(url: string, token: string): void;
+}) {
+  if (tokenId.startsWith(LINK_PREFIX)) {
+    return <LinkCard token={tokenId} url={tokenId.slice(LINK_PREFIX.length)} title={linkTitle} actions={actions} />;
+  }
+  return <FileBlock tokenId={tokenId} attachment={attachment} title={title} actions={actions} onZoom={onZoom} />;
+}
+
+/** 이미지 크게 보기(D-V3): 에디터 dialog 안에 중첩한 modal. Esc는 이 창만 닫는다. */
+function MediaViewer({ url, onClose }: { url: string; onClose(): void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    return () => { if (dialog?.open) dialog.close(); };
+  }, []);
+  return (
+    <dialog id="mediaViewer" ref={ref} className={styles.viewer} aria-label="이미지 보기" onClose={onClose}
+      // React는 cancel을 트리 위로 올려 보내므로, 보기 창의 Esc가 에디터 닫기로 번지지 않게 막는다(D-V3).
+      onCancel={(event) => event.stopPropagation()}
+      onClick={(event) => { if (event.target === event.currentTarget) ref.current?.close(); }}>
+      <button id="mediaViewerClose" type="button" aria-label="닫기" className={styles.viewerClose}
+        onClick={() => ref.current?.close()}>
+        <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="1.75" strokeLinecap="round">
+          <path d="M6 6l12 12M18 6 6 18" />
+        </svg>
+      </button>
+      <img className={styles.viewerImg} src={url} alt="첨부 이미지 크게 보기" />
+    </dialog>
   );
 }
 
@@ -227,6 +348,7 @@ function errorMessage(error: unknown): { message: string; conflict?: boolean; mi
       if (error.message === 'too_many_tags') return { message: `태그는 최대 ${LIMITS.tagCount}개까지 붙일 수 있어요.` };
       if (error.message === 'attachment_token_invalid') return { message: '첨부 참조를 변경할 수 없어요.' };
       if (error.message === 'too_many_attachments') return { message: LIMIT_NOTICE };
+      if (error.message === 'link_invalid') return { message: LINK_HINT };
     }
   }
   return { message: '저장하지 못했어요. 다시 시도하거나 편집을 폐기할 수 있어요.' };
@@ -259,6 +381,7 @@ export default function MemoEditor({
   const [committedId, setCommittedId] = useState<string | null>(() => initialItem?.id ?? null);
   const [createdAt] = useState(() => initialItem?.createdAt ?? Date.now());
   const [sourceUrl, setSourceUrl] = useState(() => initialItem?.sourceUrl ?? null);
+  const [linkMeta, setLinkMeta] = useState<LinkMeta | null>(() => initialItem?.linkMeta ?? null);
 
   const [draft, setDraft] = useState<EditorDraft>(() => ({
     title: initialItem?.title ?? '',
@@ -281,6 +404,10 @@ export default function MemoEditor({
   // 뺀 블록의 자리표시. ordinal은 뺀 블록의 순번이며, 그 번호의 글 조각 바로 뒤에 보인다(에디터를 닫을 때까지 유지).
   const [removed, setRemoved] = useState<{ token: string; ordinal: number }[]>([]);
   const [blockMenu, setBlockMenu] = useState<string | null>(null);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkValue, setLinkValue] = useState('');
+  const [linkError, setLinkError] = useState('');
+  const [viewer, setViewer] = useState<{ url: string; token: string } | null>(null);
 
   const moreRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -289,6 +416,8 @@ export default function MemoEditor({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const blockMenuIdRef = useRef<string | null>(null);
+  const linkOpenRef = useRef(false);
+  const linkInputRef = useRef<HTMLInputElement>(null);
   const attachingRef = useRef(false);
   const insertAtRef = useRef(0);
   const focusedOnceRef = useRef(false);
@@ -378,6 +507,7 @@ export default function MemoEditor({
     draftRef.current = next;
     setDraft(next);
     setSourceUrl(saved.sourceUrl);
+    setLinkMeta(saved.linkMeta);
     rethumb(saved);
     savedRevisionRef.current = targetRev;
     setStatusText('저장됨');
@@ -520,6 +650,23 @@ export default function MemoEditor({
     };
   }, []);
 
+  // D-V2: 한 번에 하나만 재생한다. 미디어 이벤트는 버블링하지 않으므로 캡처 단계에서 받는다.
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return undefined;
+    function onPlay(event: Event) {
+      dialog?.querySelectorAll<HTMLMediaElement>('video, audio').forEach((media) => {
+        if (media !== event.target) media.pause();
+      });
+    }
+    dialog.addEventListener('play', onPlay, true);
+    return () => dialog.removeEventListener('play', onPlay, true);
+  }, []);
+
+  useEffect(() => {
+    if (linkOpen) linkInputRef.current?.focus();
+  }, [linkOpen]);
+
   function closeMenu(restoreFocus: boolean) {
     menuOpenRef.current = false;
     setMenuOpen(false);
@@ -576,17 +723,65 @@ export default function MemoEditor({
     dialogRef.current?.querySelector<HTMLElement>(selector)?.focus();
   });
 
-  function openFilePicker() {
-    if (preview || attachingRef.current || committedIdRef.current === null) return;
+  /** 마지막으로 포커스가 있던 본문 조각의 커서 위치(전체 본문 기준). 포커스가 없었으면 본문 끝(D-M2). */
+  function currentInsertOffset(): number {
     const parts = splitContentTokens(draftRef.current.content);
     const area = activeBodyRef.current?.isConnected ? activeBodyRef.current : null;
     const seg = Math.min(activeSegmentRef.current, parts.texts.length - 1);
     let offset = 0;
     for (let i = 0; i < seg; i++) offset += parts.texts[i].length + parts.tokens[i].length + 5;
-    insertAtRef.current = focusedOnceRef.current && area
+    return focusedOnceRef.current && area
       ? offset + Math.min(area.selectionStart ?? parts.texts[seg].length, parts.texts[seg].length)
       : draftRef.current.content.length;
+  }
+
+  function openFilePicker() {
+    if (preview || attachingRef.current || committedIdRef.current === null) return;
+    insertAtRef.current = currentInsertOffset();
     fileRef.current?.click();
+  }
+
+  function openLinkBar() {
+    if (preview || attachingRef.current) return;
+    linkOpenRef.current = true;
+    setLinkValue('');
+    setLinkError('');
+    setNotice('');
+    setLinkOpen(true);
+  }
+
+  function closeLinkBar(restoreFocus: boolean) {
+    linkOpenRef.current = false;
+    setLinkOpen(false);
+    setLinkError('');
+    if (restoreFocus) pendingFocusRef.current = '#editorLink';
+  }
+
+  // D-L2: 마지막 커서 위치에 링크 카드 토큰을 넣고 기존 자동 저장 흐름으로 저장한다.
+  function submitLink() {
+    const raw = linkValue.trim();
+    let href = '';
+    try {
+      href = new URL(raw).href.replace(/\[/g, '%5B').replace(/\]/g, '%5D');
+    } catch {
+      href = '';
+    }
+    if (!raw || !isValidLinkUrl(href)) {
+      setLinkError(LINK_HINT);
+      return;
+    }
+    if (tokens.length >= QUICK_FILE_LIMIT) {
+      setLinkError(LIMIT_NOTICE);
+      return;
+    }
+    const content = draftRef.current.content;
+    const at = Math.min(Math.max(0, currentInsertOffset()), content.length);
+    const before = content.slice(0, at);
+    const after = content.slice(at);
+    const inserted = `${before}${before && !before.endsWith('\n') ? '\n' : ''}![[${LINK_PREFIX}${href}]]`
+      + `${after && !after.startsWith('\n') ? '\n' : ''}${after}`;
+    closeLinkBar(true);
+    updateDraft({ ...draftRef.current, content: inserted });
   }
 
   async function insertFiles(files: File[]) {
@@ -630,6 +825,7 @@ export default function MemoEditor({
         draftRef.current = { ...draftRef.current, content: item.content };
         setDraft(draftRef.current);
         setSourceUrl(item.sourceUrl);
+        setLinkMeta(item.linkMeta);
         thumbRef.current = item.thumbnailLocalUri;
         setStatusText('저장됨');
         onAttachmentsInserted?.(item.id, good, created);
@@ -710,6 +906,7 @@ export default function MemoEditor({
         failedRevisionRef.current = -1;
         setDraft(next);
         setSourceUrl(latest.sourceUrl);
+        setLinkMeta(latest.linkMeta);
         setSaveError('');
         setConflict(false);
         setCanDiscard(false);
@@ -777,6 +974,21 @@ export default function MemoEditor({
     updateDraft({ ...draftRef.current, content: joinContentTokens(texts, nextTokens) });
   }
 
+  function linkTitleFor(token: string): string | null {
+    return sourceUrl !== null && token === `${LINK_PREFIX}${sourceUrl}` ? linkMeta?.title ?? null : null;
+  }
+
+  function openViewer(url: string, token: string) {
+    setViewer({ url, token });
+  }
+
+  function closeViewer() {
+    const token = viewer?.token;
+    setViewer(null);
+    // 닫히면 포커스가 그 이미지 버튼으로 돌아간다(D-V3).
+    if (token) pendingFocusRef.current = `[data-token-id="${CSS.escape(token)}"] [data-zoom]`;
+  }
+
   function onFormat(kind: FormatKind) {
     const target = activeBodyRef.current;
     const segIdx = activeSegmentRef.current;
@@ -818,6 +1030,7 @@ export default function MemoEditor({
         event.preventDefault();
         // 메뉴의 Esc는 에디터 닫기보다 먼저 처리한다.
         if (blockMenuIdRef.current) closeBlockMenu(true);
+        else if (linkOpenRef.current) closeLinkBar(true);
         else if (menuOpenRef.current) closeMenu(true);
         else void requestClose();
       }}>
@@ -886,7 +1099,7 @@ export default function MemoEditor({
                 onCompositionEnd={() => { composingRef.current = false; scheduleSave(); }}
                 onChange={(event) => updateDraft({ ...draftRef.current, title: event.target.value })} />
 
-              {isSafeHttpUrl(sourceUrl) && (
+              {isSafeHttpUrl(sourceUrl) && !tokens.includes(`${LINK_PREFIX}${sourceUrl}`) && (
                 <a className={styles.mediaLink} href={sourceUrl} target="_blank" rel="noopener noreferrer"
                   data-align-group="editor-paper:left,right">
                   {sourceUrl}
@@ -895,7 +1108,10 @@ export default function MemoEditor({
 
               {preview ? (
                 <div data-align-group="editor-paper:left,right">
-                  <MarkdownPreview content={draft.content} />
+                  <MarkdownPreview texts={texts} renderBlock={(index) => (
+                    <MediaBlock tokenId={tokens[index]} attachment={ownedAttachments.get(tokens[index]) ?? null}
+                      title={draft.title} linkTitle={linkTitleFor(tokens[index])} actions={null} onZoom={openViewer} />
+                  )} />
                 </div>
               ) : (
                 <>
@@ -925,6 +1141,7 @@ export default function MemoEditor({
                       ))}
                       {index < tokens.length && (
                         <MediaBlock tokenId={tokens[index]} attachment={ownedAttachments.get(tokens[index]) ?? null}
+                          title={draft.title} linkTitle={linkTitleFor(tokens[index])} onZoom={openViewer}
                           actions={(
                             <BlockActions open={blockMenu === tokens[index]} first={index === 0}
                               last={index === tokens.length - 1} busy={attaching}
@@ -980,6 +1197,7 @@ export default function MemoEditor({
             </div>
 
             <p id="editorNotice" role="status" className={styles.notice}>{notice}</p>
+            {linkError && <p id="editorLinkError" role="alert" className={styles.notice}>{linkError}</p>}
 
             <div id="editorError" role="alert" className={styles.errorBox}>
               {deleteFailed && (
@@ -1003,6 +1221,17 @@ export default function MemoEditor({
               )}
             </div>
 
+            {linkOpen ? (
+              <form id="editorLinkBar" aria-label="링크 추가" noValidate className={styles.toolbar}
+                onSubmit={(event) => { event.preventDefault(); submitLink(); }}>
+                <input id="editorLinkInput" ref={linkInputRef} type="url" aria-label="링크 주소" className={styles.linkInput}
+                  placeholder="https://" value={linkValue}
+                  aria-describedby={linkError ? 'editorLinkError' : undefined}
+                  onChange={(event) => { setLinkValue(event.target.value); setLinkError(''); }} />
+                <button type="submit" className={styles.actionBtn}>추가</button>
+                <button type="button" className={styles.actionBtn} onClick={() => closeLinkBar(true)}>취소</button>
+              </form>
+            ) : (
             <div id="editorToolbar" role="toolbar" aria-label="서식 도구" className={styles.toolbar}>
               <button id="editorAttach" type="button" aria-label="첨부" className={styles.toolBtn}
                 disabled={preview || attaching} aria-disabled={committedId === null}
@@ -1032,6 +1261,13 @@ export default function MemoEditor({
                   <path d="M19 4h-9M14 20H5M15 4 9 20" />
                 </svg>
               </button>
+              <button id="editorLink" type="button" aria-label="링크" className={styles.toolBtn} disabled={preview || attaching}
+                onPointerDown={(event) => event.preventDefault()} onClick={openLinkBar}>
+                <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
+                </svg>
+              </button>
               <button type="button" aria-label="글머리 목록" className={styles.toolBtn} disabled={preview}
                 onPointerDown={(event) => event.preventDefault()} onClick={() => onFormat('ul')}>
                 <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
@@ -1049,6 +1285,8 @@ export default function MemoEditor({
                 {preview ? '편집' : '미리보기'}
               </button>
             </div>
+            )}
+            {viewer && <MediaViewer url={viewer.url} onClose={closeViewer} />}
           </>
         )}
       </div>

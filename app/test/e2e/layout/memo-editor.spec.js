@@ -392,7 +392,9 @@ test('E-24 키보드 진입·서식·태그 필터·노트 이동·첨부/URL·�
   await fileBtn.click();
   await expect(editor(page)).toBeVisible();
   await expect(page.locator('[data-token-id]')).toHaveCount(1);
-  await expect(page.getByRole('link', { name: /원본 파일 열기/ })).toBeVisible();
+  // WP-2C-3 D-V4: 평상시에는 원본 링크 없이 이미지를 크게 볼 수 있는 버튼만 보인다.
+  await expect(page.getByRole('button', { name: '이미지 크게 보기' })).toBeVisible();
+  await expect(page.getByRole('link', { name: /원본 파일 열기/ })).toHaveCount(0);
   await page.locator('#editorBody').fill('사진 설명');
   await page.locator('#editorBack').click();
   await expect(editor(page)).toBeHidden();
