@@ -1106,6 +1106,17 @@ describe('WP-2C-2 S-02 파일 첨부 편집', () => {
     expect(locked.item.type).toBe('text');
   });
 
+  it('U-45b 링크 카드가 첫 블록이면 뒤에 파일을 넣어도 유형·sourceUrl이 카드를 따른다', async () => {
+    const a = book('a');
+    const content = '![[link:https://youtu.be/abc]]\n글';
+    const fx = mkDb({ books: [a], meta: { defaultBookId: 'a' },
+      items: [memo('m', 'a', { content, type: 'video', sourceUrl: 'https://youtu.be/abc' })] });
+    await fx.repo.init();
+    const out = await fx.repo.insertAttachments('m', { baseContent: content, at: content.length, files: [png('a.png')] });
+    expect(out.item.type).toBe('video');
+    expect(out.item.sourceUrl).toBe('https://youtu.be/abc');
+  });
+
   it('U-46 상한 초과·기준 본문 불일치·쿼터 실패는 쓰기 0이다', async () => {
     const a = book('a');
     const ids = Array.from({ length: 9 }, (_, i) => `p${i}`);

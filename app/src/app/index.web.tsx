@@ -196,7 +196,10 @@ export default function HomeScreen() {
     const timer = setTimeout(closeUndo, undoRemaining.current);
     return () => {
       clearTimeout(timer);
-      undoRemaining.current = Math.max(0, undoRemaining.current - (Date.now() - startedAt));
+      // 새 삭제가 이미 이 스낵바를 대체했다면(undoSeq 가 앞서 있음) 새로 채운 5초를 깎지 않는다.
+      if (undoSeq.current === undoKey) {
+        undoRemaining.current = Math.max(0, undoRemaining.current - (Date.now() - startedAt));
+      }
     };
   }, [undoKey, undoTicking, closeUndo]);
   const undoNote = undo?.note;

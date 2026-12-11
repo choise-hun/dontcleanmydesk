@@ -823,11 +823,12 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
           const after = current.content.slice(point);
           const content = `${before}${before && !before.endsWith('\n') ? '\n' : ''}${block}`
             + `${after && !after.startsWith('\n') ? '\n' : ''}${after}`;
-          const firstBefore = firstBlockAttachment(current.content, got.attachments, id);
-          const firstAfter = firstBlockAttachment(content, [...got.attachments, ...created], id);
+          // 링크 카드도 첫 블록으로 센다(updateEditorItem 과 같은 기준). 카드가 앞에 있으면 유형은 그대로다.
+          const firstBefore = firstBlock(current.content, got.attachments, id);
+          const firstAfter = firstBlock(content, [...got.attachments, ...created], id);
           let next: Item = { ...current, content, updatedAt: now };
-          if (firstAfter && firstAfter.id !== firstBefore?.id) {
-            if (!current.typeLocked) next = { ...next, type: firstAfter.kind };
+          if (!sameBlock(firstBefore, firstAfter)) {
+            if (firstAfter?.kind === 'file' && !current.typeLocked) next = { ...next, type: firstAfter.attachment.kind };
             next = resetAutoThumbnail(next);
           }
           return { write: { items: [next], attachments: created, files: stored }, result: next };

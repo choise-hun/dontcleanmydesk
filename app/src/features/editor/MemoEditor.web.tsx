@@ -402,8 +402,8 @@ export default function MemoEditor({
   const [attaching, setAttaching] = useState(false);
   const [notice, setNotice] = useState('');
   // 뺀 블록의 자리표시. ordinal은 뺀 블록의 순번이며, 그 번호의 글 조각 바로 뒤에 보인다(에디터를 닫을 때까지 유지).
-  const [removed, setRemoved] = useState<{ token: string; ordinal: number }[]>([]);
-  const [blockMenu, setBlockMenu] = useState<string | null>(null);
+  const [removed, setRemoved] = useState<{ token: string; ordinal: number; offset: number; trimmed: boolean }[]>([]);
+  const [blockMenu, setBlockMenu] = useState<number | null>(null);
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkValue, setLinkValue] = useState('');
   const [linkError, setLinkError] = useState('');
@@ -417,7 +417,7 @@ export default function MemoEditor({
   const deletingRef = useRef(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const blockMenuIdRef = useRef<string | null>(null);
+  const blockMenuIdRef = useRef<number | null>(null);
   const linkOpenRef = useRef(false);
   const linkInputRef = useRef<HTMLInputElement>(null);
   const attachingRef = useRef(false);
@@ -689,16 +689,17 @@ export default function MemoEditor({
   }, [menuOpen]);
 
   function closeBlockMenu(restoreFocus: boolean) {
-    const token = blockMenuIdRef.current;
+    const index = blockMenuIdRef.current;
     blockMenuIdRef.current = null;
     setBlockMenu(null);
-    if (restoreFocus && token) {
-      dialogRef.current?.querySelector<HTMLElement>(`[data-token-id="${CSS.escape(token)}"] [data-block-more]`)?.focus();
+    // 같은 주소의 카드가 둘일 수 있어 토큰이 아닌 블록 순번으로 버튼을 찾는다.
+    if (restoreFocus && index !== null) {
+      dialogRef.current?.querySelectorAll<HTMLElement>('[data-block-more]')[index]?.focus();
     }
   }
 
-  function toggleBlockMenu(token: string) {
-    const next = blockMenuIdRef.current === token ? null : token;
+  function toggleBlockMenu(index: number) {
+    const next = blockMenuIdRef.current === index ? null : index;
     blockMenuIdRef.current = next;
     setBlockMenu(next);
   }
@@ -938,17 +939,18 @@ export default function MemoEditor({
     const nextTexts = texts.slice();
     const nextTokens = tokens.slice();
     // 빈 줄이 두 겹이 되지 않게 앞 조각이 줄바꿈으로 끝나면 뒤 조각의 첫 줄바꿈을 하나 덜어 낸다.
-    const tail = texts[index].endsWith('\n') && texts[index + 1].startsWith('\n') ? texts[index + 1].slice(1) : texts[index + 1];
+    const trimmed = texts[index].endsWith('\n') && texts[index + 1].startsWith('\n');
+    const tail = trimmed ? texts[index + 1].slice(1) : texts[index + 1];
     nextTexts.splice(index, 2, texts[index] + tail);
     nextTokens.splice(index, 1);
     closeBlockMenu(false);
     setNotice('');
-    setRemoved((rows) => [...rows, { token, ordinal: index }]);
+    setRemoved((rows) => [...rows, { token, ordinal: index, offset: texts[index].length, trimmed }]);
     pendingFocusRef.current = `[data-removed-token="${CSS.escape(token)}"]`;
     updateDraft({ ...draftRef.current, content: joinContentTokens(nextTexts, nextTokens) });
   }
 
-  function restoreBlock(token: string, ordinal: number) {
+  function restoreBlock(token: string, ordinal: number, offset: number, trimmed: boolean) {
     if (tokens.length >= QUICK_FILE_LIMIT) {
       // 그사이 빈 칸을 다른 첨부가 채웠다. 자리표시는 그대로 두고 안내만 한다(D-M6).
       setNotice('첨부는 10개까지예요. 다른 첨부를 뺀 뒤 되돌려 주세요.');
@@ -958,7 +960,10 @@ export default function MemoEditor({
     const nextTexts = texts.slice();
     const nextTokens = tokens.slice();
     nextTokens.splice(at, 0, token);
-    nextTexts.splice(at + 1, 0, '');
+    // 합쳐진 글을 뺀 자리에서 다시 둘로 가른다(앞뒤 글 사이 원래 위치 유지).
+    const merged = texts[at] ?? '';
+    const cut = Math.min(offset, merged.length);
+    nextTexts.splice(at, 1, merged.slice(0, cut), `${trimmed ? '\n' : ''}${merged.slice(cut)}`);
     setNotice('');
     setRemoved((rows) => rows.filter((row) => row.token !== token));
     pendingFocusRef.current = `[data-token-id="${CSS.escape(token)}"] [data-block-more]`;
@@ -1059,7 +1064,7 @@ export default function MemoEditor({
       onCancel={(event) => {
         event.preventDefault();
         // 메뉴의 Esc는 에디터 닫기보다 먼저 처리한다.
-        if (blockMenuIdRef.current) closeBlockMenu(true);
+        if (blockMenuIdRef.current !== null) closeBlockMenu(true);
         else if (linkOpenRef.current) closeLinkBar(true);
         else if (menuOpenRef.current) closeMenu(true);
         else void requestClose();
@@ -1166,17 +1171,17 @@ export default function MemoEditor({
                         <div key={row.token} className={styles.removedSlot}>
                           <span>첨부를 뺐어요</span>
                           <button type="button" data-removed-token={row.token} className={styles.actionBtn}
-                            onClick={() => restoreBlock(row.token, row.ordinal)}>되돌리기</button>
+                            onClick={() => restoreBlock(row.token, row.ordinal, row.offset, row.trimmed)}>되돌리기</button>
                         </div>
                       ))}
                       {index < tokens.length && (
                         <MediaBlock tokenId={tokens[index]} attachment={ownedAttachments.get(tokens[index]) ?? null}
                           title={draft.title} linkTitle={linkTitleFor(tokens[index])} onZoom={openViewer}
                           actions={(
-                            <BlockActions open={blockMenu === tokens[index]} first={index === 0}
+                            <BlockActions open={blockMenu === index} first={index === 0}
                               last={index === tokens.length - 1} busy={attaching}
-                              onToggle={() => toggleBlockMenu(tokens[index])}
-                              onOpen={() => { blockMenuIdRef.current = tokens[index]; setBlockMenu(tokens[index]); }}
+                              onToggle={() => toggleBlockMenu(index)}
+                              onOpen={() => { blockMenuIdRef.current = index; setBlockMenu(index); }}
                               onClose={() => closeBlockMenu(false)}
                               onMove={(delta) => moveBlock(index, delta)}
                               onRemove={() => removeBlock(index)} />
