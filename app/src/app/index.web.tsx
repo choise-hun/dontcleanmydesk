@@ -17,6 +17,12 @@ import rawStyles from '@/features/home/home.module.css';
 import { useFileUrl } from '@/platform/media.web';
 
 const styles = rawStyles as Record<string, string>;
+const UNDO_MS = 5000;
+const UNDO_FAIL_MS = 2000;
+// 정리는 페이지 로드당 1회다. 홈이 다시 마운트돼도 되풀이하지 않는다(WP-2C-1).
+let purgeStarted = false;
+
+interface UndoState { key: number; itemId: string; revision: number; busy: boolean; note: string }
 
 function MemoThumb({ item, alignment }: { item: Item; alignment: string }) {
   const { pattern, glyph } = proceduralFace(item);
@@ -134,6 +140,11 @@ export default function HomeScreen() {
   const draftsRef = useRef(drafts);
   const draftSeq = useRef(0);
   const notifyRef = useRef<(message: string) => void>(() => undefined);
+  const [undo, setUndo] = useState<UndoState | null>(null);
+  const [undoHover, setUndoHover] = useState(false);
+  const [undoFocus, setUndoFocus] = useState(false);
+  const undoSeq = useRef(0);
+  const undoRemaining = useRef(UNDO_MS);
   useLayoutEffect(() => { draftsRef.current = drafts; }, [drafts]);
   const addDraftFiles = useCallback((files: File[]) => {
     const accepted: File[] = [];
@@ -159,6 +170,58 @@ export default function HomeScreen() {
   useLayoutEffect(() => { notifyRef.current = capture.notify; }, [capture.notify]);
 
   useEffect(initialize, []);
+  // 30일 지난 삭제분 정리. 첫 화면을 막지 않도록 다음 이벤트 루프로 미루고, 실패는 다음 실행에서 다시 시도한다.
+  useEffect(() => {
+    if (status !== 'ready' || purgeStarted) return;
+    purgeStarted = true;
+    setTimeout(() => {
+      notes.purgeExpired().catch((error: unknown) => {
+        // 사용자에게 보일 필요가 없는 백그라운드 정리다. 원인만 남긴다.
+        console.warn('purge_failed', error instanceof NotesError ? error.code : 'unknown');
+      });
+    }, 0);
+  }, [status]);
+
+  const closeUndo = useCallback(() => {
+    setUndo(null);
+    setUndoHover(false);
+    setUndoFocus(false);
+  }, []);
+  // 5초 타이머. 포인터가 위에 있거나 포커스가 안에 있으면 멈추고, 벗어나면 남은 시간부터 다시 센다(WCAG 2.2.1).
+  const undoKey = undo?.key;
+  const undoTicking = undo !== null && !undo.busy && !undo.note && !undoHover && !undoFocus;
+  useEffect(() => {
+    if (undoKey === undefined || !undoTicking) return undefined;
+    const startedAt = Date.now();
+    const timer = setTimeout(closeUndo, undoRemaining.current);
+    return () => {
+      clearTimeout(timer);
+      undoRemaining.current = Math.max(0, undoRemaining.current - (Date.now() - startedAt));
+    };
+  }, [undoKey, undoTicking, closeUndo]);
+  const undoNote = undo?.note;
+  useEffect(() => {
+    if (!undoNote) return undefined;
+    const timer = setTimeout(closeUndo, UNDO_FAIL_MS);
+    return () => clearTimeout(timer);
+  }, [undoNote, closeUndo]);
+
+  async function runUndo() {
+    if (!undo || undo.busy) return;
+    const target = undo;
+    setUndo({ ...target, busy: true });
+    try {
+      await notes.restoreItem(target.itemId, target.revision);
+      // 그 사이 새 삭제가 이 스낵바를 대체했다면 건드리지 않는다.
+      setUndo((current) => current?.key === target.key ? null : current);
+      setUndoHover(false);
+      setUndoFocus(false);
+    } catch (error) {
+      const gone = error instanceof NotesError && error.code === 'book_unavailable';
+      setUndo((current) => current?.key === target.key
+        ? { ...target, busy: false, note: gone ? '노트가 삭제되어 되살릴 수 없어요' : '되살리지 못했어요' } : current);
+    }
+  }
   // D-S3: 공유 값을 초안에 옮긴 뒤 주소에서 지워 새로고침·뒤로가기로 다시 들어오지 않게 한다.
   useEffect(() => {
     if (!shared) return undefined;
@@ -439,6 +502,21 @@ export default function HomeScreen() {
           </div>
         )}
         <div id="captureToast" role="status" aria-live="polite" className={styles.toast}>{capture.toast}</div>
+        {/* 영역은 항상 DOM에 둔다(aria-live). 포커스를 빼앗지 않는다. */}
+        <div id="itemUndo" role="status" aria-live="polite" className={styles.undo}
+          onPointerEnter={() => setUndoHover(true)} onPointerLeave={() => setUndoHover(false)}
+          onFocus={() => setUndoFocus(true)}
+          onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setUndoFocus(false); }}>
+          {undo && (
+            <>
+              <span>{undo.note || '메모를 삭제했어요'}</span>
+              {!undo.note && (
+                <button id="itemUndoAction" type="button" className={styles.undoAction} disabled={undo.busy}
+                  onClick={() => void runUndo()}>실행 취소</button>
+              )}
+            </>
+          )}
+        </div>
         {sheet && <BookSheet open book={sheet.book} books={books}
           itemCount={sheet.book ? items.filter((item) => item.bookId === sheet.book?.id).length : 0}
           onClose={({ deletedId }) => {
@@ -449,6 +527,12 @@ export default function HomeScreen() {
         {editor && <MemoEditor key={editor.sessionId} sessionId={editor.sessionId} itemId={editor.itemId}
           initialBookId={editor.bookId} initialContent={editor.initialContent}
           books={books} items={items} attachments={attachments}
+          onDeleted={(itemId, revision) => {
+            // 새 삭제가 이전 삭제의 실행 취소 기회를 대신한다(한 번에 하나).
+            undoRemaining.current = UNDO_MS;
+            undoSeq.current += 1;
+            setUndo({ key: undoSeq.current, itemId, revision, busy: false, note: '' });
+          }}
           onCommittedInitialDraft={(committed) => {
             setDraft((current) => current === committed ? '' : current);
           }}

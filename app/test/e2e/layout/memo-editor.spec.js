@@ -483,3 +483,165 @@ test('E-25b 홈 초기 JS gzip <= 500KB 및 Skia·matter-js 미포함', async ({
   const homeGzipBytes = scripts.reduce((total, { code }) => total + gzipSync(code).length, 0);
   expect(homeGzipBytes).toBeLessThanOrEqual(500_000);
 });
+
+// ---- WP-2C-1 메모 삭제·실행 취소·30일 정리 (E-39~E-42) ----
+// 시계는 install 뒤 자연히 흐르므로, 삭제 직후 pauseAt으로 멈추고 runFor로 5초 경계를 제어한다.
+const undoBar = (page) => page.locator('#itemUndo');
+
+async function openRow(page, index) {
+  await rows(page).nth(index).getByRole('button').click();
+  await expect(editor(page)).toBeVisible();
+}
+
+async function deleteOpened(page) {
+  await page.locator('#editorMore').click();
+  await page.locator('#editorDelete').click();
+  await expect(editor(page)).toBeHidden();
+}
+
+// 시각을 읽은 뒤 시계가 더 흐르면 pauseAt이 과거로 판정되므로, 여유를 늘려 가며 다시 시도한다.
+async function freezeClock(page) {
+  for (let margin = 25; ; margin *= 4) {
+    const now = await page.evaluate(() => Date.now());
+    try {
+      await page.clock.pauseAt(now + margin);
+      return;
+    } catch (error) {
+      if (!/past/.test(String(error.message)) || margin > 400) throw error;
+    }
+  }
+}
+
+async function dbRows(page, store) {
+  return page.evaluate((name) => new Promise((resolve, reject) => {
+    const open = indexedDB.open('collage-notes');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const req = db.transaction(name).objectStore(name).getAll();
+      req.onsuccess = () => { db.close(); resolve(req.result); };
+      req.onerror = () => { db.close(); reject(req.error); };
+    };
+  }), store);
+}
+
+test('E-39 ⋯ → 삭제 → 스낵바, 5초 안에 실행 취소하면 원래 자리로 돌아오고 새로고침 뒤에도 유지된다', async ({ page }) => {
+  await page.clock.install();
+  await start(page);
+  await saveQuick(page, '먼저 쓴 메모');
+  await saveQuick(page, '지울 메모');
+  await expect(rows(page)).toHaveCount(2);
+  // 시계 해상도로 createdAt이 같을 수 있어 글자가 아니라 행 ID로 원래 자리를 비교한다.
+  const ids = await rows(page).evaluateAll((list) => list.map((li) => li.getAttribute('data-item-id')));
+  await openRow(page, 0);
+  await deleteOpened(page);
+  await expect(rows(page)).toHaveCount(1);
+  await expect(undoBar(page)).toContainText('메모를 삭제했어요');
+  await expect(quickInput(page)).toBeFocused();
+  await freezeClock(page);
+  // 정지까지의 지연(수십 ms)이 있으므로 경계 직전은 4,000ms로 잡는다. 5,000ms 경계는 E-40이 확인한다.
+  await page.clock.runFor(4000);
+  await page.locator('#itemUndoAction').click();
+  await expect(rows(page)).toHaveCount(2);
+  await expect(rows(page).first()).toHaveAttribute('data-item-id', ids[0]);
+  await expect(undoBar(page)).toBeEmpty();
+  await page.clock.resume();
+  await page.reload();
+  await expect(rows(page)).toHaveCount(2);
+  expect(await rows(page).evaluateAll((list) => list.map((li) => li.getAttribute('data-item-id')))).toEqual(ids);
+});
+
+test('E-40 5,000ms에 스낵바가 사라지고 새로고침 뒤에도 없다, 포인터가 위에 있으면 남고, 연속 삭제는 마지막 것만 되살린다', async ({ page }) => {
+  await page.clock.install();
+  await start(page);
+  await saveQuick(page, '가');
+  await saveQuick(page, '나');
+  await saveQuick(page, '다');
+  await saveQuick(page, '라');
+  await openRow(page, 0);
+  await deleteOpened(page);
+  await freezeClock(page);
+  await page.clock.runFor(5000);
+  await expect(undoBar(page)).toBeEmpty();
+  await page.clock.resume();
+  await page.reload();
+  await expect(rows(page)).toHaveCount(3);
+
+  await openRow(page, 0);
+  await deleteOpened(page);
+  await freezeClock(page);
+  await page.locator('#itemUndo').hover();
+  await page.clock.runFor(20000);
+  await expect(page.locator('#itemUndoAction')).toBeVisible();
+  await page.mouse.move(5, 5);
+  await page.clock.runFor(5000);
+  await expect(undoBar(page)).toBeEmpty();
+  await page.clock.resume();
+
+  await openRow(page, 0);
+  await deleteOpened(page);
+  await openRow(page, 0);
+  await deleteOpened(page);
+  await expect(rows(page)).toHaveCount(0);
+  await page.locator('#itemUndoAction').click();
+  await expect(rows(page)).toHaveCount(1);
+  const dead = (await dbRows(page, 'items')).filter((row) => row.deletedAt != null);
+  expect(dead).toHaveLength(3);
+});
+
+test('E-41 저장 전 새 메모는 삭제 비활성, 입력 직후 삭제해도 마지막 입력까지 되살아나고, 메뉴 키보드가 동작한다', async ({ page }) => {
+  await page.clock.install();
+  await start(page);
+  await quickInput(page).fill('초안');
+  await page.locator('#quickExpand').click();
+  // 새 메모: 저장 전에는 비활성
+  const more = page.locator('#editorMore');
+  await more.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#editorMenu')).toBeVisible();
+  await expect(page.locator('#editorDelete')).toHaveAttribute('aria-disabled', 'true');
+  // Esc는 메뉴만 닫고 에디터는 유지, 포커스는 ⋯로 돌아간다
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#editorMenu')).toBeHidden();
+  await expect(editor(page)).toBeVisible();
+  await expect(more).toBeFocused();
+  await page.locator('#editorBack').click();
+  await expect(rows(page)).toHaveCount(1);
+
+  await openRow(page, 0);
+  await page.locator('#editorBody').fill('마지막 입력까지');
+  await deleteOpened(page);
+  await expect(rows(page)).toHaveCount(0);
+  await freezeClock(page);
+  await page.locator('#itemUndoAction').click();
+  await expect(rows(page)).toHaveCount(1);
+  const [row] = await dbRows(page, 'items');
+  expect(row).toMatchObject({ content: '마지막 입력까지', deletedAt: null });
+});
+
+test('E-42 30일 지난 삭제 행은 새로고침 때 사라지고 29일짜리는 남는다', async ({ page }) => {
+  await start(page);
+  await saveQuick(page, '살아 있는 메모');
+  const [live] = await dbRows(page, 'items');
+  const DAY = 24 * 60 * 60 * 1000;
+  const now = await page.evaluate(() => Date.now());
+  await page.evaluate(({ rowsToPut }) => new Promise((resolve, reject) => {
+    const open = indexedDB.open('collage-notes');
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('items', 'readwrite');
+      for (const row of rowsToPut) tx.objectStore('items').put(row);
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+  }), {
+    rowsToPut: [
+      { ...live, id: 'expired-31d', deletedAt: now - 31 * DAY },
+      { ...live, id: 'recent-29d', deletedAt: now - 29 * DAY },
+    ],
+  });
+  await page.reload();
+  await expect(rows(page)).toHaveCount(1);
+  await expect.poll(async () => (await dbRows(page, 'items')).map((row) => row.id).sort())
+    .toEqual([live.id, 'recent-29d'].sort());
+});

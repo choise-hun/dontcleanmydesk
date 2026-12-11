@@ -2,9 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   bookRecentAt, CONTENT_COLORS, contentColor, createNotesRepo, displayTitle, formatMemoDate,
-  normalizeBookInput, normalizeTags, NotesError, pickCoverPreset, rankTags, shelfBooks, suggestTags,
+  normalizeBookInput, normalizeTags, NotesError, pickCoverPreset, rankTags, RETENTION_MS, shelfBooks, suggestTags, uuidv7,
 } from './notes';
-import type { Book, LocalDb, StoredFile, TxGot, TxRead, TxWrite } from './notes';
+import type { Attachment, Book, Item, LocalDb, StoredFile, TxGot, TxRead, TxWrite } from './notes';
 
 const NOW = new Date(2026, 10, 30, 12).getTime();
 const deps = { now: () => NOW, random: (bytes: Uint8Array) => bytes.fill(0x55) };
@@ -35,17 +35,18 @@ function memoryDb(seed: Partial<TxGot> = {}, seedFiles: StoredFile[] = []) {
         items: data.items.filter(({ id }) => read.items === 'all' || read.items?.includes(id)),
         attachments: data.attachments.filter(({ id }) => read.attachments === 'all' || read.attachments?.includes(id)),
         meta: Object.fromEntries(Object.entries(data.meta).filter(([key]) => read.meta?.includes(key))),
+        ...(read.fileKeys ? { fileKeys: [...files.keys()] } : {}),
       });
       const { write, result } = decide(got);
-      if (failWrite && (write.items?.length || write.books?.length || write.files?.length)) {
+      if (failWrite && (write.items?.length || write.books?.length || write.files?.length || write.deleteFiles?.length)) {
         const error = failWrite;
         failWrite = null;
         throw new NotesError('quota', undefined, error);
       }
       data = {
-        books: put(data.books, write.books),
-        items: put(data.items, write.items),
-        attachments: put(data.attachments, write.attachments),
+        books: put(data.books, write.books).filter(({ id }) => !write.deleteRows?.books?.includes(id)),
+        items: put(data.items, write.items).filter(({ id }) => !write.deleteRows?.items?.includes(id)),
+        attachments: put(data.attachments, write.attachments).filter(({ id }) => !write.deleteRows?.attachments?.includes(id)),
         meta: { ...data.meta, ...structuredClone(write.meta) },
       };
       if (write.files?.length) files = new Map([...files, ...write.files.map((file) => [file.key, file] as const)]);
@@ -919,5 +920,142 @@ describe('WP-2B-3 book cover', () => {
     await repo.init();
     expect(repo.getSnapshot().books[0]).toEqual(a);
     expect(repo.getSnapshot().books[0].coverLocalUri).toBeNull();
+  });
+});
+
+const DAY = 24 * 60 * 60 * 1000;
+
+function memo(id: string, bookId: string, overrides: Partial<Item> = {}): Item {
+  return {
+    id, bookId, type: 'text', typeLocked: false, title: null, content: id, sourceUrl: null, linkMeta: null,
+    thumbnailLocalUri: null, thumbnailRemoteKey: null, thumbnailSource: 'procedural', tags: [], color: '#c8a88b',
+    lastSeenAt: null, seenCount: 0, embedding: null, createdAt: NOW, updatedAt: NOW, deletedAt: null, ...overrides,
+  };
+}
+
+function attach(id: string, itemId: string, overrides: Partial<Attachment> = {}): Attachment {
+  return {
+    id, itemId, kind: 'image', mimeType: 'image/png', localUri: `idb-file:${id}`, remoteKey: null, bytes: 1,
+    width: null, height: null, durationMs: null, uploadState: 'local', createdAt: NOW, updatedAt: NOW, deletedAt: null,
+    ...overrides,
+  };
+}
+
+/** now 기준 age 만큼 전에 만든 것처럼 보이는 files 키(UUID v7). */
+function keyAged(age: number): string {
+  return uuidv7(NOW - age, (bytes) => bytes.fill(0x11));
+}
+
+function stored(key: string): StoredFile {
+  return { key, blob: new Blob(['x']), mimeType: 'image/png', bytes: 1, createdAt: NOW };
+}
+
+describe('WP-2C-1 메모 삭제·복구·정리', () => {
+  it('U-41 restoreItem은 같은 리비전의 메모·같은 시각 첨부만 되살리고 나머지는 쓰기 0이다', async () => {
+    const a = book('a');
+    const other = attach('x', 'other');
+    const fx = memoryDb({
+      books: [a], meta: { defaultBookId: 'a' },
+      items: [memo('m1', 'a', { createdAt: NOW - 2 }), memo('m2', 'a', { createdAt: NOW - 1 }), memo('other', 'a')],
+      attachments: [attach('p', 'm1'), attach('q', 'm1', { deletedAt: NOW - 5 }), other],
+    });
+    const { repo } = fx;
+    await repo.init();
+    const { revision } = await repo.deleteItem('m1');
+    expect(revision).toBe(NOW);
+    expect(repo.getSnapshot().items.map((row) => row.id)).toEqual(['other', 'm2']);
+    expect(repo.getSnapshot().attachments.map((row) => row.id)).toEqual(['x']);
+    expect(fx.read().attachments.find((row) => row.id === 'x')?.deletedAt).toBeNull();
+
+    // 다른 리비전은 거부하고 아무것도 쓰지 않는다.
+    const before = fx.read();
+    await expect(repo.restoreItem('m1', revision + 1)).rejects.toMatchObject({ code: 'invalid', message: 'item_unavailable' });
+    expect(fx.read()).toEqual(before);
+
+    const back = await repo.restoreItem('m1', revision);
+    expect(back.deletedAt).toBeNull();
+    // 원래 자리(createdAt 내림차순)로 돌아오고, 따로 지워 둔 첨부 q는 그대로 지워져 있다.
+    expect(repo.getSnapshot().items.map((row) => row.id)).toEqual(['other', 'm2', 'm1']);
+    expect(repo.getSnapshot().attachments.map((row) => row.id).sort()).toEqual(['p', 'x']);
+    expect(fx.read().attachments.find((row) => row.id === 'q')?.deletedAt).toBe(NOW - 5);
+
+    // 이미 되살렸거나 행이 없으면 거부한다.
+    await expect(repo.restoreItem('m1', revision)).rejects.toMatchObject({ message: 'item_unavailable' });
+    await expect(repo.restoreItem('nope', revision)).rejects.toMatchObject({ message: 'item_unavailable' });
+    await expect(repo.deleteItem('nope')).rejects.toMatchObject({ message: 'item_unavailable' });
+  });
+
+  it('U-41b 노트가 비활성이면 book_unavailable, 노트 연쇄 삭제 리비전과 어긋나면 item_unavailable', async () => {
+    const a = book('a');
+    const b = book('b', { isDefault: false });
+    const fx = memoryDb({ books: [a, b], meta: { defaultBookId: 'a' }, items: [memo('m', 'b'), memo('c', 'b')] });
+    const { repo } = fx;
+    await repo.init();
+    const { revision } = await repo.deleteItem('m');
+    // c는 노트와 함께 지워진다(노트 삭제 시각 = NOW). m은 revision(NOW)이 같아 노트만 비활성이면 book_unavailable이다.
+    await repo.deleteBook('b', 'delete');
+    const before = fx.read();
+    await expect(repo.restoreItem('m', revision)).rejects.toMatchObject({ code: 'book_unavailable' });
+    expect(fx.read()).toEqual(before);
+    // 노트 연쇄로 지워진 메모는 다른 시각의 리비전으로는 되살릴 수 없다.
+    await expect(repo.restoreItem('c', revision - 1)).rejects.toMatchObject({ message: 'item_unavailable' });
+  });
+
+  it('U-42 정리 경계: now-30일+1은 남고 now-30일은 행·첨부·blob이 지워진다', async () => {
+    const a = book('a');
+    const oldKey = keyAged(40 * DAY);
+    const keptKey = keyAged(45 * DAY);
+    const fx = memoryDb({
+      books: [a, book('gone', { isDefault: false, deletedAt: NOW - RETENTION_MS, coverLocalUri: `idb-file:cover:gone:${oldKey}` }),
+        book('stay', { isDefault: false, deletedAt: NOW - RETENTION_MS + 1 })],
+      meta: { defaultBookId: 'a' },
+      items: [
+        memo('edge', 'a', { deletedAt: NOW - RETENTION_MS, thumbnailLocalUri: `idb-file:${oldKey}` }),
+        memo('fresh', 'a', { deletedAt: NOW - RETENTION_MS + 1, thumbnailLocalUri: `idb-file:${keptKey}` }),
+        memo('live', 'a'),
+      ],
+      attachments: [attach('a-edge', 'edge', { deletedAt: NOW - RETENTION_MS }), attach('a-fresh', 'fresh', { deletedAt: NOW - RETENTION_MS + 1 })],
+    }, [stored(oldKey), stored(keptKey), stored('a-edge'), stored('a-fresh')]);
+    // a-edge·a-fresh는 UUID가 아니라 시각을 읽을 수 없어 참조가 끊겨도 지우지 않는다(U-43과 같은 규칙).
+    await fx.repo.init();
+    const counts = await fx.repo.purgeExpired();
+    expect(counts).toEqual({ items: 1, attachments: 1, books: 1, files: 1 });
+    expect(fx.read().items.map((row) => row.id).sort()).toEqual(['fresh', 'live']);
+    expect(fx.read().attachments.map((row) => row.id)).toEqual(['a-fresh']);
+    expect(fx.read().books.map((row) => row.id).sort()).toEqual(['a', 'stay']);
+    // 지워진 표지·썸네일 키만 사라지고, 30일 안의 삭제 행이 가리키는 blob은 남는다.
+    expect([...fx.files().keys()].sort()).toEqual([keptKey, 'a-edge', 'a-fresh'].sort());
+  });
+
+  it('U-43 무참조 blob은 생성 30일부터 지우고 읽을 수 없는 키·참조된 키는 남기며 실패하면 전부 남는다', async () => {
+    const a = book('a');
+    const day29 = keyAged(29 * DAY);
+    const day30 = keyAged(30 * DAY);
+    const used = keyAged(90 * DAY);
+    const fx = memoryDb({
+      books: [a], meta: { defaultBookId: 'a' },
+      items: [memo('live', 'a', { thumbnailLocalUri: `idb-file:${used}` })],
+    }, [stored(day29), stored(day30), stored(used), stored('not-a-uuid'), stored('cover:a:garbage')]);
+    await fx.repo.init();
+    fx.failNextWrite();
+    await expect(fx.repo.purgeExpired()).rejects.toMatchObject({ code: 'quota' });
+    expect(fx.files().size).toBe(5);
+    expect(await fx.repo.purgeExpired()).toEqual({ items: 0, attachments: 0, books: 0, files: 1 });
+    expect([...fx.files().keys()].sort()).toEqual([day29, used, 'not-a-uuid', 'cover:a:garbage'].sort());
+  });
+
+  it('U-44 삭제 뒤 늦은 updateEditorItem·applyMedia는 쓰기 0이고 snapshot에서 되살아나지 않는다', async () => {
+    const a = book('a');
+    const fx = memoryDb({
+      books: [a], meta: { defaultBookId: 'a' }, items: [memo('m', 'a', { content: '![[p]]' })], attachments: [attach('p', 'm')],
+    });
+    await fx.repo.init();
+    await fx.repo.deleteItem('m');
+    const before = fx.read();
+    await expect(fx.repo.updateEditorItem('m', { base: { content: '![[p]]' }, patch: { title: '늦은 저장' } }))
+      .rejects.toMatchObject({ message: 'item_unavailable' });
+    expect(await fx.repo.applyMedia('m', 'p', { width: 1, height: 1, durationMs: null, thumbnail: null })).toBe(false);
+    expect(fx.read()).toEqual(before);
+    expect(fx.repo.getSnapshot().items).toEqual([]);
   });
 });

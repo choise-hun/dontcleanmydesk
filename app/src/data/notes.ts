@@ -98,6 +98,8 @@ export type CoverPresetId = typeof COVER_PRESET_IDS[number];
 export interface BookInput { name: string; period?: string | null; coverPreset?: string | null; coverImage?: Blob | null }
 export interface QuickItemInput { content: string; files: readonly (Blob & { name?: string })[]; bookId?: string }
 export const QUICK_FILE_LIMIT = 10;
+export const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+export interface PurgeCounts { items: number; attachments: number; books: number; files: number }
 export type BookDeleteMode = 'move' | 'delete';
 export interface EditorCreateInput { title: string | null; content: string; bookId?: string; tags?: readonly string[] }
 export interface EditorPatch { title?: string | null; content?: string; tags?: string[]; bookId?: string }
@@ -116,15 +118,26 @@ export interface TxRead {
   items?: 'all' | string[];
   attachments?: 'all' | string[];
   meta?: string[];
+  /** files store의 키 목록만 읽는다(blob 값은 읽지 않는다). 30일 정리 전용. */
+  fileKeys?: boolean;
 }
-export interface TxGot { books: Book[]; items: Item[]; attachments: Attachment[]; meta: Record<string, unknown> }
+export interface TxGot {
+  books: Book[];
+  items: Item[];
+  attachments: Attachment[];
+  meta: Record<string, unknown>;
+  fileKeys?: string[];
+}
+export interface RowDeletes { books?: string[]; items?: string[]; attachments?: string[] }
 export interface TxWrite {
   books?: Book[];
   items?: Item[];
   attachments?: Attachment[];
   files?: StoredFile[];
-  /** files store 키 물리 삭제. 표지 교체·제거 때만 쓴다(D-B5). */
+  /** files store 키 물리 삭제. 표지 교체·제거와 30일 정리에서만 쓴다(D-B5, WP-2C-1). */
   deleteFiles?: string[];
+  /** 행 물리 삭제. 30일 정리에서만 쓴다(WP-2C-1). */
+  deleteRows?: RowDeletes;
   meta?: Record<string, unknown>;
 }
 export interface LocalDb {
@@ -154,6 +167,10 @@ export interface NotesRepo {
   createBook(input: BookInput): Promise<Book>;
   updateBook(id: string, input: BookInput): Promise<Book>;
   deleteBook(id: string, mode: BookDeleteMode): Promise<{ moved: number; deleted: number }>;
+  /** 메모와 소유 첨부를 소프트 삭제한다. revision은 이번 삭제의 deletedAt이며 restoreItem에 그대로 넘긴다. */
+  deleteItem(id: string): Promise<{ item: Item; revision: number }>;
+  restoreItem(id: string, revision: number): Promise<Item>;
+  purgeExpired(): Promise<PurgeCounts>;
   addFileItem(file: Blob & { name?: string }, bookId?: string): Promise<{ item: Item; attachment: Attachment }>;
   addQuickItem(input: QuickItemInput): Promise<{ item: Item; attachments: Attachment[] }>;
   applyMedia(itemId: string, attachmentId: string, info: MediaInfo): Promise<boolean>;
@@ -360,6 +377,49 @@ export function shelfBooks(books: readonly Book[], items: readonly Item[]): Book
   const timestamp = (book: Book) => Math.max(book.updatedAt, recent.get(book.id) ?? -Infinity);
   return books.filter((book) => book.deletedAt == null)
     .sort((a, b) => timestamp(b) - timestamp(a) || byId(b, a));
+}
+
+const UUID_V7 = /^([0-9a-f]{8})-([0-9a-f]{4})-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** files 키에서 생성 시각(ms)을 읽는다. 표지 키(`cover:<bookId>:<uuid>`)는 마지막 `:` 뒤를 읽는다. 읽을 수 없으면 null. */
+export function fileKeyTime(key: string): number | null {
+  const match = UUID_V7.exec(key.slice(key.lastIndexOf(':') + 1));
+  return match ? parseInt(match[1] + match[2], 16) : null;
+}
+
+function fileKeyOf(uri: string | null): string | null {
+  return uri?.startsWith(FILE_URI_PREFIX) ? uri.slice(FILE_URI_PREFIX.length) : null;
+}
+
+/** 30일 정리 판정. 시계를 주입받는 순수 함수다(불변식 8). 경계는 `>=`이다. */
+export function decidePurge(
+  got: Pick<TxGot, 'books' | 'items' | 'attachments'> & { fileKeys?: string[] }, now: number,
+): { rows: Required<RowDeletes>; files: string[]; counts: PurgeCounts } {
+  const expired = (row: { deletedAt: number | null }) => row.deletedAt != null && now - row.deletedAt >= RETENTION_MS;
+  const books = got.books.filter((book) => expired(book) && !book.isDefault);
+  const items = got.items.filter(expired);
+  const goneItems = new Set(items.map((item) => item.id));
+  const attachments = got.attachments.filter((at) => expired(at) || goneItems.has(at.itemId));
+  const goneBooks = new Set(books.map((book) => book.id));
+  const goneAttachments = new Set(attachments.map((at) => at.id));
+  const referenced = new Set<string>();
+  const keep = (uri: string | null) => {
+    const key = fileKeyOf(uri);
+    if (key) referenced.add(key);
+  };
+  for (const book of got.books) if (!goneBooks.has(book.id)) keep(book.coverLocalUri);
+  for (const item of got.items) if (!goneItems.has(item.id)) keep(item.thumbnailLocalUri);
+  for (const at of got.attachments) if (!goneAttachments.has(at.id)) keep(at.localUri);
+  const files = (got.fileKeys ?? []).filter((key) => {
+    if (referenced.has(key)) return false;
+    const created = fileKeyTime(key);
+    return created !== null && now - created >= RETENTION_MS;
+  });
+  return {
+    rows: { books: books.map((b) => b.id), items: items.map((i) => i.id), attachments: attachments.map((a) => a.id) },
+    files,
+    counts: { items: items.length, attachments: attachments.length, books: books.length, files: files.length },
+  };
 }
 
 function decideDefault(got: TxGot, candidate: Book): { write: TxWrite; result: string } {
@@ -763,6 +823,60 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       snapshot = { ...snapshot, books: [updated, ...snapshot.books.filter((book) => book.id !== id)].sort(newestBook) };
       emit();
       return updated;
+    },
+    async deleteItem(id) {
+      await init();
+      const now = deps.now();
+      const { item, attachments } = await db.transact(['items', 'attachments'], { items: [id], attachments: 'all' },
+        (got) => {
+          const row = got.items[0];
+          if (!row || !active(row)) throw new NotesError('invalid', 'item_unavailable');
+          const gone: Item = { ...row, deletedAt: now, updatedAt: now };
+          // 소유한 활성 첨부만 같은 시각으로 지운다. blob은 30일 정리가 맡는다(복구 보호).
+          const owned = got.attachments.filter((at) => active(at) && at.itemId === id)
+            .map((at) => ({ ...at, deletedAt: now, updatedAt: now }));
+          return { write: { items: [gone], attachments: owned }, result: { item: gone, attachments: owned } };
+        });
+      snapshot = {
+        ...snapshot,
+        items: snapshot.items.filter((row) => row.id !== id),
+        attachments: snapshot.attachments.filter((at) => !attachments.some((gone) => gone.id === at.id)),
+      };
+      emit();
+      return { item, revision: now };
+    },
+    async restoreItem(id, revision) {
+      await init();
+      const now = deps.now();
+      const { item, attachments } = await db.transact(['books', 'items', 'attachments'],
+        { books: 'all', items: [id], attachments: 'all' }, (got) => {
+          const row = got.items[0];
+          // 영구 삭제됐거나, 이미 되살렸거나, 다른 삭제(노트 연쇄 등)의 리비전이면 되살리지 않는다.
+          if (!row || active(row) || row.deletedAt !== revision) throw new NotesError('invalid', 'item_unavailable');
+          const home = got.books.find((book) => book.id === row.bookId);
+          if (!home || !active(home)) throw new NotesError('book_unavailable');
+          const back: Item = { ...row, deletedAt: null, updatedAt: now };
+          const owned = got.attachments.filter((at) => at.itemId === id && at.deletedAt === revision)
+            .map((at) => ({ ...at, deletedAt: null, updatedAt: now }));
+          return { write: { items: [back], attachments: owned }, result: { item: back, attachments: owned } };
+        });
+      snapshot = {
+        ...snapshot,
+        items: [item, ...snapshot.items.filter((row) => row.id !== id)].sort(newestItem),
+        attachments: [...snapshot.attachments.filter((at) => !attachments.some((back) => back.id === at.id)), ...attachments],
+      };
+      emit();
+      return item;
+    },
+    async purgeExpired() {
+      await init();
+      const now = deps.now();
+      // 읽기·판정·삭제를 한 트랜잭션에 둔다. 하나라도 실패하면 아무것도 지우지 않는다.
+      return db.transact(['books', 'items', 'attachments', 'files'],
+        { books: 'all', items: 'all', attachments: 'all', fileKeys: true }, (got) => {
+          const { rows, files, counts } = decidePurge(got, now);
+          return { write: { deleteRows: rows, deleteFiles: files }, result: counts };
+        });
     },
     async deleteBook(id, mode) {
       await init();

@@ -37,6 +37,7 @@
 }
 
 .header {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -62,6 +63,51 @@
 
 .iconBtn:hover {
   background: var(--surface2);
+}
+
+.menu {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% - 4px);
+  right: 16px;
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: 0 2px 3px var(--shadow-contact), 0 8px 14px var(--shadow-direction);
+}
+
+.menuItem {
+  /* 홈의 전역 button 규칙(inline-grid·가운데 정렬)을 덮어쓴다. */
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menuItem:hover {
+  background: var(--surface2);
+}
+
+.menuItem[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
+}
+
+.menuHint {
+  padding: 0 16px 8px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .bookSelect {

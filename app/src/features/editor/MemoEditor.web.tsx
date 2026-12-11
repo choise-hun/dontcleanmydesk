@@ -179,6 +179,7 @@ function sameTagList(a: readonly string[], b: readonly string[]): boolean {
 
 export default function MemoEditor({
   sessionId, itemId, initialBookId, initialContent = '', books, items, attachments, onClose, onCommittedInitialDraft,
+  onDeleted,
 }: {
   sessionId: number;
   itemId: string | null;
@@ -189,6 +190,8 @@ export default function MemoEditor({
   attachments: readonly Attachment[];
   onClose(): void;
   onCommittedInitialDraft?(draft: string): void;
+  /** 삭제가 커밋된 뒤, 에디터가 닫히기 직전에 불린다. revision으로 실행 취소(restoreItem)한다. */
+  onDeleted?(itemId: string, revision: number): void;
 }): JSX.Element {
   const initialItem = useMemo(() => (itemId ? items.find((row) => row.id === itemId) ?? null : null), [itemId, items]);
   const [unavailable, setUnavailable] = useState(() => Boolean(itemId && !initialItem));
@@ -209,7 +212,14 @@ export default function MemoEditor({
   const [saveError, setSaveError] = useState('');
   const [conflict, setConflict] = useState(false);
   const [canDiscard, setCanDiscard] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteFailed, setDeleteFailed] = useState(false);
 
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuOpenRef = useRef(false);
+  const deletingRef = useRef(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const activeBodyRef = useRef<HTMLTextAreaElement | null>(null);
   const activeSegmentRef = useRef(0);
@@ -419,6 +429,50 @@ export default function MemoEditor({
     };
   }, []);
 
+  function closeMenu(restoreFocus: boolean) {
+    menuOpenRef.current = false;
+    setMenuOpen(false);
+    if (restoreFocus) moreRef.current?.focus();
+  }
+
+  // APG Menu Button: 열면 첫 항목으로 포커스, Esc·바깥 클릭으로 닫고 버튼으로 돌아간다.
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    function onOutside(event: MouseEvent) {
+      const target = event.target;
+      if (target instanceof Node && !menuRef.current?.contains(target) && !moreRef.current?.contains(target)) {
+        closeMenu(false);
+      }
+    }
+    document.addEventListener('click', onOutside);
+    return () => document.removeEventListener('click', onOutside);
+  }, [menuOpen]);
+
+  async function deleteMemo() {
+    const id = committedIdRef.current;
+    if (!id || deletingRef.current) return;
+    deletingRef.current = true;
+    setDeleting(true);
+    setDeleteFailed(false);
+    closeMenu(false);
+    clearTimer();
+    try {
+      // 삭제 의도가 우선이다. 마지막 변경 저장이 실패해도 삭제는 계속하고, 실행 취소는 마지막 저장본을 되살린다.
+      await flush(true);
+      const { revision } = await notes.deleteItem(id);
+      onDeleted?.(id, revision);
+      onClose();
+    } catch (cause) {
+      if (mountedSessionRef.current !== sessionId) return;
+      if (errorMessage(cause).missing) setUnavailable(true);
+      else setDeleteFailed(true);
+    } finally {
+      deletingRef.current = false;
+      setDeleting(false);
+    }
+  }
+
   async function requestClose() {
     clearTimer();
     if (unavailable) {
@@ -521,7 +575,12 @@ export default function MemoEditor({
 
   return (
     <dialog id="memoEditor" ref={dialogRef} className={styles.dialog} aria-label="메모 편집기"
-      onCancel={(event) => { event.preventDefault(); void requestClose(); }}>
+      onCancel={(event) => {
+        event.preventDefault();
+        // 메뉴의 Esc는 에디터 닫기보다 먼저 처리한다.
+        if (menuOpenRef.current) closeMenu(true);
+        else void requestClose();
+      }}>
       <div className={styles.shell}>
         <header className={styles.header} data-align-group="editor-head:center-y">
           <button id="editorBack" type="button" aria-label="뒤로" className={styles.iconBtn}
@@ -539,6 +598,36 @@ export default function MemoEditor({
             </select>
           )}
           <span id="editorStatus" role="status" aria-live="polite" className={styles.status}>{statusText}</span>
+          {!unavailable && (
+            <button id="editorMore" ref={moreRef} type="button" aria-label="더 보기" className={styles.iconBtn}
+              data-align-group="editor-head:center-y" aria-haspopup="menu" aria-expanded={menuOpen}
+              aria-controls="editorMenu"
+              onClick={() => { menuOpenRef.current = !menuOpen; setMenuOpen(!menuOpen); }}
+              onKeyDown={(event) => {
+                if (event.key !== 'ArrowDown' || menuOpen) return;
+                event.preventDefault();
+                menuOpenRef.current = true;
+                setMenuOpen(true);
+              }}>
+              <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="currentColor">
+                <circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" />
+              </svg>
+            </button>
+          )}
+          {menuOpen && (
+            <div id="editorMenu" ref={menuRef} role="menu" aria-label="메모 더 보기" className={styles.menu}
+              onKeyDown={(event) => { if (event.key === 'Tab') closeMenu(false); }}>
+              <button id="editorDelete" type="button" role="menuitem" className={styles.menuItem}
+                aria-disabled={committedId === null || deleting} aria-busy={deleting}
+                aria-describedby={committedId === null ? 'editorDeleteHint' : undefined}
+                onClick={() => { if (committedId !== null) void deleteMemo(); }}>
+                삭제
+              </button>
+              {committedId === null && (
+                <span id="editorDeleteHint" className={styles.menuHint}>저장된 메모만 삭제할 수 있어요</span>
+              )}
+            </div>
+          )}
         </header>
 
         {unavailable ? (
@@ -631,6 +720,12 @@ export default function MemoEditor({
             </div>
 
             <div id="editorError" role="alert" className={styles.errorBox}>
+              {deleteFailed && (
+                <>
+                  <span>삭제하지 못했어요. 다시 시도해 주세요.</span>
+                  <button type="button" className={styles.actionBtn} onClick={() => void deleteMemo()}>재시도</button>
+                </>
+              )}
               {saveError && (
                 <>
                   <span>{saveError}</span>

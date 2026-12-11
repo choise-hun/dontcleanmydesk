@@ -470,6 +470,49 @@
   padding: 0;
 }
 
+/* 삭제 실행 취소 스낵바: #captureToast 위에 쌓는다. 곡률 0, 바탕 --ink(D22와 같은 모양). */
+.undo {
+  position: fixed;
+  z-index: 11;
+  bottom: 72px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(100% - 32px, 448px);
+  padding: 0 4px 0 16px;
+  transform: translateX(-50%);
+  background: var(--ink);
+  color: var(--accent-ink);
+  font-size: 14px;
+}
+
+.undo:empty {
+  padding: 0;
+}
+
+.root .undoAction {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--accent-ink);
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.root .undoAction:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.root .undo :is(button):focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: -2px;
+}
+
 .memoText {
   flex: 1;
   min-width: 0;
