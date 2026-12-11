@@ -4,7 +4,7 @@
 
 - **계획 ID:** `계획/상용_서비스_계획.md`의 `WP-2`
 - **근거:** [요구사항](../docs/requirements.md) §3(S-01·S-02·S-05)·§4(CAP·CLS·TAG·THM·BOOK·EDT·SYN)·§6·§8(NFR-01·02·05·06)·§9 WP-2·§10, [WP-2 전체 개요 초안](명세/WP-2_구현명세.md)(2026-11-24 Windows/Codex — Step 분할·결정은 이 파일이 우선), [WP-2 시안](시안/WP-2_시안.html), [WP-1 완료](완료/진행_WP-1.md)
-- **현재 상태:** WP-2-1~2-4 완료(PR #7~#10 머지, PR #11 문서·CI 머지, PR #12 WP-2B 명세 머지, `main` `102d9d4`). 2026-12-10 WP-2B-1~3 완료(PR #13 머지, `main` `6c00386`). WP-2C(PEND-06·07) 명세 작성 — Q-20~Q-24 결정 대기.
+- **현재 상태:** WP-2-1~2-4 완료(PR #7~#10 머지, PR #11 문서·CI 머지, PR #12 WP-2B 명세 머지, `main` `102d9d4`). 2026-12-10 WP-2B-1~3 완료(PR #13 머지, `main` `6c00386`). WP-2C 명세 PR #14 머지(`main` `f2af366`). 2026-12-11 Q-20·Q-21 추천안 확정, WP-2C-1 시니어 구현 완료(`step/WP-2C-1` `f421dbd`, PR 전 — 전체 회귀·PR·CI는 주니어 4단계). Q-22~Q-24 확정(2026-12-11), WP-2C-2·2C-3 시니어 구현 완료(`step/WP-2C-3` 위에 2C-1·2C-2 포함 — PR 전, 전체 회귀·PR·CI는 2C-1~3 일괄 주니어 4단계).
 - **승인 범위:** 2026-11-25 D-01·D-03·D-04·Q-01/Q-09, 2026-11-30 D-02·D-04·S-01 B·S-02 A·S-05 C·Q-10·Q-11·Q-04·Q-12·Q-13 확정. 2026-12-01 사용자 지시로 Q-14(WP-2-4 편집 코어 먼저 진행, 미디어 편집·삭제/보관·S-01 c/d는 독립 Step으로 WP-2 관문 전 배치)·Q-15(`createEditorItem`·`updateEditorItem`·`NotesError` 재사용·홈 안 전체 화면 `dialog#memoEditor`) 및 WP-2-4 구현·`step/WP-2-4` 커밋/push 승인. 전체 회귀·신규 PR·CI/리뷰·결과 파일은 주니어 4단계 범위이며 머지는 사용자 담당.
 - **담당·충돌 파일:** 모든 Step [시니어] 기본 배정(§3). WP-2-2 착수 시 열린 PR 0건. 기존 진행 파일 변경과 로컬 명세 원본을 보존했다.
 
@@ -42,11 +42,11 @@
 | Q-17 | S-01 빠른 작성 계약 변경: FR-CAP-01 개정(완료 버튼·Ctrl/⌘+Enter 저장, Enter 개행), 첨부 초안 목록, `addQuickItem` 원자 저장 | [WP-2B 명세 §2·§8](명세/WP-2B_구현명세.md) | **확정 2026-12-10 사용자(추천안 §2대로 승인)** |
 | Q-18 | 클립보드 URL 제안 권한 방식(FR-CAP-04): 추천 (A) `granted`일 때만 읽기 | [WP-2B 명세 §3.3·§8](명세/WP-2B_구현명세.md) | **확정 2026-12-10 사용자(추천안 A)** |
 | Q-19 | `PEND-06`·`PEND-07` 순서(관문 전 WP-2C 추천) | [WP-2B 명세 §8](명세/WP-2B_구현명세.md) | **확정 2026-12-10 사용자(추천안 A: 관문 전 WP-2C)** |
-| Q-20 | WP-2C 3 Step 분할(2C-1 삭제·정리 / 2C-2 파일 첨부 편집 / 2C-3 링크 카드·재생), 2C-1 8파일(상한 +1), 4단계 일괄 인계 | [WP-2C 명세 §1·§8](명세/WP-2C_구현명세.md) | 결정 전(추천 a) |
-| Q-21 | 메모 삭제·복구·30일 정리 계약(`⋯`→삭제 즉시+5초 실행 취소 스낵바, `deleteItem`·`restoreItem`·`purgeExpired`, `LocalDb` `fileKeys`·`deleteRows`), b 노트 행 포함, c 무참조 blob 30일 유예 | [WP-2C 명세 §2·§8](명세/WP-2C_구현명세.md) | 결정 전(추천 §2대로, b A, c A) |
-| Q-22 | 링크 카드 문법 `![[link:<url>]]` + 도구 바 `링크` 한 줄 입력 | [WP-2C 명세 §4.1·§8](명세/WP-2C_구현명세.md) | 결정 전(추천 A) — 2C-3 착수 전까지 |
-| Q-23 | S-02 첨부 편집(커서 위치 삽입, 블록 `⋯` 위로·아래로·빼기+되돌리기, 첫 블록 썸네일 추종, `insertAttachments`·`updateEditorItem`·`applyMedia` 규칙 개정) | [WP-2C 명세 §3·§8](명세/WP-2C_구현명세.md) | 결정 전(추천 §3대로) — 2C-2 착수 전까지 |
-| Q-24 | 재생·확대 시 평상시 `원본 파일 열기` 링크 제거(실패 때만) | [WP-2C 명세 §4.2·§8](명세/WP-2C_구현명세.md) | 결정 전(추천 A) — 2C-3 착수 전까지 |
+| Q-20 | WP-2C 3 Step 분할(2C-1 삭제·정리 / 2C-2 파일 첨부 편집 / 2C-3 링크 카드·재생), 2C-1 8파일(상한 +1), 4단계 일괄 인계 | [WP-2C 명세 §1·§8](명세/WP-2C_구현명세.md) | **확정 a**(2026-12-11 사용자) |
+| Q-21 | 메모 삭제·복구·30일 정리 계약(`⋯`→삭제 즉시+5초 실행 취소 스낵바, `deleteItem`·`restoreItem`·`purgeExpired`, `LocalDb` `fileKeys`·`deleteRows`), b 노트 행 포함, c 무참조 blob 30일 유예 | [WP-2C 명세 §2·§8](명세/WP-2C_구현명세.md) | **확정 §2대로, b A, c A**(2026-12-11 사용자) |
+| Q-22 | 링크 카드 문법 `![[link:<url>]]` + 도구 바 `링크` 한 줄 입력 | [WP-2C 명세 §4.1·§8](명세/WP-2C_구현명세.md) | 확정 (추천 A)(2026-12-11 사용자)  |
+| Q-23 | S-02 첨부 편집(커서 위치 삽입, 블록 `⋯` 위로·아래로·빼기+되돌리기, 첫 블록 썸네일 추종, `insertAttachments`·`updateEditorItem`·`applyMedia` 규칙 개정) | [WP-2C 명세 §3·§8](명세/WP-2C_구현명세.md) | 확정 (추천 대로) — 2026-12-11 사용자) |
+| Q-24 | 재생·확대 시 평상시 `원본 파일 열기` 링크 제거(실패 때만) | [WP-2C 명세 §4.2·§8](명세/WP-2C_구현명세.md) | 확정(추천 A) —(2026-12-11 사용자) |
 | 원칙 | 뒤 Step 기능의 버튼·영역은 동작하는 Step에서 노출한다 | 가짜 진입점 방지 | 기본값(AI) |
 
 ## 3. 단계 표
@@ -62,9 +62,9 @@
 | WP-2B-1 | S-01 빠른 작성: Enter 개행·`완료` 버튼 저장, 첨부 초안 목록+설명을 메모 1개로 원자 저장(c·d, FR-CAP-01 개정) | [시니어] 예·예·예 | [WP-2B 명세](명세/WP-2B_구현명세.md) §2, 이 파일 | [빠른 작성 결과](결과/WP-2B-1_빠른_작성.md) | U-32~34·E-26~30, 기존 Enter 단언 갱신, 4폭+다크 스크린샷 | 높음 / Claude(구현), 중간 / Gemini(4단계) | 완료 — PR #13 머지 2026-12-10 |
 | WP-2B-2 | 설치·오프라인·공유·클립보드: 빌드 생성 서비스 워커 precache·버전 전환, 공유 수신 초안 채우기, 클립보드 URL 제안(FR-CAP-08·04) | [시니어] 아니오·예·예 | WP-2B 명세 §3, WP-2B-1 결과 | [설치 공유 결과](결과/WP-2B-2_설치_공유.md) | U-35·E-31~35·W1-04, 실제 SW 제어 증거 | 높음 / Claude(구현), 중간 / Gemini(4단계) | 완료 — PR #13 머지 2026-12-10 |
 | WP-2B-3 | 노트 표지: `단색 / 기본 / 이미지` 세그먼트, 3:4 사용자 표지, `#coverStack` 스크롤바 제거+`<` `>`, 시기 설명 접기(a·b, FR-BOOK-02) | [시니어] 아니오·예·예 | WP-2B 명세 §4, WP-2B-2 결과 | [노트 표지 결과](결과/WP-2B-3_노트_표지.md) | U-36~39·E-36~38, 4폭+다크 스크린샷 | 높음 / Claude(구현), 중간 / Gemini(4단계) | 완료 — PR #13 머지 2026-12-10 |
-| WP-2C-1 | 메모 삭제·되살리기·30일 정리: S-02 `⋯`→삭제, 홈 5초 `실행 취소` 스낵바, `deleteItem`·`restoreItem`·`purgeExpired`(행·무참조 blob 30일). FR-EDT-06, FR-SYN-02 | [시니어] 아니오·예·예 | [WP-2C 명세](명세/WP-2C_구현명세.md) §2, 이 파일 | `결과/WP-2C-1_메모_삭제.md` | U-40~44·E-39~43, 4폭+다크 스크린샷 | 높음 / Claude(구현), 중간 / Gemini(4단계) | 대기 — Q-20·Q-21 결정 후 |
-| WP-2C-2 | S-02 파일 첨부 편집: 커서 위치 삽입, 블록 `⋯` 위로·아래로·빼기(되돌리기), 10개 상한, 첫 블록 유형·썸네일 추종. FR-EDT-03(파일)·04 | [시니어] 아니오·예·예 | WP-2C 명세 §3, WP-2C-1 결과 | `결과/WP-2C-2_첨부_편집.md` | U-45~48·E-44~49 | 높음 / Claude(구현), 중간 / Gemini(4단계) | 대기 — Q-23 결정 후 |
-| WP-2C-3 | 링크 카드·재생·확대: `![[link:…]]` 카드, 영상·음악 내장 재생(하나만), 이미지 보기 창. FR-EDT-03(링크)·05 | [시니어] 아니오·예·아니오(주니어 가능) | WP-2C 명세 §4, WP-2C-2 결과 | `결과/WP-2C-3_링크_재생.md` | U-49·E-50~53, W1-04 유지 | 중간~높음 / Claude(구현), 중간 / Gemini(4단계) | 대기 — Q-22·Q-24 결정 후 |
+| WP-2C-1 | 메모 삭제·되살리기·30일 정리: S-02 `⋯`→삭제, 홈 5초 `실행 취소` 스낵바, `deleteItem`·`restoreItem`·`purgeExpired`(행·무참조 blob 30일). FR-EDT-06, FR-SYN-02 | [시니어] 아니오·예·예 | [WP-2C 명세](명세/WP-2C_구현명세.md) §2, 이 파일 | [메모 삭제 결과](결과/WP-2C-1_메모_삭제.md) | U-40~44·E-39~43, 4폭+다크 스크린샷 | 높음 / Claude(구현), 중간 / Gemini(4단계) | **리뷰 대기** — `step/WP-2C-3` PR 머지 시 완료 |
+| WP-2C-2 | S-02 파일 첨부 편집: 커서 위치 삽입, 블록 `⋯` 위로·아래로·빼기(되돌리기), 10개 상한, 첫 블록 유형·썸네일 추종. FR-EDT-03(파일)·04 | [시니어] 아니오·예·예 | WP-2C 명세 §3, WP-2C-1 결과 | [첨부 편집 결과](결과/WP-2C-2_첨부_편집.md) | U-45~48·E-44~49 | 높음 / Claude(구현), 중간 / Gemini(4단계) | **리뷰 대기** — `step/WP-2C-3` PR 머지 시 완료 |
+| WP-2C-3 | 링크 카드·재생·확대: `![[link:…]]` 카드, 영상·음악 내장 재생(하나만), 이미지 보기 창. FR-EDT-03(링크)·05 | [시니어] 아니오·예·아니오(주니어 가능) | WP-2C 명세 §4, WP-2C-2 결과 | [링크 재생 결과](결과/WP-2C-3_링크_재생.md) | U-49·E-50~53, W1-04 유지 | 중간~높음 / Claude(구현), 중간 / Gemini(4단계) | **리뷰 대기** — `step/WP-2C-3` PR 머지 시 완료 |
 | WP-2 관문 | 대기능 적대적 리뷰(하네스 §5) + 여정 E2E(노트 생성→오프라인 저장→태그 필터→편집→새로고침) + NFR-01·02 계측 | 리뷰어는 구현과 다른 모델 | 네 Step·WP-2B·WP-2C 결과와 Q-14 확정 선행 범위 | `결과/WP-2_관문.md` | S1 0건·S2 처리 또는 기한 | 높음 / Claude 또는 Codex(구현 모델과 교차) | 대기 |
 
 크기 점검은 [WP-2-4 명세 §2](명세/WP-2-4_구현명세.md#2-변경-파일과-예상-diff)에 기록했다. 추천 범위는 테스트 포함 7파일·594–689줄, 원래 범위는 최소 10파일·약 944–1,239줄로 추정했다. WP-2B는 별도 대기능(계획 §1)이지만 관문 여정이 의존하므로 이 진행 파일에서 함께 관리한다. 분할·크기 판정은 [WP-2B 명세 §1](명세/WP-2B_구현명세.md#1-step-분할-q-16q-17)에 기록했다(2B-2·2B-3은 8파일로 상한 +1, 빼는 순서 명시). WP-2C(PEND-06·07, Q-19 A)도 관문 선행이라 이 파일에서 관리한다. 분할·크기 판정은 [WP-2C 명세 §1](명세/WP-2C_구현명세.md#1-step-분할-q-20)에 기록했다(2C-1 8파일 상한 +1, 2C-2·2C-3 상한 안).
@@ -210,10 +210,49 @@
 - 결과: [WP-2C 명세](명세/WP-2C_구현명세.md) 작성 — 3 Step 분할(2C-1 삭제·정리 / 2C-2 파일 첨부 편집 / 2C-3 링크 카드·재생), 저장소 연산(`deleteItem`·`restoreItem`·`purgeExpired`·`insertAttachments`), `LocalDb` 확장(`fileKeys`·`deleteRows`), `updateEditorItem`·`applyMedia` 규칙 개정, 오류 메시지(`too_many_attachments`·`link_invalid`, 코드는 `invalid` 재사용), DOM ID, 표적 검증 U-40~49·E-39~53, 결정 Q-20~Q-24. §2·§3 표 갱신.
 - 승인 범위와 미실행: 사용자 지시는 명세·진행 파일 갱신이다. 소스·테스트 구현, 빌드·테스트 실행, 화면 조작은 하지 않았다. PR [#14](https://github.com/choise-hun/dontcleanmydesk/pull/14)(`docs/wp-2c-spec` → `main`): CI `CI ok` pass(문서 전용, app·server skip). Codex 리뷰 P2 2건 모두 타당 → 명세 수정: ① `되돌리기`로 첨부가 11개가 되는 경로 — §3.2에 2C-2부터 `updateEditorItem` 상한 재검사, D-M6에 칸이 찼을 때의 되돌리기 동작, U-47·E-47 추가. ② 마지막 링크 카드를 빼도 카드에서 온 `sourceUrl`이 남음 — D-L5a 되돌리기 규칙, U-49·E-50 추가. 다음 착수 조건은 Q-20·Q-21 결정과 2C-1 구현 승인이다.
 
+### 4.17 WP-2C-1 시니어 구현 (2026-12-11 / Windows / Claude)
+
+- 선행: `docs/wp-2c-spec`(PR #14) 머지 확인 → `main` `f2af366`, 새 브랜치 `step/WP-2C-1`. Q-20·Q-21이 진행 파일에 "결정 전"이라 멈추고 물었고, 사용자가 **둘 다 추천안으로 확정**했다.
+- §7 미확인: Playwright 1.51 `Clock` 타입 정의로 확인(`install` 뒤 시간이 자연히 흐르고 `pauseAt`·`runFor`·`resume`으로 제어). `getAllKeys`·같은 readwrite 트랜잭션의 `delete`는 구현·E-42(실제 IndexedDB)로 확인했다. APG Menu Button은 Enter·ArrowDown 열기, Esc·바깥 클릭·Tab 닫기, 닫힘 시 `⋯`로 포커스 복귀로 구현했다(공식 문서 본문 재열람은 하지 않았다 — 미확인 범위).
+- 구현(8파일, +700줄): `notes.ts`(`deleteItem`·`restoreItem`·`purgeExpired`·`decidePurge`·`fileKeyTime`·`RETENTION_MS`), `localDb.web.ts`(`fileKeys` 읽기·`deleteRows` 쓰기), `MemoEditor.web.tsx`(`#editorMore`·`#editorMenu`·`#editorDelete`, `onDeleted` prop), `editor.module.css`, `index.web.tsx`(`#itemUndo` 스낵바·정리 호출), `home.module.css`, `notes.test.ts`, `memo-editor.spec.js`. §1 "빼는 순서"는 쓰지 않았다(D-U4 포인터·포커스 정지, E-42 모두 구현).
+- 명세와 달라진 점: ① 메뉴의 Esc는 `onCancel` 한 곳에서 `menuOpenRef`로 처리한다(keydown과 cancel 이중 처리 시 메뉴 닫기 직후 에디터까지 닫히는 위험). ② 홈의 전역 `button` 규칙(`inline-grid`·가운데 정렬)이 모달 안 버튼에도 걸려 `.menuItem`에서 덮어썼다. ③ E-39는 명세의 "4,999ms"가 아니라 4,000ms에 실행 취소한다(`pauseAt`까지의 지연 수십 ms 때문에 경계 직전 정밀 제어가 불안정). 5,000ms 경계는 E-40이 확인한다.
+- 검증(실행): `cd app`에서 `npm run typecheck`(0), `npm run lint`(0), `npm test`(vitest 5 files **66/66** + node --test **10/10**). 표적 단위 U-41·U-41b·U-42·U-43·U-44(notes.test.ts 44/44). `npm run export:web`이 아니라 `expo export --platform web --output-dir <임시>`로 만든 정적 서버(포트 18083)에서 `memo-editor.spec.js` 전체 **18/18**(E-25 5폭+다크, E-25b 번들 포함) 및 E-39~E-42 3회 반복 통과. 390 라이트·다크, 320 라이트 스크린샷으로 `⋯` 메뉴·스낵바를 직접 확인했다(스낵바 높이 44px, `⋯` 44×44).
+- 미실행·인계: E-43 배치 단언(`editor-head` 그룹의 `#editorMore`·`#itemUndo` G0~G8 4폭+다크)은 아직 spec에 넣지 않았다(기존 E-25가 헤더 그룹을 통과). Docker 8081 E2E·`home.spec.js`·`capture.spec.js`·`pwa.spec.js` 전체 회귀·`main` PR·CI·결과 파일(`결과/WP-2C-1_메모_삭제.md`)은 주니어 4단계 몫이다. 모바일 `localDb.ts` stub은 그대로이며 새 연산은 웹 구현만 있다. 사용자 직접 조작 확인(Docker 8081)은 대기.
+- 후속(WP-3): 미푸시 tombstone 정리 금지 조건은 §5와 명세 §2.3에 이미 적혀 있다.
+
+### 4.18 WP-2C-2 시니어 구현 (2026-12-11 / Windows / Claude)
+
+- 선행: `git status` 깨끗(`step/WP-2C-1` `c010309`), Q-23 확정이 §2에 적혀 있음(진행 파일 미커밋 변경 1줄 — 이번 커밋에 포함). `step/WP-2C-1` 위에서 `step/WP-2C-2` 생성.
+- 구현(5파일, 약 +660줄): `notes.ts`(`insertAttachments`, `updateEditorItem` 토큰 규칙 개정 — 순서 변경·빼기 소프트 삭제·되돌리기 복원·남의/처음 보는/중복 토큰 거부·상한 재검사 `too_many_attachments`·첫 블록 변경 시 유형·자동 썸네일 재설정, `applyMedia` 첫 파일 블록 조건), `notes.test.ts`, `MemoEditor.web.tsx`(`#editorAttach`·`#editorFile`, 커서 위치 삽입, 블록 `⋯` 메뉴 `BlockActions`, 뺀 자리표시·`되돌리기`, `#editorNotice`, `onAttachmentsInserted` prop, 첫 블록이 바뀌면 `rethumb`), `editor.module.css`, `index.web.tsx`(`capture.enqueueMedia` 연결). §1 "빼는 순서"는 쓰지 않았다(D-M5 블록 재배치 포함).
+- 명세와 달라진 점: ① 아직 저장되지 않은 새 메모(`committedId===null`)는 `#editorAttach`를 `aria-disabled`로 두고 툴팁만 둔다(명세 D-M1이 이 경우를 말하지 않아 `기본값(AI)`로 결정 — 한 번 저장되기 전에는 `insertAttachments` 대상 행이 없음). 사용자가 사진만 있는 새 메모를 바로 만들려는 흐름이 필요하면 별도 결정. ② 삽입 중 `updateDraft`는 무시하고 본문·제목을 `readOnly`로 둔다(기준 본문 어긋남 방지, E-48 "입력 보존"은 입력을 막는 쪽으로 구현 — 보존 방식은 4단계 E2E에서 재확인). ③ 파일 종류·크기 거부는 `checkFile`로 파일별로 미리 가려 `#editorNotice`에 `fileMessage` 문구로 보인다. ④ 자리표시 위치는 빼낸 블록의 순번(ordinal)을 그 순번 글 조각 뒤에 두는 근사다(뺀 뒤 다른 블록 재배치·삽입으로 순번이 밀리면 자리표시도 따라 밀린다). ⑤ react-hooks/refs 린트가 render 중 호출 함수에서 ref 접근을 거부해 블록 메뉴를 모듈 수준 `BlockActions` 컴포넌트로 분리했다.
+- 기존 테스트 수정: `notes.test.ts` WP-2-3 편집 테스트의 "토큰 삭제 시도 → attachment_token_invalid"는 새 규칙(토큰 빼기 허용)과 충돌해, 처음 보는 토큰 주입 거부로 바꿨다.
+- 검증(실행): `npx tsc --noEmit`(0), `npm run lint`(0), vitest **71/71**(U-45·U-46·U-47·U-47b·U-48 포함), node --test 10/10. 로컬 dev 서버(8081)에서 임시 Playwright 스크립트로 `첨부` 파일 선택 2장 → 줄 끝 커서 위치에 블록 2개 삽입, 블록 `⋯` 메뉴 열기·첫 항목 포커스, `아래로` 순서 교환, `빼기` → 자리표시 → `되돌리기`, 다시 `빼기` 후 닫고 새로고침 → 블록 1개 유지를 통과했다. 390 폭 스크린샷으로 메뉴·자리표시 모양을 확인했다(스크립트는 삭제, 정식 E2E 아님).
+- 미실행·인계(주니어 4단계): E-44~E-49 정식 `memo-editor.spec.js` 작성(첫 블록 변경 시 S-01 썸네일·유형 변화, 9/10개 상한, 쿼터 실패 모의, 배치 G0~G8 4폭+다크 44px), 전체 회귀·`main` PR·CI·결과 파일 `결과/WP-2C-2_첨부_편집.md`. 블록 메뉴 Esc·화살표 키 동작과 `#editorAttach` 비활성 안내는 E2E로 확인 필요. 사용자 직접 조작 확인(Docker 8081) 대기.
+
+### 4.19 WP-2C-3 시니어 구현 (2026-12-11 / Windows / Claude)
+
+- 선행: Q-22·Q-24 확정(2026-12-11 사용자, 추천 A·A). 브랜치 `step/WP-2C-3`은 `step/WP-2C-2` 위에서 만들었다(스택, PR은 4단계에서 `step/WP-2C-3` 하나로 main 대상).
+- 구현(5파일 + E2E 1줄, 약 +680줄): `notes.ts`(`extractBlocks`·`extractLinkCards`·`isValidLinkUrl` 추가, `extractAttachmentTokens`가 `link:` 토큰 제외, `link_invalid`, 상한을 파일+카드 블록 합계로 재검사, D-L4 첫 블록이 카드면 `type=classifyUrl`·`sourceUrl` 갱신·`linkMeta=null`, D-L5a 카드에서 온 `sourceUrl`이 사라지면 비우고 재판정, `createEditorItem`도 카드 시작 메모를 같은 규칙으로 분류), `notes.test.ts`(U-49a~f), `MemoEditor.web.tsx`(`#editorLink`→`#editorLinkBar` 한 줄 입력·`link_invalid` 안내, 카드 `a[data-block-kind="link"]`, `<video>`·`<audio>` 재생, 하나만 재생(캡처 `play` 리스너), 재생 실패 시 `이 기기에서 재생할 수 없어요`+`원본 파일 열기`, `#mediaViewer` 중첩 dialog·`#mediaViewerClose`, 미리보기에서도 블록 표시, 같은 주소 카드가 있으면 위쪽 `sourceUrl` 줄 숨김), `editor.module.css`, `memo-editor.spec.js`(E-24의 `원본 파일 열기` 단언을 D-V4에 맞춰 교체 — 계약 변경). §1 "빼는 순서"는 쓰지 않았다(D-V2 포함).
+- 명세와 달라진 점·결정: ① 링크 입력 주소는 `new URL().href`로 정규화하고 `[`·`]`는 `%5B`·`%5D`로 바꿔 넣는다(명세는 `[`·`]` 금지만 말함, `기본값(AI)`). 스킴 없는 주소(`a.example`)는 안내 문구로 거부한다. ② 아직 저장 안 된 새 메모에도 `링크`는 열어 둔다(카드는 `Attachment` 행이 필요 없고 `createEditorItem`이 처리). ③ 도구 바 간격을 8→4px, 좌우 여백 16→8px로 줄였다(7개 버튼이 되어 390px에서 `미리보기`가 잘려서). ④ 중첩 dialog의 Esc: React가 `cancel`을 트리 위로 올려 에디터가 같이 닫히는 것을 `onCancel`의 `stopPropagation`으로 막았다(실측으로 확인).
+- **미해결(사용자 결정 필요): 320px 도구 바 넘침.** `E-25 편집기 배치 320px light`가 G1(`#editorToolbar` 밖으로 `#editorAttach`·`미리보기` 넘침)로 실패한다. 2C-2 직후(`6a24db8`)에도 이미 실패(+9px/+12px)했고 링크 버튼이 더해져 지금 +30px/+20px다(scrollWidth 386 > 320). 간격 축소로도 320에서는 못 맞춘다. 해법 후보: 도구 바 2줄 / 일부를 `⋯`로 / 가로 스크롤+`<` `>` 오버레이(전역 규칙) — 화면 구조 결정이라 구현하지 않았다. 4단계 전에 정해야 CI(E-25)가 통과한다.
+- 검증(실행): `npx tsc --noEmit`(0), `npm run lint`(0), `npm test` — vitest **77/77**(U-49 포함), node --test 10/10. 로컬 dev 서버(8081, 파일 감시 켠 상태)에서 임시 Playwright(1.51, 저장소 밖 스크래치)로 잘못된 주소 입력 유지+안내, 카드 `target=_blank`·`rel=noopener noreferrer`, 링크 바 Esc·포커스 복귀, 이미지·webm 영상·webm 음악 삽입, 평상시 `원본 파일 열기` 0개, 오디오 재생 시 영상 자동 정지, 이미지 보기 창 열기·Esc(에디터 유지·포커스가 이미지 버튼으로 복귀)·닫기 버튼, 미리보기에서 블록 4개 표시, 새로고침 뒤 블록 4개 유지와 위쪽 `sourceUrl` 줄 숨김을 통과했다. 기존 `memo-editor.spec.js` 18개 중 16 통과, 실패 2개는 E-25 320px(위)과 E-25b(dev 서버에는 `_expo/static/js`가 없어 `export:web` 빌드 필요 — 이번 변경과 무관).
+- 미실행·인계(주니어 4단계, 2C-1~3 일괄): E-50~53 정식 spec 작성(카드 입력·유지·`rel`·위쪽 링크 줄 중복 없음·카드 빼기 후 새로고침, webm/ogg 재생·하나만 재생·닫으면 멈춤, 보기 창 Esc·깨진 blob 대체 문구, 미리보기·4폭+다크 G0~G8·44px), E-44~49(2C-2)·E-25 320px 해소 뒤 전체 회귀, `export:web` 빌드로 E-25b·W1-04 확인, `step/WP-2C-3` → main PR·CI·리뷰 처리, 결과 파일 3개(`WP-2C-1_메모_삭제.md`·`WP-2C-2_첨부_편집.md`·`WP-2C-3_링크_재생.md`). 사용자 직접 조작 확인(Docker 8081) 대기.
+
+### 4.20 WP-2C-1~3 주니어 4단계 일괄 마무리 (2026-12-11 / Windows / Gemini)
+
+- **선행 확인:** `step/WP-2C-3` 최신(`b7f0295`, 2C-1·2C-2 커밋 포함), `git status` 깨끗함 확인.
+- **320px 도구 바 넘침 해결:** `MemoEditor.web.tsx`·`editor.module.css`에 전역 규칙(`~/config/claude/CLAUDE.md`, `frontend-layout.md` §5)대로 기본 가로 스크롤바 숨김(`scrollbar-width: none`) + `.toolbarWrap` 좌·우 반투명 글래스모피즘 원형 `<` `>` 오버레이 버튼(`.toolbarNav`, 44×44)을 적용해 `E-25 320px light` G1 넘침을 해소했다.
+- **E-43~E-53 보강 및 버그 수정:** `home.spec.js`(E-43)와 `memo-editor.spec.js`(E-44~E-53) 정식 spec 추가. E-43에서 발견된 320px 2줄 토스트와 `#itemUndo` 겹침을 `.toastStack`(`index.web.tsx`·`home.module.css`)으로 해소하고, E-45에서 발견된 `rethumb` `!previous` 가드 누락 버그(`insertFiles` 직후 첫 블록 제거 시 썸네일 미생성)를 1줄 수정했다(계약 변경 없음).
+- **전체 단위·정적·가드레일:** `cd app`에서 `npm run typecheck`(0), `npm run lint`(0), `npm test`(vitest 5 files **77/77** + node --test **10/10**, skip 0) 통과.
+- **웹 export · Docker 8081 E2E · 번들 · 스크린샷:** `npm run export:web` 성공(`sw.js: BUILD_ID=ffdb20514bd3, precache 29개`) 후 `docker compose up -d --build web` 기동. `memo-editor.spec.js` + `home.spec.js` + `capture.spec.js` + `book-sheet.spec.js` + `pwa.spec.js` **128/128 통과(skip 0, 58.1s)**. `collage-preview.spec.js` `W1-01~03`·`W1-06` **15/15 통과**(`W1-04` 4G warm은 기존 환경 한계). 홈 초기 JS gzip **293,805 B**(≤ 500KB, `E-25b` 통과). `LAYOUT_SHOTS=1` 320/390/768/1150/1280 + 390 다크 스크린샷 Q1~Q9 검토 완료(`○`).
+- **문서·미실행:** [WP-2C-1 결과](결과/WP-2C-1_메모_삭제.md)·[WP-2C-2 결과](결과/WP-2C-2_첨부_편집.md)·[WP-2C-3 결과](결과/WP-2C-3_링크_재생.md) 작성. macOS/iOS Safari 실기기 렌더링·한글 IME는 Windows 11 환경 제약으로 미실행.
+
 ## 5. 겪은 문제
 
 | 날짜 | 문제 | 원인 | 처리 | DEF·H-ENV 연결 |
 | --- | --- | --- | --- | --- |
+| 2026-12-11 | Git Bash에서 `npx vitest` 첫 실행이 `Cannot read properties of undefined (reading 'config')`로 실패, 재실행하면 통과 | 위 2026-11-30 행과 같은 소문자 경로 이중 로드(간헐) | 재실행·PowerShell 경로 사용. 코드 문제가 아니므로 회귀로 세지 않는다 | — |
+| 2026-12-11 | E2E `page.clock.pauseAt(now+1)`이 간헐로 "Cannot fast-forward to the past", 정지한 채 `page.reload()`하면 앱이 로딩을 못 끝냄, 시계 해상도로 `createdAt`이 같아 목록 순서가 뒤바뀜 | 시각을 읽은 뒤에도 시계가 흐름 / 정지 상태에서는 타이머가 안 돎 / 동률은 ID 내림차순 | 여유를 늘려 가며 재시도하는 `freezeClock`, 새로고침 전 `clock.resume()`, 순서는 `data-item-id`로 비교 | — |
 | 2026-12-10 | (예정 위험) 30일 물리 정리가 WP-3 동기화 전 tombstone을 지울 수 있음 | 지금은 로컬 전용이라 문제 없음 | WP-3 동기화 계약에 "미푸시 tombstone 정리 금지" 조건 추가([WP-2C 명세 §2.3](명세/WP-2C_구현명세.md)) | — |
 | 2026-11-30 | Git Bash(`/c/...`)에서 `npx vitest`가 모든 파일에서 `Cannot read properties of undefined (reading 'config')` | 소문자 드라이브 경로로 vitest 모듈이 두 번 로드됨 | PowerShell(`C:\...`)에서 실행하면 정상. Playwright는 전역 `PLAYWRIGHT_BROWSERS_PATH=D:\ms-playwright`에 브라우저가 없어 `%LOCALAPPDATA%\ms-playwright`로 덮어써 실행 | — |
 | 2026-11-30 | Windows 로컬 `main`에서 `git pull --ff-only`가 "no tracking information"으로 거부 | 로컬 main에 upstream 미설정 | 조상 관계 확인 후 `git branch --set-upstream-to=origin/main main` → ff | — |
@@ -221,14 +260,13 @@
 
 ## 6. 다음 세션 시작 지시
 
-`WP-2C` 명세 작성 완료(Q-20~Q-24 결정 대기). Q-20·Q-21이 확정되고 2C-1 구현이 승인되면 아래 멘트로 시작한다. 결정이 추천안과 다르면 [WP-2C 명세](명세/WP-2C_구현명세.md)를 먼저 고친다.
+`WP-2C-1~3` 4단계 일괄 검증 완료(`step/WP-2C-3`, PR 머지 대기). 다음은 **PR 머지 확인 후 `WP-2 관문` 적대적 리뷰**(구현 모델 Claude와 교차 모델인 Codex/GPT, 권장 effort `높음`).
 
 ```text
-# 시니어 (Claude) - WP-2C-1 구현
-AGENTS.md, 개발산출물/진행_WP-2.md(§2 Q-20·Q-21, §3), 개발산출물/명세/WP-2C_구현명세.md(§0·§1·§2·§5·§7)를 읽고 WP-2C-1 구현을 진행한다.
-- 선행 조건: git status 확인, WP-2C 명세 PR이 main에 머지됐는지 gh pr view로 확인한 뒤 main 전환·git pull --ff-only, 새 브랜치 step/WP-2C-1. 미머지면 멈추고 머지를 요청한다. Q-20·Q-21이 진행 파일 §2에 확정으로 적혀 있지 않으면 멈추고 묻는다.
-- 시작 전 확인: §7의 IndexedDB getAllKeys·delete 순서, APG Menu Button, Playwright Clock 공식 문서.
-- 이번 세션 범위: 명세 §2(D-U1~6, deleteItem·restoreItem·purgeExpired, LocalDb fileKeys·deleteRows) 핵심 구현 + 표적 테스트 1~2개(U-41·U-42 우선) + 커밋·step/WP-2C-1 push. 700줄 또는 8파일을 넘을 근거가 생기면 §1 빼는 순서를 따르고 먼저 알린다.
-- 금지 범위: 2C-2·2C-3(첨부 편집·링크 카드·재생) 구현, 전체 회귀·main PR 생성·CI 대기·결과 파일 작성(주니어 4단계 몫), PR 머지.
-- 완료 조건: 진행 파일 §3 WP-2C-1 상태·§4 기록 갱신, step/WP-2C-1 push, 다음 단계 멘트 제공(Q-20 a면 2C-2 구현으로 이어 감). 권장 effort: 높음 / 추천 모델: Claude(시니어).
+# 적대적 리뷰어 (Codex/GPT) — 대기능 WP-2 관문 리뷰
+.team_docs/하네스_엔지니어링_규칙.md §5·§5.1과 .team_docs/프롬프트_템플릿_4단계.md §5를 따른다.
+- 선행 조건: WP-2C-1~3 PR 머지 여부 확인 후 main 안전 동기화(`git switch main; git pull --ff-only`).
+- 대상: 대기능 WP-2 (WP-2-1~2-4, WP-2B-1~3, WP-2C-1~3), 진행 파일 `개발산출물/진행_WP-2.md`, 결과 파일 `개발산출물/결과/WP-2*.md`.
+- 범위: 하네스 §5의 7항목 명령 직접 재실행, 핵심 가드 최소 3곳 변이 검사, 오프라인 여정 E2E + NFR-01·02 계측, S1/S2/S3 판정 및 `DEF-*` 등록, 결과 파일 `개발산출물/결과/WP-2_관문.md` 작성.
+- 권장 effort: 높음 / 추천 모델: Codex(GPT)
 ```

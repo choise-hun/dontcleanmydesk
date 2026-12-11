@@ -1,4 +1,4 @@
-// 공통 정렬 검사기 (FT-1): 규격 개발산출물/프론트_정렬규격.md §3~§5, §8
+// 공통 정렬 검사기: 규격 .team_docs/프론트_정렬규격.md §3~§5, §8
 // checkLayout(page, options) → { fails, warns } · layoutSuite({...}) → 상태 × 폭 테스트 생성
 'use strict';
 const fs = require('node:fs');
@@ -16,7 +16,7 @@ const DEFAULT_SCALE = [0, 2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56
 function browserCheck(o) {
   const fails = [];
   const warns = [];
-  const RULES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G5a', 'G5b', 'G6', 'G7', 'G7a', 'G7b', 'G8', 'A1'];
+  const RULES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G5a', 'G5b', 'G6', 'G7', 'G7a', 'G7b', 'G8', 'G9', 'G9a', 'G9b', 'A1'];
   const LINES = ['top', 'bottom', 'left', 'right', 'height', 'width', 'center-x', 'center-y'];
   const LINE_KO = {
     top: '윗선', bottom: '아랫선', left: '왼쪽선', right: '오른쪽선',
@@ -158,7 +158,8 @@ function browserCheck(o) {
     if (NOT_CARD.has(el.tagName.toUpperCase())) return false;
     const s = S(el);
     if (['inline', 'contents', 'none'].includes(s.display)) return false;
-    if (parseFloat(s.borderTopLeftRadius) >= 1) return false;
+    // 곡률 3px(--radius-block)까지 카드다. 필(9999px)·원(50%)은 빠진다(정렬 규격 §5-4)
+    if (parseFloat(s.borderTopLeftRadius) > 3) return false;
     const r = R(el);
     if (r.width < 48 || r.height < 32) return false;
     if (['Top', 'Right', 'Bottom', 'Left'].every((side) => sideBorder(s, side))) return true;
@@ -357,6 +358,65 @@ function browserCheck(o) {
     }
   }
 
+  // --- G9a 대화상자 버튼 곡률 혼용: 디자인 규칙 §2 "같은 그룹에 필과 사각 혼용 금지"의 검사화.
+  // 열린 대화상자 안 같은 부모의 '상자 있는' 버튼(테두리 또는 배경)끼리 곡률 종류(필 / Npx)가 다르면 실패.
+  // 상자 없는 글자·아이콘 버튼은 비교하지 않는다(정렬 규격 §5-2 G9a)
+  const boxedBtn = (el) => {
+    const s = S(el);
+    if (['Top', 'Right', 'Bottom', 'Left'].some((side) => sideBorder(s, side))) return true;
+    const bg = parseColor(s.backgroundColor);
+    return Boolean(bg && bg[3] > 0);
+  };
+  const radiusKind = (el) => {
+    const rad = parseFloat(S(el).borderTopLeftRadius) || 0;
+    return rad >= R(el).height / 2 - 0.5 ? '필' : `${r1(rad)}px`;
+  };
+  for (const dlg of all.filter((el) => el.matches('dialog[open], [role="dialog"], [role="alertdialog"]'))) {
+    const byParent = new Map();
+    for (const b of dlg.querySelectorAll('button')) {
+      if (!shown.has(b) || !boxedBtn(b) || !b.parentElement || ignored(b, 'G9a')) continue;
+      const list = byParent.get(b.parentElement) || [];
+      list.push(b);
+      byParent.set(b.parentElement, list);
+    }
+    for (const [parent, btns] of byParent) {
+      const kinds = [...new Set(btns.map(radiusKind))];
+      if (kinds.length > 1) {
+        fails.push(`G9a ${label(dlg)} 안 ${label(parent)} 버튼 곡률 혼용 (${btns.map((b) => `${label(b)}=${radiusKind(b)}`).join(', ')})`);
+      }
+    }
+  }
+
+  // --- G9b 글자 없는 버튼 이름: 아이콘 버튼은 aria-label 또는 title이 있어야 한다
+  for (const el of all) {
+    if (el.tagName !== 'BUTTON' || (el.textContent || '').trim() !== '' || ignored(el, 'G9b')) continue;
+    const named = ['aria-label', 'aria-labelledby', 'title'].some((a) => (el.getAttribute(a) || '').trim() !== '');
+    if (!named) fails.push(`G9b ${label(el)} 글자 없는 버튼에 aria-label·title 없음`);
+  }
+
+  // --- G10 왼쪽 띠: 왼쪽에만 있는 2px 이상 세로 선. 요소와 ::before·::after의 테두리·안쪽 그림자를 본다.
+  // 예외를 두지 않는다 — data-layout-ignore(RULES에 없음)도 known(runCheck)도 받지 않는다
+  const insetSides = (shadow) => (!shadow || shadow === 'none' ? [] : shadow.split(/,(?![^(]*\))/))
+    .filter((part) => /\binset\b/.test(part))
+    .map((part) => {
+      const color = part.match(/(?:rgba?|color)\([^)]*\)/);
+      const c = color && parseColor(color[0]);
+      const [x = 0, y = 0, , spread = 0] = (part.replace(/[a-z]+\([^)]*\)/g, '').match(/-?[\d.]+px/g) || []).map(parseFloat);
+      return { alpha: c ? c[3] : 1, left: spread + x, right: spread - x, top: spread + y, bottom: spread - y };
+    });
+  for (const el of all) {
+    for (const pseudo of [null, '::before', '::after']) {
+      const s = pseudo ? getComputedStyle(el, pseudo) : S(el);
+      if (pseudo && (s.content === 'none' || s.content === 'normal' || s.display === 'none')) continue;
+      const left = parseFloat(s.borderLeftWidth);
+      if (left >= 2 && left > parseFloat(s.borderRightWidth) && sideBorder(s, 'Left')) {
+        fails.push(`G10 ${label(el)}${pseudo || ''} 왼쪽 띠 ${left}px (테두리)`);
+      }
+      const bar = insetSides(s.boxShadow).find((b) => b.alpha > 0 && b.left >= 2 && b.right < 2 && b.top < 2 && b.bottom < 2);
+      if (bar) fails.push(`G10 ${label(el)}${pseudo || ''} 왼쪽 띠 ${bar.left}px (안쪽 그림자)`);
+    }
+  }
+
   // --- A1 배치 약속
   for (const [name, g] of groups) {
     const members = g.members.filter((m) => shown.has(m));
@@ -430,8 +490,8 @@ async function runCheck(page, testInfo, { name, stateName, width, options, dark,
     fs.mkdirSync(dir, { recursive: true });
     await page.screenshot({ path: path.join(dir, `${shotName}.png`), fullPage: true });
   }
-  // 알려진 실패(규격 §8-2): 목록에 맞으면 기록만 하고 통과, 목록 밖 실패는 그대로 실패. LAYOUT_STRICT=1이면 알려진 것도 실패
-  const isKnown = (f) => (known || []).some((k) => k.match.test(f));
+  // 알려진 실패(규격 §8-2): 목록에 맞으면 기록만 하고 통과, 목록 밖 실패는 그대로 실패. G10은 예외를 받지 않는다.
+  const isKnown = (f) => !f.startsWith('G10 ') && (known || []).some((k) => k.match.test(f));
   const knownFails = result.fails.filter(isKnown);
   if (knownFails.length) {
     for (const f of knownFails) testInfo.annotations.push({ type: 'layout-known', description: f });

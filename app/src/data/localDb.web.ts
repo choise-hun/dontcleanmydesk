@@ -58,6 +58,9 @@ function writeRows(tx: IDBTransaction, write: TxWrite) {
   }
   for (const file of write.files ?? []) tx.objectStore('files').put(file);
   for (const key of write.deleteFiles ?? []) tx.objectStore('files').delete(key);
+  for (const name of ROW_STORES) {
+    for (const key of write.deleteRows?.[name] ?? []) tx.objectStore(name).delete(key);
+  }
   for (const [key, value] of Object.entries(write.meta ?? {})) tx.objectStore('meta').put(value, key);
 }
 
@@ -113,6 +116,11 @@ async function run<R>(
           for (const value of values) rows.push(value);
         });
         else for (const key of keys) collect(store.get(key), (value) => { if (value !== undefined) rows.push(value); });
+      }
+      if (read.fileKeys) {
+        collect(tx.objectStore('files').getAllKeys(), (keys) => {
+          got.fileKeys = keys.filter((key): key is string => typeof key === 'string');
+        });
       }
       if (mode === 'readonly') {
         const meta = tx.objectStore('meta');

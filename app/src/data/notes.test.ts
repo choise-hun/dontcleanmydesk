@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
-  bookRecentAt, CONTENT_COLORS, contentColor, createNotesRepo, displayTitle, formatMemoDate,
-  normalizeBookInput, normalizeTags, NotesError, pickCoverPreset, rankTags, shelfBooks, suggestTags,
+  bookRecentAt, CONTENT_COLORS, contentColor, createNotesRepo, displayTitle, extractAttachmentTokens, extractLinkCards, formatMemoDate,
+  normalizeBookInput, normalizeTags, NotesError, pickCoverPreset, rankTags, RETENTION_MS, shelfBooks, suggestTags, uuidv7,
 } from './notes';
-import type { Book, LocalDb, StoredFile, TxGot, TxRead, TxWrite } from './notes';
+import type { Attachment, Book, Item, LocalDb, StoredFile, TxGot, TxRead, TxWrite } from './notes';
 
 const NOW = new Date(2026, 10, 30, 12).getTime();
 const deps = { now: () => NOW, random: (bytes: Uint8Array) => bytes.fill(0x55) };
@@ -35,17 +35,18 @@ function memoryDb(seed: Partial<TxGot> = {}, seedFiles: StoredFile[] = []) {
         items: data.items.filter(({ id }) => read.items === 'all' || read.items?.includes(id)),
         attachments: data.attachments.filter(({ id }) => read.attachments === 'all' || read.attachments?.includes(id)),
         meta: Object.fromEntries(Object.entries(data.meta).filter(([key]) => read.meta?.includes(key))),
+        ...(read.fileKeys ? { fileKeys: [...files.keys()] } : {}),
       });
       const { write, result } = decide(got);
-      if (failWrite && (write.items?.length || write.books?.length || write.files?.length)) {
+      if (failWrite && (write.items?.length || write.books?.length || write.files?.length || write.deleteFiles?.length)) {
         const error = failWrite;
         failWrite = null;
         throw new NotesError('quota', undefined, error);
       }
       data = {
-        books: put(data.books, write.books),
-        items: put(data.items, write.items),
-        attachments: put(data.attachments, write.attachments),
+        books: put(data.books, write.books).filter(({ id }) => !write.deleteRows?.books?.includes(id)),
+        items: put(data.items, write.items).filter(({ id }) => !write.deleteRows?.items?.includes(id)),
+        attachments: put(data.attachments, write.attachments).filter(({ id }) => !write.deleteRows?.attachments?.includes(id)),
         meta: { ...data.meta, ...structuredClone(write.meta) },
       };
       if (write.files?.length) files = new Map([...files, ...write.files.map((file) => [file.key, file] as const)]);
@@ -761,9 +762,10 @@ describe('WP-2-4 editor', () => {
     });
     expect(editedFile.type).toBe('image');
     expect(editedFile.content).toBe(`앞 설명\n![[${attachment.id}]]\n뒤 설명`);
+    // WP-2C-2: 토큰 빼기는 허용된다(첨부는 소프트 삭제). 처음 보는 토큰 주입은 계속 거절한다.
     await expect(repo.updateEditorItem(fileItem.id, {
       base: { content: editedFile.content },
-      patch: { content: '토큰 삭제 시도' },
+      patch: { content: `${editedFile.content}\n![[unknown]]` },
     })).rejects.toMatchObject({ code: 'invalid', message: 'attachment_token_invalid' });
     await expect(repo.updateEditorItem(m1.id, {
       base: { content: m1.content },
@@ -919,5 +921,408 @@ describe('WP-2B-3 book cover', () => {
     await repo.init();
     expect(repo.getSnapshot().books[0]).toEqual(a);
     expect(repo.getSnapshot().books[0].coverLocalUri).toBeNull();
+  });
+});
+
+const DAY = 24 * 60 * 60 * 1000;
+
+function memo(id: string, bookId: string, overrides: Partial<Item> = {}): Item {
+  return {
+    id, bookId, type: 'text', typeLocked: false, title: null, content: id, sourceUrl: null, linkMeta: null,
+    thumbnailLocalUri: null, thumbnailRemoteKey: null, thumbnailSource: 'procedural', tags: [], color: '#c8a88b',
+    lastSeenAt: null, seenCount: 0, embedding: null, createdAt: NOW, updatedAt: NOW, deletedAt: null, ...overrides,
+  };
+}
+
+function attach(id: string, itemId: string, overrides: Partial<Attachment> = {}): Attachment {
+  return {
+    id, itemId, kind: 'image', mimeType: 'image/png', localUri: `idb-file:${id}`, remoteKey: null, bytes: 1,
+    width: null, height: null, durationMs: null, uploadState: 'local', createdAt: NOW, updatedAt: NOW, deletedAt: null,
+    ...overrides,
+  };
+}
+
+/** now 기준 age 만큼 전에 만든 것처럼 보이는 files 키(UUID v7). */
+function keyAged(age: number): string {
+  return uuidv7(NOW - age, (bytes) => bytes.fill(0x11));
+}
+
+function stored(key: string): StoredFile {
+  return { key, blob: new Blob(['x']), mimeType: 'image/png', bytes: 1, createdAt: NOW };
+}
+
+describe('WP-2C-1 메모 삭제·복구·정리', () => {
+  it('U-41 restoreItem은 같은 리비전의 메모·같은 시각 첨부만 되살리고 나머지는 쓰기 0이다', async () => {
+    const a = book('a');
+    const other = attach('x', 'other');
+    const fx = memoryDb({
+      books: [a], meta: { defaultBookId: 'a' },
+      items: [memo('m1', 'a', { createdAt: NOW - 2 }), memo('m2', 'a', { createdAt: NOW - 1 }), memo('other', 'a')],
+      attachments: [attach('p', 'm1'), attach('q', 'm1', { deletedAt: NOW - 5 }), other],
+    });
+    const { repo } = fx;
+    await repo.init();
+    const { revision } = await repo.deleteItem('m1');
+    expect(revision).toBe(NOW);
+    expect(repo.getSnapshot().items.map((row) => row.id)).toEqual(['other', 'm2']);
+    expect(repo.getSnapshot().attachments.map((row) => row.id)).toEqual(['x']);
+    expect(fx.read().attachments.find((row) => row.id === 'x')?.deletedAt).toBeNull();
+
+    // 다른 리비전은 거부하고 아무것도 쓰지 않는다.
+    const before = fx.read();
+    await expect(repo.restoreItem('m1', revision + 1)).rejects.toMatchObject({ code: 'invalid', message: 'item_unavailable' });
+    expect(fx.read()).toEqual(before);
+
+    const back = await repo.restoreItem('m1', revision);
+    expect(back.deletedAt).toBeNull();
+    // 원래 자리(createdAt 내림차순)로 돌아오고, 따로 지워 둔 첨부 q는 그대로 지워져 있다.
+    expect(repo.getSnapshot().items.map((row) => row.id)).toEqual(['other', 'm2', 'm1']);
+    expect(repo.getSnapshot().attachments.map((row) => row.id).sort()).toEqual(['p', 'x']);
+    expect(fx.read().attachments.find((row) => row.id === 'q')?.deletedAt).toBe(NOW - 5);
+
+    // 이미 되살렸거나 행이 없으면 거부한다.
+    await expect(repo.restoreItem('m1', revision)).rejects.toMatchObject({ message: 'item_unavailable' });
+    await expect(repo.restoreItem('nope', revision)).rejects.toMatchObject({ message: 'item_unavailable' });
+    await expect(repo.deleteItem('nope')).rejects.toMatchObject({ message: 'item_unavailable' });
+  });
+
+  it('U-41b 노트가 비활성이면 book_unavailable, 노트 연쇄 삭제 리비전과 어긋나면 item_unavailable', async () => {
+    const a = book('a');
+    const b = book('b', { isDefault: false });
+    const fx = memoryDb({ books: [a, b], meta: { defaultBookId: 'a' }, items: [memo('m', 'b'), memo('c', 'b')] });
+    const { repo } = fx;
+    await repo.init();
+    const { revision } = await repo.deleteItem('m');
+    // c는 노트와 함께 지워진다(노트 삭제 시각 = NOW). m은 revision(NOW)이 같아 노트만 비활성이면 book_unavailable이다.
+    await repo.deleteBook('b', 'delete');
+    const before = fx.read();
+    await expect(repo.restoreItem('m', revision)).rejects.toMatchObject({ code: 'book_unavailable' });
+    expect(fx.read()).toEqual(before);
+    // 노트 연쇄로 지워진 메모는 다른 시각의 리비전으로는 되살릴 수 없다.
+    await expect(repo.restoreItem('c', revision - 1)).rejects.toMatchObject({ message: 'item_unavailable' });
+  });
+
+  it('U-42 정리 경계: now-30일+1은 남고 now-30일은 행·첨부·blob이 지워진다', async () => {
+    const a = book('a');
+    const oldKey = keyAged(40 * DAY);
+    const keptKey = keyAged(45 * DAY);
+    const fx = memoryDb({
+      books: [a, book('gone', { isDefault: false, deletedAt: NOW - RETENTION_MS, coverLocalUri: `idb-file:cover:gone:${oldKey}` }),
+        book('stay', { isDefault: false, deletedAt: NOW - RETENTION_MS + 1 })],
+      meta: { defaultBookId: 'a' },
+      items: [
+        memo('edge', 'a', { deletedAt: NOW - RETENTION_MS, thumbnailLocalUri: `idb-file:${oldKey}` }),
+        memo('fresh', 'a', { deletedAt: NOW - RETENTION_MS + 1, thumbnailLocalUri: `idb-file:${keptKey}` }),
+        memo('live', 'a'),
+      ],
+      attachments: [attach('a-edge', 'edge', { deletedAt: NOW - RETENTION_MS }), attach('a-fresh', 'fresh', { deletedAt: NOW - RETENTION_MS + 1 })],
+    }, [stored(oldKey), stored(keptKey), stored('a-edge'), stored('a-fresh')]);
+    // a-edge·a-fresh는 UUID가 아니라 시각을 읽을 수 없어 참조가 끊겨도 지우지 않는다(U-43과 같은 규칙).
+    await fx.repo.init();
+    const counts = await fx.repo.purgeExpired();
+    expect(counts).toEqual({ items: 1, attachments: 1, books: 1, files: 1 });
+    expect(fx.read().items.map((row) => row.id).sort()).toEqual(['fresh', 'live']);
+    expect(fx.read().attachments.map((row) => row.id)).toEqual(['a-fresh']);
+    expect(fx.read().books.map((row) => row.id).sort()).toEqual(['a', 'stay']);
+    // 지워진 표지·썸네일 키만 사라지고, 30일 안의 삭제 행이 가리키는 blob은 남는다.
+    expect([...fx.files().keys()].sort()).toEqual([keptKey, 'a-edge', 'a-fresh'].sort());
+  });
+
+  it('U-43 무참조 blob은 생성 30일부터 지우고 읽을 수 없는 키·참조된 키는 남기며 실패하면 전부 남는다', async () => {
+    const a = book('a');
+    const day29 = keyAged(29 * DAY);
+    const day30 = keyAged(30 * DAY);
+    const used = keyAged(90 * DAY);
+    const fx = memoryDb({
+      books: [a], meta: { defaultBookId: 'a' },
+      items: [memo('live', 'a', { thumbnailLocalUri: `idb-file:${used}` })],
+    }, [stored(day29), stored(day30), stored(used), stored('not-a-uuid'), stored('cover:a:garbage')]);
+    await fx.repo.init();
+    fx.failNextWrite();
+    await expect(fx.repo.purgeExpired()).rejects.toMatchObject({ code: 'quota' });
+    expect(fx.files().size).toBe(5);
+    expect(await fx.repo.purgeExpired()).toEqual({ items: 0, attachments: 0, books: 0, files: 1 });
+    expect([...fx.files().keys()].sort()).toEqual([day29, used, 'not-a-uuid', 'cover:a:garbage'].sort());
+  });
+
+  it('U-44 삭제 뒤 늦은 updateEditorItem·applyMedia는 쓰기 0이고 snapshot에서 되살아나지 않는다', async () => {
+    const a = book('a');
+    const fx = memoryDb({
+      books: [a], meta: { defaultBookId: 'a' }, items: [memo('m', 'a', { content: '![[p]]' })], attachments: [attach('p', 'm')],
+    });
+    await fx.repo.init();
+    await fx.repo.deleteItem('m');
+    const before = fx.read();
+    await expect(fx.repo.updateEditorItem('m', { base: { content: '![[p]]' }, patch: { title: '늦은 저장' } }))
+      .rejects.toMatchObject({ message: 'item_unavailable' });
+    expect(await fx.repo.applyMedia('m', 'p', { width: 1, height: 1, durationMs: null, thumbnail: null })).toBe(false);
+    expect(fx.read()).toEqual(before);
+    expect(fx.repo.getSnapshot().items).toEqual([]);
+  });
+});
+
+describe('WP-2C-2 S-02 파일 첨부 편집', () => {
+  const png = (name: string) => new File([new Uint8Array([1, 2, 3])], name, { type: 'image/png' });
+  const mp3 = (name: string) => new File([new Uint8Array([1, 2, 3])], name, { type: 'audio/mpeg' });
+  const tok = (id: string) => `![[${id}]]`;
+  // 같은 시각·같은 난수면 ID가 겹치므로 증가 난수 deps를 쓴다.
+  const mkDb = (seed: Parameters<typeof memoryDb>[0]) => {
+    const fx = memoryDb(seed);
+    return { ...fx, repo: createNotesRepo(fx.adapter, counterDeps()) };
+  };
+
+  it('U-45 insertAttachments는 줄바꿈 규칙대로 토큰을 넣고 토큰 안 위치는 끝으로 옮기며 한 트랜잭션에 쓴다', async () => {
+    const a = book('a');
+    const fx = mkDb({ books: [a], meta: { defaultBookId: 'a' }, items: [memo('m', 'a', { content: '첫 줄\n둘째 줄' })] });
+    await fx.repo.init();
+    fx.transact.mockClear();
+    const first = await fx.repo.insertAttachments('m', { baseContent: '첫 줄\n둘째 줄', at: '첫 줄\n'.length, files: [png('a.png'), mp3('b.mp3')] });
+    expect(fx.transact).toHaveBeenCalledOnce();
+    expect(fx.transact.mock.calls[0][0]).toEqual(['books', 'items', 'attachments', 'files']);
+    const [p1, p2] = first.attachments;
+    expect([p1.kind, p2.kind]).toEqual(['image', 'music']);
+    expect(first.item.content).toBe(`첫 줄\n${tok(p1.id)}\n${tok(p2.id)}\n둘째 줄`);
+    expect(first.item.type).toBe('image'); // 첫 유효 블록이 생겼으므로 유형이 따라간다
+    expect(fx.read().attachments).toHaveLength(2);
+    expect(fx.files().size).toBe(2);
+
+    // 줄 한가운데: 앞뒤에 줄바꿈이 붙는다.
+    const mid = await fx.repo.insertAttachments('m', { baseContent: first.item.content, at: 1, files: [png('c.png')] });
+    expect(mid.item.content).toBe(`첫\n${tok(mid.attachments[0].id)}\n 줄\n${tok(p1.id)}\n${tok(p2.id)}\n둘째 줄`);
+
+    // 토큰 안을 가리키는 위치는 토큰 끝으로 옮긴다.
+    const at = mid.item.content.indexOf(tok(p1.id)) + 3;
+    const inside = await fx.repo.insertAttachments('m', { baseContent: mid.item.content, at, files: [png('d.png')] });
+    const d = inside.attachments[0];
+    expect(inside.item.content).toContain(`${tok(p1.id)}\n${tok(d.id)}\n${tok(p2.id)}`);
+
+    // 맨 앞에 넣으면 첫 블록이 되어 유형이 바뀌고, typeLocked면 유지한다.
+    const head = await fx.repo.insertAttachments('m', { baseContent: inside.item.content, at: 0, files: [mp3('e.mp3')] });
+    expect(head.item.type).toBe('music');
+    const b = book('b');
+    const lockedFx = mkDb({ books: [b], meta: { defaultBookId: 'b' }, items: [memo('l', 'b', { content: '글', typeLocked: true })] });
+    await lockedFx.repo.init();
+    const locked = await lockedFx.repo.insertAttachments('l', { baseContent: '글', at: 0, files: [png('f.png')] });
+    expect(locked.item.type).toBe('text');
+  });
+
+  it('U-45b 링크 카드가 첫 블록이면 뒤에 파일을 넣어도 유형·sourceUrl이 카드를 따른다', async () => {
+    const a = book('a');
+    const content = '![[link:https://youtu.be/abc]]\n글';
+    const fx = mkDb({ books: [a], meta: { defaultBookId: 'a' },
+      items: [memo('m', 'a', { content, type: 'video', sourceUrl: 'https://youtu.be/abc' })] });
+    await fx.repo.init();
+    const out = await fx.repo.insertAttachments('m', { baseContent: content, at: content.length, files: [png('a.png')] });
+    expect(out.item.type).toBe('video');
+    expect(out.item.sourceUrl).toBe('https://youtu.be/abc');
+  });
+
+  it('U-46 상한 초과·기준 본문 불일치·쿼터 실패는 쓰기 0이다', async () => {
+    const a = book('a');
+    const ids = Array.from({ length: 9 }, (_, i) => `p${i}`);
+    const content = ids.map(tok).join('\n');
+    const fx = mkDb({
+      books: [a], meta: { defaultBookId: 'a' }, items: [memo('m', 'a', { content, type: 'image' })],
+      attachments: ids.map((id) => attach(id, 'm')),
+    });
+    await fx.repo.init();
+    const before = fx.read();
+    await expect(fx.repo.insertAttachments('m', { baseContent: content, at: 0, files: [png('x.png'), png('y.png')] }))
+      .rejects.toMatchObject({ code: 'invalid', message: 'too_many_attachments' });
+    await expect(fx.repo.insertAttachments('m', { baseContent: '다른 본문', at: 0, files: [png('x.png')] }))
+      .rejects.toMatchObject({ code: 'invalid', message: 'editor_conflict' });
+    fx.failNextWrite();
+    await expect(fx.repo.insertAttachments('m', { baseContent: content, at: 0, files: [png('x.png')] }))
+      .rejects.toMatchObject({ code: 'quota' });
+    expect(fx.read()).toEqual(before);
+    expect(fx.files().size).toBe(0);
+    expect(fx.repo.getSnapshot().attachments).toHaveLength(9);
+    await expect(fx.repo.insertAttachments('m', { baseContent: content, at: 0, files: [] }))
+      .rejects.toMatchObject({ code: 'empty' });
+  });
+
+  it('U-47 updateEditorItem은 순서 변경·토큰 빼기·되돌리기를 허용하고 남의·중복·상한 초과는 거부한다', async () => {
+    const a = book('a');
+    const fx = mkDb({
+      books: [a], meta: { defaultBookId: 'a' },
+      items: [memo('m', 'a', { content: `${tok('p')}\n${tok('q')}`, type: 'image' }), memo('o', 'a')],
+      attachments: [attach('p', 'm'), attach('q', 'm', { kind: 'video', mimeType: 'video/mp4' }), attach('x', 'o')],
+    });
+    await fx.repo.init();
+    const c0 = `${tok('p')}\n${tok('q')}`;
+    // 순서 변경 → 첫 블록이 q(video)로 바뀌어 유형이 따라간다.
+    const swapped = await fx.repo.updateEditorItem('m', { base: { content: c0 }, patch: { content: `${tok('q')}\n${tok('p')}` } });
+    expect(swapped.type).toBe('video');
+    // 빼기 → 소유 첨부 소프트 삭제, blob 유지(쓰기에 deleteFiles 없음), snapshot에서 제외
+    const c1 = swapped.content;
+    const removed = await fx.repo.updateEditorItem('m', { base: { content: c1 }, patch: { content: `${tok('q')}\n글` } });
+    const rowP = fx.read().attachments.find((at) => at.id === 'p');
+    expect(rowP?.deletedAt).not.toBeNull();
+    expect(fx.repo.getSnapshot().attachments.map((at) => at.id).sort()).toEqual(['q', 'x']);
+    // 다시 넣기 → 같은 첨부 되살림
+    const restored = await fx.repo.updateEditorItem('m', { base: { content: removed.content }, patch: { content: `${tok('q')}\n${tok('p')}` } });
+    expect(fx.read().attachments.find((at) => at.id === 'p')?.deletedAt).toBeNull();
+    expect(fx.repo.getSnapshot().attachments.map((at) => at.id).sort()).toEqual(['p', 'q', 'x']);
+    // 남의 첨부·처음 보는·중복 토큰
+    for (const bad of [`${restored.content}\n${tok('x')}`, `${restored.content}\n${tok('zz')}`, `${restored.content}\n${tok('p')}`]) {
+      await expect(fx.repo.updateEditorItem('m', { base: { content: restored.content }, patch: { content: bad } }))
+        .rejects.toMatchObject({ code: 'invalid', message: 'attachment_token_invalid' });
+    }
+  });
+
+  it('U-47b 10개에서 하나를 빼고 다른 파일을 넣은 뒤 뺀 토큰을 되돌리면 too_many_attachments이고 쓰기 0이다', async () => {
+    const a = book('a');
+    const ids = Array.from({ length: 10 }, (_, i) => `p${i}`);
+    const content = ids.map(tok).join('\n');
+    const fx = mkDb({
+      books: [a], meta: { defaultBookId: 'a' }, items: [memo('m', 'a', { content, type: 'image' })],
+      attachments: ids.map((id) => attach(id, 'm')),
+    });
+    await fx.repo.init();
+    const without = ids.slice(1).map(tok).join('\n');
+    const removed = await fx.repo.updateEditorItem('m', { base: { content }, patch: { content: without } });
+    const { item } = await fx.repo.insertAttachments('m', { baseContent: removed.content, at: removed.content.length, files: [png('n.png')] });
+    const before = fx.read();
+    await expect(fx.repo.updateEditorItem('m', { base: { content: item.content }, patch: { content: `${tok('p0')}\n${item.content}` } }))
+      .rejects.toMatchObject({ code: 'invalid', message: 'too_many_attachments' });
+    expect(fx.read()).toEqual(before);
+  });
+
+  it('U-48 첫 블록이 바뀌면 자동 썸네일을 비우고(user는 유지) 첫 파일이 아닌 applyMedia는 썸네일을 쓰지 않는다', async () => {
+    const a = book('a');
+    const content = `${tok('p')}\n${tok('q')}`;
+    const mk = (extra: Partial<Item>) => memo('m', 'a', { content, type: 'image', thumbnailLocalUri: 'idb-file:t', thumbnailSource: 'resize', ...extra });
+    const atts = [attach('p', 'm'), attach('q', 'm')];
+    const fx = mkDb({ books: [a], meta: { defaultBookId: 'a' }, items: [mk({})], attachments: atts });
+    await fx.repo.init();
+    const swapped = await fx.repo.updateEditorItem('m', { base: { content }, patch: { content: `${tok('q')}\n${tok('p')}` } });
+    expect(swapped).toMatchObject({ thumbnailLocalUri: null, thumbnailSource: 'procedural' });
+
+    const fu = mkDb({ books: [a], meta: { defaultBookId: 'a' }, items: [mk({ thumbnailSource: 'user' })], attachments: atts });
+    await fu.repo.init();
+    const kept = await fu.repo.updateEditorItem('m', { base: { content }, patch: { content: `${tok('q')}\n${tok('p')}` } });
+    expect(kept).toMatchObject({ thumbnailLocalUri: 'idb-file:t', thumbnailSource: 'user' });
+
+    const fa = mkDb({ books: [a], meta: { defaultBookId: 'a' }, items: [mk({ thumbnailLocalUri: null, thumbnailSource: 'procedural' })], attachments: atts });
+    await fa.repo.init();
+    const info = { width: 4, height: 3, durationMs: null, thumbnail: { blob: new Blob(['t'], { type: 'image/png' }), source: 'resize' as const } };
+    await fa.repo.applyMedia('m', 'q', info);
+    expect(fa.read().items[0]).toMatchObject({ thumbnailLocalUri: null, thumbnailSource: 'procedural' });
+    expect(fa.read().attachments.find((at) => at.id === 'q')).toMatchObject({ width: 4, height: 3 });
+    await fa.repo.applyMedia('m', 'p', info);
+    expect(fa.read().items[0].thumbnailSource).toBe('resize');
+  });
+});
+
+describe('WP-2C-3 링크 카드', () => {
+  const card = (url: string) => `![[link:${url}]]`;
+  const tok = (id: string) => `![[${id}]]`;
+  const mkDb = (seed: Parameters<typeof memoryDb>[0]) => {
+    const fx = memoryDb(seed);
+    return { ...fx, repo: createNotesRepo(fx.adapter, counterDeps()) };
+  };
+  const edit = (fx: ReturnType<typeof mkDb>, base: string, content: string) =>
+    fx.repo.updateEditorItem('m', { base: { content: base }, patch: { content } });
+
+  it('U-49a extractLinkCards·extractAttachmentTokens는 카드와 파일 토큰을 나눈다', () => {
+    const c = `글\n${tok('p')}\n${card('https://a.example/x')}\n${card('https://b.example')}`;
+    expect(extractAttachmentTokens(c)).toEqual(['p']);
+    expect(extractLinkCards(c)).toEqual(['https://a.example/x', 'https://b.example']);
+    expect(extractLinkCards('![[link:http://a b]]')).toEqual(['http://a b']);
+  });
+
+  it('U-49b 잘못된 주소(ftp·공백·`]`·`[`)는 link_invalid이고 쓰기 0이다', async () => {
+    const a = book('a');
+    const fx = mkDb({ books: [a], meta: { defaultBookId: 'a' }, items: [memo('m', 'a', { content: '글' })] });
+    await fx.repo.init();
+    const before = fx.read();
+    for (const bad of ['ftp://a.example', 'http://a b', 'http://a]b', 'http://a[b', 'a.example', '']) {
+      await expect(edit(fx, '글', `글\n${card(bad)}`)).rejects.toMatchObject({ code: 'invalid', message: 'link_invalid' });
+    }
+    expect(fx.read()).toEqual(before);
+    await expect(fx.repo.createEditorItem({ title: null, content: card('ftp://a.example') }))
+      .rejects.toMatchObject({ code: 'invalid', message: 'link_invalid' });
+  });
+
+  it('U-49c 파일 9 + 카드 2는 too_many_attachments이고 쓰기 0이다', async () => {
+    const a = book('a');
+    const ids = Array.from({ length: 9 }, (_, i) => `p${i}`);
+    const content = ids.map(tok).join('\n');
+    const fx = mkDb({
+      books: [a], meta: { defaultBookId: 'a' }, items: [memo('m', 'a', { content, type: 'image' })],
+      attachments: ids.map((id) => attach(id, 'm')),
+    });
+    await fx.repo.init();
+    const before = fx.read();
+    await expect(edit(fx, content, `${content}\n${card('https://a.example')}\n${card('https://b.example')}`))
+      .rejects.toMatchObject({ code: 'invalid', message: 'too_many_attachments' });
+    expect(fx.read()).toEqual(before);
+    const ok = await edit(fx, content, `${content}\n${card('https://a.example')}`);
+    expect(ok.content.endsWith(card('https://a.example'))).toBe(true);
+    // 카드가 한 칸을 차지하므로 파일 삽입은 거부된다.
+    await expect(fx.repo.insertAttachments('m', {
+      baseContent: ok.content, at: 0, files: [new File([new Uint8Array([1])], 'a.png', { type: 'image/png' })],
+    })).rejects.toMatchObject({ code: 'invalid', message: 'too_many_attachments' });
+  });
+
+  it('U-49d 첫 블록이 카드면 type·sourceUrl이 따라가고 linkMeta는 비며 typeLocked는 유형을 유지한다', async () => {
+    const a = book('a');
+    const meta = { title: 't', description: null, image: null, fetchedAt: NOW };
+    const fx = mkDb({ books: [a], meta: { defaultBookId: 'a' }, items: [memo('m', 'a', { content: '글' })] });
+    await fx.repo.init();
+    const yt = 'https://www.youtube.com/watch?v=abc';
+    const one = await edit(fx, '글', `${card(yt)}\n글`);
+    expect(one).toMatchObject({ type: 'video', sourceUrl: yt, linkMeta: null });
+
+    const locked = mkDb({
+      books: [a], meta: { defaultBookId: 'a' },
+      items: [memo('m', 'a', { content: '글', type: 'image', typeLocked: true, linkMeta: meta as never })],
+    });
+    await locked.repo.init();
+    const kept = await edit(locked, '글', `${card(yt)}\n글`);
+    expect(kept).toMatchObject({ type: 'image', sourceUrl: yt, linkMeta: null });
+
+    // 새 메모를 카드로 시작해도 같은 규칙이다.
+    const made = await fx.repo.createEditorItem({ title: null, content: `${card('https://open.spotify.com/track/1')}\n메모` });
+    expect(made).toMatchObject({ type: 'music', sourceUrl: 'https://open.spotify.com/track/1' });
+  });
+
+  it('U-49e 카드를 빼면 sourceUrl을 비우고 다시 판정한다(텍스트·둘째 카드·파일)', async () => {
+    const a = book('a');
+    const fx = mkDb({ books: [a], meta: { defaultBookId: 'a' }, items: [memo('m', 'a', { content: '글' })] });
+    await fx.repo.init();
+    const u1 = 'https://one.example/a';
+    const u2 = 'https://www.youtube.com/watch?v=zz';
+    const added = await edit(fx, '글', `글\n${card(u1)}`);
+    expect(added).toMatchObject({ type: 'link', sourceUrl: u1 });
+    const removed = await edit(fx, added.content, '글');
+    expect(removed).toMatchObject({ type: 'text', sourceUrl: null, linkMeta: null });
+
+    // 카드 2개 중 첫 카드를 빼면 둘째 카드 주소로 바뀐다.
+    const two = await edit(fx, removed.content, `${card(u1)}\n${card(u2)}`);
+    expect(two.sourceUrl).toBe(u1);
+    const second = await edit(fx, two.content, card(u2));
+    expect(second).toMatchObject({ type: 'video', sourceUrl: u2 });
+
+    // 카드를 빼고 남은 첫 블록이 파일이면 그 파일 종류가 유형이고 sourceUrl은 null이다.
+    const fy = mkDb({
+      books: [a], meta: { defaultBookId: 'a' },
+      items: [memo('m', 'a', { content: `${card(u1)}\n${tok('p')}`, type: 'link', sourceUrl: u1 })],
+      attachments: [attach('p', 'm', { kind: 'music', mimeType: 'audio/mpeg' })],
+    });
+    await fy.repo.init();
+    const file = await edit(fy, `${card(u1)}\n${tok('p')}`, tok('p'));
+    expect(file).toMatchObject({ type: 'music', sourceUrl: null });
+  });
+
+  it('U-49f 단독 URL로 저장된 예전 메모의 sourceUrl은 글을 덧붙여도 유지된다', async () => {
+    const a = book('a');
+    const url = 'https://old.example/page';
+    const fx = mkDb({
+      books: [a], meta: { defaultBookId: 'a' }, items: [memo('m', 'a', { content: url, type: 'link', sourceUrl: url })],
+    });
+    await fx.repo.init();
+    const next = await edit(fx, url, `${url}\n덧붙인 글`);
+    expect(next).toMatchObject({ type: 'link', sourceUrl: url });
   });
 });

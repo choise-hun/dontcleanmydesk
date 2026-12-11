@@ -37,6 +37,7 @@
 }
 
 .header {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -62,6 +63,51 @@
 
 .iconBtn:hover {
   background: var(--surface2);
+}
+
+.menu {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% - 4px);
+  right: 16px;
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: 0 2px 3px var(--shadow-contact), 0 8px 14px var(--shadow-direction);
+}
+
+.menuItem {
+  /* 홈의 전역 button 규칙(inline-grid·가운데 정렬)을 덮어쓴다. */
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menuItem:hover {
+  background: var(--surface2);
+}
+
+.menuItem[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
+}
+
+.menuHint {
+  padding: 0 16px 8px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .bookSelect {
@@ -137,6 +183,7 @@
 }
 
 .mediaBlock {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -291,18 +338,67 @@
   display: none;
 }
 
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.toolbarWrap {
+  position: relative;
   flex: none;
   box-sizing: border-box;
   height: 56px;
-  padding: 0 16px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  box-sizing: border-box;
+  height: 56px;
+  padding: 0 8px;
   border-top: 1px solid var(--line);
   background: var(--bg);
   overflow-x: auto;
   overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.toolbar::-webkit-scrollbar {
+  display: none;
+}
+
+.toolbarScroll {
+  height: 100%;
+  border-top: 0;
+  background: transparent;
+}
+
+.toolbarNav {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.toolbarNavLeft {
+  left: 4px;
+}
+
+.toolbarNavRight {
+  right: 4px;
 }
 
 .toolBtn {
@@ -334,4 +430,180 @@
   flex-direction: column;
   gap: 12px;
   padding: 24px 16px;
+}
+
+.blockTools {
+  position: absolute;
+  z-index: 1;
+  top: 4px;
+  right: 4px;
+}
+
+.blockMenu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: 0 2px 3px var(--shadow-contact), 0 8px 14px var(--shadow-direction);
+}
+
+.removedSlot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-card);
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.notice {
+  margin: 0;
+  padding: 0 16px 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.notice:empty {
+  display: none;
+}
+
+.mediaZoom {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+  text-align: left;
+}
+
+.mediaVideo {
+  display: block;
+  width: 100%;
+  max-height: 60vh;
+  background: var(--bg);
+  object-fit: contain;
+}
+
+.audioLabel {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding-right: 44px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.mediaAudio {
+  display: block;
+  width: 100%;
+}
+
+.linkBlock {
+  padding-right: 52px;
+}
+
+.linkCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 2px;
+  min-width: 0;
+  min-height: 44px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.linkCardTitle {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.linkCardDomain {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.linkCardUrl {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.linkInput {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 16px;
+}
+
+.viewer {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--surface);
+  color: var(--ink);
+  overflow: hidden;
+}
+
+.viewer::backdrop {
+  background: var(--scrim);
+}
+
+.viewerImg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.viewerClose {
+  position: absolute;
+  z-index: 1;
+  top: 8px;
+  right: 8px;
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
 }

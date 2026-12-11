@@ -1,9 +1,11 @@
 import { type JSX, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
-  type Attachment, type Book, type EditorPatch, type Item, LIMITS, normalizeTag, normalizeTags, notes, NotesError,
-  suggestTags,
+  type Attachment, type Book, type EditorPatch, type Item, isValidLinkUrl, LIMITS, type LinkMeta, normalizeTag, normalizeTags,
+  notes, NotesError, QUICK_FILE_LIMIT, suggestTags,
 } from '@/data/notes';
+import { checkFile } from '@/data/capture';
+import { fileMessage } from '@/features/capture/useCapture.web';
 import { useFileUrl } from '@/platform/media.web';
 // @ts-expect-error Expo web CSS Module import (no global *.module.css d.ts in repo)
 import rawStyles from './editor.module.css';
@@ -11,6 +13,9 @@ import rawStyles from './editor.module.css';
 const styles = rawStyles as Record<string, string>;
 const AUTO_SAVE_MS = 500;
 const DAYS = ['일', '월', '화', '수', '목', '금', '토'] as const;
+const LIMIT_NOTICE = '첨부는 10개까지예요.';
+const LINK_PREFIX = 'link:';
+const LINK_HINT = 'http 또는 https 주소를 넣어 주세요';
 
 type FormatKind = 'bold' | 'italic' | 'ul' | 'ol';
 
@@ -46,7 +51,8 @@ function isSafeHttpUrl(url: string | null): url is string {
 function splitContentTokens(content: string): { texts: string[]; tokens: string[] } {
   const texts: string[] = [];
   const tokens: string[] = [];
-  const regex = /!\[\[([^\]]*)\]\]/g;
+  // 링크 카드(`link:<url>`)는 `]]` 까지 읽어 저장소 extractBlocks 와 같은 경계로 나눈다.
+  const regex = /!\[\[(link:.*?|[^\]]*)\]\]/g;
   let last = 0;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(content)) !== null) {
@@ -101,52 +107,225 @@ function renderInlineMarkdown(line: string, keyPrefix: string): ReactNode[] {
   return nodes;
 }
 
-function MarkdownPreview({ content }: { content: string }) {
-  const cleaned = content.replace(/!\[\[[^\]]*\]\]/g, '').replace(/\r\n?/g, '\n');
-  const lines = cleaned.split('\n');
+function MarkdownPreview({ texts, renderBlock }: { texts: readonly string[]; renderBlock(index: number): ReactNode }) {
   const blocks: ReactNode[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    if (/^- /.test(lines[i])) {
-      const items: ReactNode[] = [];
-      while (i < lines.length && /^- /.test(lines[i])) {
-        items.push(<li key={`ul-${i}`}>{renderInlineMarkdown(lines[i].slice(2), `ul-${i}`)}</li>);
-        i++;
+  const lastIndex = texts.length - 1;
+  texts.forEach((segment, s) => {
+    // 글 조각과 블록 사이의 줄바꿈은 블록 경계이므로 빈 줄로 그리지 않는다(D-V5).
+    let seg = segment.replace(/\r\n?/g, '\n');
+    if (s > 0 && seg.startsWith('\n')) seg = seg.slice(1);
+    if (s < lastIndex && seg.endsWith('\n')) seg = seg.slice(0, -1);
+    if (seg !== '' || texts.length === 1) {
+      const lines = seg.split('\n');
+      let i = 0;
+      while (i < lines.length) {
+        const key = `${s}-${i}`;
+        if (/^- /.test(lines[i])) {
+          const items: ReactNode[] = [];
+          while (i < lines.length && /^- /.test(lines[i])) {
+            items.push(<li key={`ul-${s}-${i}`}>{renderInlineMarkdown(lines[i].slice(2), `ul-${s}-${i}`)}</li>);
+            i++;
+          }
+          blocks.push(<ul key={`ulg-${s}-${i}`}>{items}</ul>);
+        } else if (/^\d+\. /.test(lines[i])) {
+          const items: ReactNode[] = [];
+          while (i < lines.length && /^\d+\. /.test(lines[i])) {
+            items.push(<li key={`ol-${s}-${i}`}>{renderInlineMarkdown(lines[i].replace(/^\d+\. /, ''), `ol-${s}-${i}`)}</li>);
+            i++;
+          }
+          blocks.push(<ol key={`olg-${s}-${i}`}>{items}</ol>);
+        } else {
+          blocks.push(<p key={`p-${key}`}>{lines[i] ? renderInlineMarkdown(lines[i], `p-${key}`) : '\u00A0'}</p>);
+          i++;
+        }
       }
-      blocks.push(<ul key={`ulg-${i}`}>{items}</ul>);
-    } else if (/^\d+\. /.test(lines[i])) {
-      const items: ReactNode[] = [];
-      while (i < lines.length && /^\d+\. /.test(lines[i])) {
-        items.push(<li key={`ol-${i}`}>{renderInlineMarkdown(lines[i].replace(/^\d+\. /, ''), `ol-${i}`)}</li>);
-        i++;
-      }
-      blocks.push(<ol key={`olg-${i}`}>{items}</ol>);
-    } else {
-      blocks.push(<p key={`p-${i}`}>{lines[i] ? renderInlineMarkdown(lines[i], `p-${i}`) : '\u00A0'}</p>);
-      i++;
     }
-  }
+    const block = s < lastIndex ? renderBlock(s) : null;
+    if (block) blocks.push(<div key={`blk-${s}`}>{block}</div>);
+  });
   return <div className={styles.preview} aria-label="미리보기">{blocks}</div>;
 }
 
-function MediaBlock({ tokenId, attachment }: { tokenId: string; attachment: Attachment | null }) {
+function formatDuration(ms: number | null): string {
+  if (ms == null || ms < 0) return '';
+  const total = Math.round(ms / 1000);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+function LinkCard({ token, url, title, actions }: { token: string; url: string; title: string | null; actions: ReactNode }) {
+  const safe = isValidLinkUrl(url);
+  let domain = url;
+  if (safe) {
+    try {
+      domain = new URL(url).hostname.replace(/^www\./, '');
+    } catch {
+      domain = url;
+    }
+  }
+  return (
+    <div className={`${styles.mediaBlock} ${styles.linkBlock}`} data-token-id={token}>
+      {actions}
+      {safe ? (
+        <a className={styles.linkCard} data-block-kind="link" href={url} target="_blank" rel="noopener noreferrer">
+          {title && <span className={styles.linkCardTitle}>{title}</span>}
+          <span className={styles.linkCardDomain}>{domain}</span>
+          <span className={styles.linkCardUrl}>{url}</span>
+        </a>
+      ) : (
+        <p className={styles.mediaMissing}>사용할 수 없는 링크예요</p>
+      )}
+    </div>
+  );
+}
+
+function FileBlock({ tokenId, attachment, title, actions, onZoom }: {
+  tokenId: string;
+  attachment: Attachment | null;
+  title: string;
+  actions: ReactNode;
+  onZoom(url: string, token: string): void;
+}) {
   const url = useFileUrl(attachment?.localUri ?? null);
+  // 실패는 그 객체 URL에 대해서만 기억한다(파일이 바뀌면 다시 시도).
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const failed = url !== null && failedUrl === url;
   if (!attachment) {
     return (
       <div className={styles.mediaBlock} data-token-id={tokenId}>
+        {actions}
         <p className={styles.mediaMissing}>첨부를 찾을 수 없어요 (원본 참조 유지)</p>
       </div>
     );
   }
+  const ratio = attachment.width && attachment.height ? attachment.width / attachment.height : undefined;
+  const fail = () => setFailedUrl(url);
+  let body: ReactNode;
+  if (!url) {
+    body = <p className={styles.mediaMissing}>파일을 불러오는 중…</p>;
+  } else if (failed) {
+    // D-V4: 평상시에는 원본 링크를 두지 않고 재생·표시에 실패했을 때만 보인다.
+    body = (
+      <>
+        <p className={styles.mediaMissing}>이 기기에서 재생할 수 없어요</p>
+        <a className={styles.mediaLink} href={url} target="_blank" rel="noopener noreferrer">원본 파일 열기</a>
+      </>
+    );
+  } else if (attachment.kind === 'image') {
+    body = (
+      <button type="button" data-zoom className={styles.mediaZoom} aria-label="이미지 크게 보기"
+        onClick={() => onZoom(url, tokenId)}>
+        <img className={styles.mediaImg} src={url} alt="첨부 이미지" onError={fail} />
+      </button>
+    );
+  } else if (attachment.kind === 'video') {
+    body = (
+      <video className={styles.mediaVideo} style={ratio ? { aspectRatio: String(ratio) } : undefined}
+        src={url} controls preload="metadata" playsInline aria-label="첨부 영상" onError={fail} />
+    );
+  } else {
+    const length = formatDuration(attachment.durationMs);
+    body = (
+      <>
+        <p className={styles.audioLabel}><span>{title.trim() || '음악'}</span>{length && <span>{length}</span>}</p>
+        <audio className={styles.mediaAudio} src={url} controls preload="metadata" aria-label="첨부 음악" onError={fail} />
+      </>
+    );
+  }
   return (
     <div className={styles.mediaBlock} data-token-id={tokenId}>
-      {attachment.kind === 'image' && url && <img className={styles.mediaImg} src={url} alt="첨부 이미지" />}
-      {url ? (
-        <a className={styles.mediaLink} href={url} target="_blank" rel="noopener noreferrer">
-          원본 파일 열기 ({attachment.kind})
-        </a>
-      ) : (
-        <p className={styles.mediaMissing}>파일을 불러오는 중…</p>
+      {actions}
+      {body}
+    </div>
+  );
+}
+
+function MediaBlock({ tokenId, attachment, title, linkTitle, actions, onZoom }: {
+  tokenId: string;
+  attachment: Attachment | null;
+  title: string;
+  linkTitle: string | null;
+  actions: ReactNode;
+  onZoom(url: string, token: string): void;
+}) {
+  if (tokenId.startsWith(LINK_PREFIX)) {
+    return <LinkCard token={tokenId} url={tokenId.slice(LINK_PREFIX.length)} title={linkTitle} actions={actions} />;
+  }
+  return <FileBlock tokenId={tokenId} attachment={attachment} title={title} actions={actions} onZoom={onZoom} />;
+}
+
+/** 이미지 크게 보기(D-V3): 에디터 dialog 안에 중첩한 modal. Esc는 이 창만 닫는다. */
+function MediaViewer({ url, onClose }: { url: string; onClose(): void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    return () => { if (dialog?.open) dialog.close(); };
+  }, []);
+  return (
+    <dialog id="mediaViewer" ref={ref} className={styles.viewer} aria-label="이미지 보기" onClose={onClose}
+      // React는 cancel을 트리 위로 올려 보내므로, 보기 창의 Esc가 에디터 닫기로 번지지 않게 막는다(D-V3).
+      onCancel={(event) => event.stopPropagation()}
+      onClick={(event) => { if (event.target === event.currentTarget) ref.current?.close(); }}>
+      <button id="mediaViewerClose" type="button" aria-label="닫기" className={styles.viewerClose}
+        onClick={() => ref.current?.close()}>
+        <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="1.75" strokeLinecap="round">
+          <path d="M6 6l12 12M18 6 6 18" />
+        </svg>
+      </button>
+      <img className={styles.viewerImg} src={url} alt="첨부 이미지 크게 보기" />
+    </dialog>
+  );
+}
+
+function BlockActions({ open, first, last, busy, onToggle, onOpen, onClose, onMove, onRemove }: {
+  open: boolean;
+  first: boolean;
+  last: boolean;
+  busy: boolean;
+  onToggle(): void;
+  onOpen(): void;
+  onClose(): void;
+  onMove(delta: -1 | 1): void;
+  onRemove(): void;
+}) {
+  const items: { label: string; disabled: boolean; run(): void }[] = [
+    { label: '위로', disabled: first, run: () => onMove(-1) },
+    { label: '아래로', disabled: last, run: () => onMove(1) },
+    { label: '빼기', disabled: false, run: onRemove },
+  ];
+  return (
+    <div className={styles.blockTools}>
+      <button type="button" data-block-more aria-label="첨부 더 보기" aria-haspopup="menu" aria-expanded={open}
+        className={styles.iconBtn} disabled={busy} onClick={onToggle}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowDown' || open) return;
+          event.preventDefault();
+          onOpen();
+        }}>
+        <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="currentColor">
+          <circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" />
+        </svg>
+      </button>
+      {open && (
+        <div data-block-menu role="menu" aria-label="첨부 더 보기" className={styles.blockMenu}
+          onKeyDown={(event) => {
+            const nodes = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+            const at = nodes.indexOf(document.activeElement as HTMLElement);
+            const go = (to: number) => { event.preventDefault(); nodes[(to + nodes.length) % nodes.length]?.focus(); };
+            if (event.key === 'ArrowDown') go(at + 1);
+            else if (event.key === 'ArrowUp') go(at - 1);
+            else if (event.key === 'Home') go(0);
+            else if (event.key === 'End') go(nodes.length - 1);
+            else if (event.key === 'Tab') onClose();
+          }}>
+          {items.map((item) => (
+            <button key={item.label} type="button" role="menuitem" className={styles.menuItem}
+              aria-disabled={item.disabled} onClick={() => { if (!item.disabled) item.run(); }}>
+              {item.label}
+            </button>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -168,6 +347,8 @@ function errorMessage(error: unknown): { message: string; conflict?: boolean; mi
       if (error.message === 'tag_too_long') return { message: `태그는 ${LIMITS.tagLength}자까지 쓸 수 있어요.` };
       if (error.message === 'too_many_tags') return { message: `태그는 최대 ${LIMITS.tagCount}개까지 붙일 수 있어요.` };
       if (error.message === 'attachment_token_invalid') return { message: '첨부 참조를 변경할 수 없어요.' };
+      if (error.message === 'too_many_attachments') return { message: LIMIT_NOTICE };
+      if (error.message === 'link_invalid') return { message: LINK_HINT };
     }
   }
   return { message: '저장하지 못했어요. 다시 시도하거나 편집을 폐기할 수 있어요.' };
@@ -179,6 +360,7 @@ function sameTagList(a: readonly string[], b: readonly string[]): boolean {
 
 export default function MemoEditor({
   sessionId, itemId, initialBookId, initialContent = '', books, items, attachments, onClose, onCommittedInitialDraft,
+  onDeleted, onAttachmentsInserted,
 }: {
   sessionId: number;
   itemId: string | null;
@@ -189,12 +371,17 @@ export default function MemoEditor({
   attachments: readonly Attachment[];
   onClose(): void;
   onCommittedInitialDraft?(draft: string): void;
+  /** 삭제가 커밋된 뒤, 에디터가 닫히기 직전에 불린다. revision으로 실행 취소(restoreItem)한다. */
+  onDeleted?(itemId: string, revision: number): void;
+  /** 첨부가 커밋된 뒤(트랜잭션 밖) 호출된다. 홈이 미디어 후처리(치수·썸네일)를 잇는다. */
+  onAttachmentsInserted?(itemId: string, files: readonly File[], attachments: readonly Attachment[]): void;
 }): JSX.Element {
   const initialItem = useMemo(() => (itemId ? items.find((row) => row.id === itemId) ?? null : null), [itemId, items]);
   const [unavailable, setUnavailable] = useState(() => Boolean(itemId && !initialItem));
   const [committedId, setCommittedId] = useState<string | null>(() => initialItem?.id ?? null);
   const [createdAt] = useState(() => initialItem?.createdAt ?? Date.now());
   const [sourceUrl, setSourceUrl] = useState(() => initialItem?.sourceUrl ?? null);
+  const [linkMeta, setLinkMeta] = useState<LinkMeta | null>(() => initialItem?.linkMeta ?? null);
 
   const [draft, setDraft] = useState<EditorDraft>(() => ({
     title: initialItem?.title ?? '',
@@ -209,8 +396,37 @@ export default function MemoEditor({
   const [saveError, setSaveError] = useState('');
   const [conflict, setConflict] = useState(false);
   const [canDiscard, setCanDiscard] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteFailed, setDeleteFailed] = useState(false);
+  const [attaching, setAttaching] = useState(false);
+  const [notice, setNotice] = useState('');
+  // 뺀 블록의 자리표시. ordinal은 뺀 블록의 순번이며, 그 번호의 글 조각 바로 뒤에 보인다(에디터를 닫을 때까지 유지).
+  const [removed, setRemoved] = useState<{ token: string; ordinal: number; offset: number; trimmed: boolean }[]>([]);
+  const [blockMenu, setBlockMenu] = useState<number | null>(null);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkValue, setLinkValue] = useState('');
+  const [linkError, setLinkError] = useState('');
+  const [viewer, setViewer] = useState<{ url: string; token: string } | null>(null);
+  const [toolbarScroll, setToolbarScroll] = useState({ left: false, right: false });
 
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuOpenRef = useRef(false);
+  const deletingRef = useRef(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const blockMenuIdRef = useRef<number | null>(null);
+  const linkOpenRef = useRef(false);
+  const linkInputRef = useRef<HTMLInputElement>(null);
+  const attachingRef = useRef(false);
+  const insertAtRef = useRef(0);
+  const focusedOnceRef = useRef(false);
+  const pendingFocusRef = useRef<string | null>(null);
+  const thumbRef = useRef<string | null>(initialItem?.thumbnailLocalUri ?? null);
+  const attachmentsRef = useRef(attachments);
+  useLayoutEffect(() => { attachmentsRef.current = attachments; });
   const activeBodyRef = useRef<HTMLTextAreaElement | null>(null);
   const activeSegmentRef = useRef(0);
   const mountedSessionRef = useRef(sessionId);
@@ -258,6 +474,8 @@ export default function MemoEditor({
   }
 
   function updateDraft(next: EditorDraft) {
+    // 첨부를 넣는 동안에는 기준 본문이 어긋나지 않도록 변경을 받지 않는다(본문·도구 바는 읽기 전용).
+    if (attachingRef.current) return;
     draftRef.current = next;
     revisionRef.current += 1;
     failedRevisionRef.current = -1;
@@ -291,12 +509,26 @@ export default function MemoEditor({
     draftRef.current = next;
     setDraft(next);
     setSourceUrl(saved.sourceUrl);
+    setLinkMeta(saved.linkMeta);
+    rethumb(saved);
     savedRevisionRef.current = targetRev;
     setStatusText('저장됨');
     setSaveError('');
     setConflict(false);
     setCanDiscard(false);
     if (revisionRef.current > targetRev) scheduleSave();
+  }
+
+  // 첫 블록이 바뀌어 저장소가 자동 썸네일을 비웠으면, 새 첫 파일로 후처리를 다시 건다(D-M7).
+  function rethumb(saved: Item) {
+    thumbRef.current = saved.thumbnailLocalUri;
+    if (saved.thumbnailLocalUri || saved.thumbnailSource !== 'procedural' || !onAttachmentsInserted) return;
+    const owned = attachmentsRef.current.filter((at) => at.itemId === saved.id && at.deletedAt == null);
+    const first = splitContentTokens(saved.content).tokens.map((token) => owned.find((at) => at.id === token)).find(Boolean);
+    if (!first?.localUri) return;
+    void notes.readFile(first.localUri).then((blob) => {
+      if (blob) onAttachmentsInserted(saved.id, [new File([blob], first.id, { type: first.mimeType })], [first]);
+    });
   }
 
   function flush(manual: boolean): Promise<boolean> {
@@ -419,6 +651,223 @@ export default function MemoEditor({
     };
   }, []);
 
+  // D-V2: 한 번에 하나만 재생한다. 미디어 이벤트는 버블링하지 않으므로 캡처 단계에서 받는다.
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return undefined;
+    function onPlay(event: Event) {
+      dialog?.querySelectorAll<HTMLMediaElement>('video, audio').forEach((media) => {
+        if (media !== event.target) media.pause();
+      });
+    }
+    dialog.addEventListener('play', onPlay, true);
+    return () => dialog.removeEventListener('play', onPlay, true);
+  }, []);
+
+  useEffect(() => {
+    if (linkOpen) linkInputRef.current?.focus();
+  }, [linkOpen]);
+
+  function closeMenu(restoreFocus: boolean) {
+    menuOpenRef.current = false;
+    setMenuOpen(false);
+    if (restoreFocus) moreRef.current?.focus();
+  }
+
+  // APG Menu Button: 열면 첫 항목으로 포커스, Esc·바깥 클릭으로 닫고 버튼으로 돌아간다.
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    function onOutside(event: MouseEvent) {
+      const target = event.target;
+      if (target instanceof Node && !menuRef.current?.contains(target) && !moreRef.current?.contains(target)) {
+        closeMenu(false);
+      }
+    }
+    document.addEventListener('click', onOutside);
+    return () => document.removeEventListener('click', onOutside);
+  }, [menuOpen]);
+
+  function closeBlockMenu(restoreFocus: boolean) {
+    const index = blockMenuIdRef.current;
+    blockMenuIdRef.current = null;
+    setBlockMenu(null);
+    // 같은 주소의 카드가 둘일 수 있어 토큰이 아닌 블록 순번으로 버튼을 찾는다.
+    if (restoreFocus && index !== null) {
+      dialogRef.current?.querySelectorAll<HTMLElement>('[data-block-more]')[index]?.focus();
+    }
+  }
+
+  function toggleBlockMenu(index: number) {
+    const next = blockMenuIdRef.current === index ? null : index;
+    blockMenuIdRef.current = next;
+    setBlockMenu(next);
+  }
+
+  useEffect(() => {
+    if (!blockMenu) return undefined;
+    dialogRef.current?.querySelector<HTMLElement>('[data-block-menu] [role="menuitem"]')?.focus();
+    function onOutside(event: MouseEvent) {
+      const target = event.target;
+      if (target instanceof Element && !target.closest('[data-block-menu], [data-block-more]')) {
+        closeBlockMenu(false);
+      }
+    }
+    document.addEventListener('click', onOutside);
+    return () => document.removeEventListener('click', onOutside);
+  }, [blockMenu]);
+
+  // 순서 변경·빼기 뒤에 렌더가 끝나면 약속한 요소로 포커스를 옮긴다(S-03).
+  useEffect(() => {
+    const selector = pendingFocusRef.current;
+    if (!selector) return;
+    pendingFocusRef.current = null;
+    dialogRef.current?.querySelector<HTMLElement>(selector)?.focus();
+  });
+
+  /** 마지막으로 포커스가 있던 본문 조각의 커서 위치(전체 본문 기준). 포커스가 없었으면 본문 끝(D-M2). */
+  function currentInsertOffset(): number {
+    const parts = splitContentTokens(draftRef.current.content);
+    const area = activeBodyRef.current?.isConnected ? activeBodyRef.current : null;
+    const seg = Math.min(activeSegmentRef.current, parts.texts.length - 1);
+    let offset = 0;
+    for (let i = 0; i < seg; i++) offset += parts.texts[i].length + parts.tokens[i].length + 5;
+    return focusedOnceRef.current && area
+      ? offset + Math.min(area.selectionStart ?? parts.texts[seg].length, parts.texts[seg].length)
+      : draftRef.current.content.length;
+  }
+
+  function openFilePicker() {
+    if (preview || attachingRef.current || committedIdRef.current === null) return;
+    insertAtRef.current = currentInsertOffset();
+    fileRef.current?.click();
+  }
+
+  function openLinkBar() {
+    if (preview || attachingRef.current) return;
+    linkOpenRef.current = true;
+    setLinkValue('');
+    setLinkError('');
+    setNotice('');
+    setLinkOpen(true);
+  }
+
+  function closeLinkBar(restoreFocus: boolean) {
+    linkOpenRef.current = false;
+    setLinkOpen(false);
+    setLinkError('');
+    if (restoreFocus) pendingFocusRef.current = '#editorLink';
+  }
+
+  // D-L2: 마지막 커서 위치에 링크 카드 토큰을 넣고 기존 자동 저장 흐름으로 저장한다.
+  function submitLink() {
+    const raw = linkValue.trim();
+    let href = '';
+    try {
+      href = new URL(raw).href.replace(/\[/g, '%5B').replace(/\]/g, '%5D');
+    } catch {
+      href = '';
+    }
+    if (!raw || !isValidLinkUrl(href)) {
+      setLinkError(LINK_HINT);
+      return;
+    }
+    if (tokens.length >= QUICK_FILE_LIMIT) {
+      setLinkError(LIMIT_NOTICE);
+      return;
+    }
+    const content = draftRef.current.content;
+    const at = Math.min(Math.max(0, currentInsertOffset()), content.length);
+    const before = content.slice(0, at);
+    const after = content.slice(at);
+    const inserted = `${before}${before && !before.endsWith('\n') ? '\n' : ''}![[${LINK_PREFIX}${href}]]`
+      + `${after && !after.startsWith('\n') ? '\n' : ''}${after}`;
+    closeLinkBar(true);
+    updateDraft({ ...draftRef.current, content: inserted });
+  }
+
+  async function insertFiles(files: File[]) {
+    const id = committedIdRef.current;
+    if (!id || attachingRef.current || files.length === 0) return;
+    attachingRef.current = true;
+    setAttaching(true);
+    setNotice('');
+    clearTimer();
+    const slow = setTimeout(() => setStatusText('첨부하는 중…'), 1000);
+    try {
+      if (!(await flush(true))) return;
+      const baseContent = baseRef.current.content;
+      const room = QUICK_FILE_LIMIT - splitContentTokens(baseContent).tokens.length;
+      if (room <= 0) {
+        setNotice(LIMIT_NOTICE);
+        return;
+      }
+      const picked = files.slice(0, room);
+      // 종류·크기 거부는 어느 파일인지 알 수 있게 파일별로 미리 가려 안내한다(WP-2-3 문구 재사용).
+      const failed: string[] = [];
+      const good = picked.filter((file) => {
+        const check = checkFile(file);
+        if (!check.ok) failed.push(fileMessage(file, new NotesError('invalid', check.reason)));
+        return check.ok;
+      });
+      if (good.length > 0) {
+        let saved: { item: Item; attachments: Attachment[] };
+        try {
+          saved = await notes.insertAttachments(id, { baseContent, at: insertAtRef.current, files: good });
+        } catch (cause) {
+          if (mountedSessionRef.current !== sessionId) return;
+          const parsed = errorMessage(cause);
+          if (parsed.missing) setUnavailable(true);
+          setNotice(parsed.message);
+          return;
+        }
+        if (mountedSessionRef.current !== sessionId) return;
+        const { item, attachments: created } = saved;
+        baseRef.current = { ...baseRef.current, content: item.content };
+        draftRef.current = { ...draftRef.current, content: item.content };
+        setDraft(draftRef.current);
+        setSourceUrl(item.sourceUrl);
+        setLinkMeta(item.linkMeta);
+        thumbRef.current = item.thumbnailLocalUri;
+        setStatusText('저장됨');
+        onAttachmentsInserted?.(item.id, good, created);
+      }
+      const skipped = files.length - picked.length;
+      if (failed.length > 0) setNotice(failed[0] + (failed.length > 1 ? ` 외 ${failed.length - 1}개` : ''));
+      else if (skipped > 0) setNotice(`첨부는 10개까지예요 (${skipped}개 제외)`);
+    } catch (cause) {
+      if (mountedSessionRef.current === sessionId) setNotice(errorMessage(cause).message);
+    } finally {
+      clearTimeout(slow);
+      attachingRef.current = false;
+      setAttaching(false);
+    }
+  }
+
+  async function deleteMemo() {
+    const id = committedIdRef.current;
+    if (!id || deletingRef.current) return;
+    deletingRef.current = true;
+    setDeleting(true);
+    setDeleteFailed(false);
+    closeMenu(false);
+    clearTimer();
+    try {
+      // 삭제 의도가 우선이다. 마지막 변경 저장이 실패해도 삭제는 계속하고, 실행 취소는 마지막 저장본을 되살린다.
+      await flush(true);
+      const { revision } = await notes.deleteItem(id);
+      onDeleted?.(id, revision);
+      onClose();
+    } catch (cause) {
+      if (mountedSessionRef.current !== sessionId) return;
+      if (errorMessage(cause).missing) setUnavailable(true);
+      else setDeleteFailed(true);
+    } finally {
+      deletingRef.current = false;
+      setDeleting(false);
+    }
+  }
+
   async function requestClose() {
     clearTimer();
     if (unavailable) {
@@ -459,6 +908,7 @@ export default function MemoEditor({
         failedRevisionRef.current = -1;
         setDraft(next);
         setSourceUrl(latest.sourceUrl);
+        setLinkMeta(latest.linkMeta);
         setSaveError('');
         setConflict(false);
         setCanDiscard(false);
@@ -482,6 +932,96 @@ export default function MemoEditor({
     const nextTexts = texts.slice();
     nextTexts[index] = value;
     updateDraft({ ...draftRef.current, content: joinContentTokens(nextTexts, tokens) });
+  }
+
+  function removeBlock(index: number) {
+    const token = tokens[index];
+    const nextTexts = texts.slice();
+    const nextTokens = tokens.slice();
+    // 빈 줄이 두 겹이 되지 않게 앞 조각이 줄바꿈으로 끝나면 뒤 조각의 첫 줄바꿈을 하나 덜어 낸다.
+    const trimmed = texts[index].endsWith('\n') && texts[index + 1].startsWith('\n');
+    const tail = trimmed ? texts[index + 1].slice(1) : texts[index + 1];
+    nextTexts.splice(index, 2, texts[index] + tail);
+    nextTokens.splice(index, 1);
+    closeBlockMenu(false);
+    setNotice('');
+    setRemoved((rows) => [...rows, { token, ordinal: index, offset: texts[index].length, trimmed }]);
+    pendingFocusRef.current = `[data-removed-token="${CSS.escape(token)}"]`;
+    updateDraft({ ...draftRef.current, content: joinContentTokens(nextTexts, nextTokens) });
+  }
+
+  function restoreBlock(token: string, ordinal: number, offset: number, trimmed: boolean) {
+    if (tokens.length >= QUICK_FILE_LIMIT) {
+      // 그사이 빈 칸을 다른 첨부가 채웠다. 자리표시는 그대로 두고 안내만 한다(D-M6).
+      setNotice('첨부는 10개까지예요. 다른 첨부를 뺀 뒤 되돌려 주세요.');
+      return;
+    }
+    const at = Math.min(ordinal, tokens.length);
+    const nextTexts = texts.slice();
+    const nextTokens = tokens.slice();
+    nextTokens.splice(at, 0, token);
+    // 합쳐진 글을 뺀 자리에서 다시 둘로 가른다(앞뒤 글 사이 원래 위치 유지).
+    const merged = texts[at] ?? '';
+    const cut = Math.min(offset, merged.length);
+    nextTexts.splice(at, 1, merged.slice(0, cut), `${trimmed ? '\n' : ''}${merged.slice(cut)}`);
+    setNotice('');
+    setRemoved((rows) => rows.filter((row) => row.token !== token));
+    pendingFocusRef.current = `[data-token-id="${CSS.escape(token)}"] [data-block-more]`;
+    updateDraft({ ...draftRef.current, content: joinContentTokens(nextTexts, nextTokens) });
+  }
+
+  function moveBlock(index: number, delta: -1 | 1) {
+    const to = index + delta;
+    if (to < 0 || to >= tokens.length) return;
+    const nextTokens = tokens.slice();
+    [nextTokens[index], nextTokens[to]] = [nextTokens[to], nextTokens[index]];
+    closeBlockMenu(false);
+    pendingFocusRef.current = `[data-token-id="${CSS.escape(tokens[index])}"] [data-block-more]`;
+    updateDraft({ ...draftRef.current, content: joinContentTokens(texts, nextTokens) });
+  }
+
+  function linkTitleFor(token: string): string | null {
+    return sourceUrl !== null && token === `${LINK_PREFIX}${sourceUrl}` ? linkMeta?.title ?? null : null;
+  }
+
+  function openViewer(url: string, token: string) {
+    setViewer({ url, token });
+  }
+
+  function syncToolbarScroll() {
+    const el = toolbarRef.current;
+    if (!el) {
+      setToolbarScroll({ left: false, right: false });
+      return;
+    }
+    const left = el.scrollLeft > 1;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+    setToolbarScroll((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }
+
+  function scrollToolbar(dir: -1 | 1) {
+    toolbarRef.current?.scrollBy({ left: dir * 160, behavior: 'smooth' });
+  }
+
+  useLayoutEffect(() => {
+    if (linkOpen || unavailable) return;
+    const raf = requestAnimationFrame(syncToolbarScroll);
+    const el = toolbarRef.current;
+    window.addEventListener('resize', syncToolbarScroll);
+    const observer = typeof ResizeObserver !== 'undefined' && el ? new ResizeObserver(syncToolbarScroll) : null;
+    if (observer && el) observer.observe(el);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', syncToolbarScroll);
+      observer?.disconnect();
+    };
+  }, [linkOpen, unavailable, preview]);
+
+  function closeViewer() {
+    const token = viewer?.token;
+    setViewer(null);
+    // 닫히면 포커스가 그 이미지 버튼으로 돌아간다(D-V3).
+    if (token) pendingFocusRef.current = `[data-token-id="${CSS.escape(token)}"] [data-zoom]`;
   }
 
   function onFormat(kind: FormatKind) {
@@ -521,7 +1061,14 @@ export default function MemoEditor({
 
   return (
     <dialog id="memoEditor" ref={dialogRef} className={styles.dialog} aria-label="메모 편집기"
-      onCancel={(event) => { event.preventDefault(); void requestClose(); }}>
+      onCancel={(event) => {
+        event.preventDefault();
+        // 메뉴의 Esc는 에디터 닫기보다 먼저 처리한다.
+        if (blockMenuIdRef.current !== null) closeBlockMenu(true);
+        else if (linkOpenRef.current) closeLinkBar(true);
+        else if (menuOpenRef.current) closeMenu(true);
+        else void requestClose();
+      }}>
       <div className={styles.shell}>
         <header className={styles.header} data-align-group="editor-head:center-y">
           <button id="editorBack" type="button" aria-label="뒤로" className={styles.iconBtn}
@@ -539,6 +1086,36 @@ export default function MemoEditor({
             </select>
           )}
           <span id="editorStatus" role="status" aria-live="polite" className={styles.status}>{statusText}</span>
+          {!unavailable && (
+            <button id="editorMore" ref={moreRef} type="button" aria-label="더 보기" className={styles.iconBtn}
+              data-align-group="editor-head:center-y" aria-haspopup="menu" aria-expanded={menuOpen}
+              aria-controls="editorMenu"
+              onClick={() => { menuOpenRef.current = !menuOpen; setMenuOpen(!menuOpen); }}
+              onKeyDown={(event) => {
+                if (event.key !== 'ArrowDown' || menuOpen) return;
+                event.preventDefault();
+                menuOpenRef.current = true;
+                setMenuOpen(true);
+              }}>
+              <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="currentColor">
+                <circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" />
+              </svg>
+            </button>
+          )}
+          {menuOpen && (
+            <div id="editorMenu" ref={menuRef} role="menu" aria-label="메모 더 보기" className={styles.menu}
+              onKeyDown={(event) => { if (event.key === 'Tab') closeMenu(false); }}>
+              <button id="editorDelete" type="button" role="menuitem" className={styles.menuItem}
+                aria-disabled={committedId === null || deleting} aria-busy={deleting}
+                aria-describedby={committedId === null ? 'editorDeleteHint' : undefined}
+                onClick={() => { if (committedId !== null) void deleteMemo(); }}>
+                삭제
+              </button>
+              {committedId === null && (
+                <span id="editorDeleteHint" className={styles.menuHint}>저장된 메모만 삭제할 수 있어요</span>
+              )}
+            </div>
+          )}
         </header>
 
         {unavailable ? (
@@ -547,17 +1124,17 @@ export default function MemoEditor({
           </div>
         ) : (
           <>
-            <div className={styles.paper}>
+            <div className={styles.paper} aria-busy={attaching}>
               <p className={styles.date} data-align-group="editor-paper:left,right">{formatFullDate(createdAt)}</p>
               <input id="editorTitle" type="text" className={styles.titleInput}
                 data-align-group="editor-paper:left,right"
-                placeholder="제목" maxLength={LIMITS.itemTitle} aria-label="메모 제목"
+                placeholder="제목" maxLength={LIMITS.itemTitle} aria-label="메모 제목" readOnly={attaching}
                 value={draft.title}
                 onCompositionStart={() => { composingRef.current = true; clearTimer(); }}
                 onCompositionEnd={() => { composingRef.current = false; scheduleSave(); }}
                 onChange={(event) => updateDraft({ ...draftRef.current, title: event.target.value })} />
 
-              {isSafeHttpUrl(sourceUrl) && (
+              {isSafeHttpUrl(sourceUrl) && !tokens.includes(`${LINK_PREFIX}${sourceUrl}`) && (
                 <a className={styles.mediaLink} href={sourceUrl} target="_blank" rel="noopener noreferrer"
                   data-align-group="editor-paper:left,right">
                   {sourceUrl}
@@ -566,7 +1143,10 @@ export default function MemoEditor({
 
               {preview ? (
                 <div data-align-group="editor-paper:left,right">
-                  <MarkdownPreview content={draft.content} />
+                  <MarkdownPreview texts={texts} renderBlock={(index) => (
+                    <MediaBlock tokenId={tokens[index]} attachment={ownedAttachments.get(tokens[index]) ?? null}
+                      title={draft.title} linkTitle={linkTitleFor(tokens[index])} actions={null} onZoom={openViewer} />
+                  )} />
                 </div>
               ) : (
                 <>
@@ -578,13 +1158,34 @@ export default function MemoEditor({
                         className={`${styles.bodyArea} ${tokens.length > 0 ? styles.segmentArea : ''}`}
                         aria-label={index === 0 ? '메모 본문' : `메모 본문 ${index + 1}`}
                         placeholder={index === 0 ? '내용을 입력하세요' : '이어서 적기'}
-                        value={segment}
-                        onFocus={(event) => { activeSegmentRef.current = index; activeBodyRef.current = event.currentTarget; }}
+                        value={segment} readOnly={attaching}
+                        onFocus={(event) => {
+                          focusedOnceRef.current = true;
+                          activeSegmentRef.current = index;
+                          activeBodyRef.current = event.currentTarget;
+                        }}
                         onCompositionStart={() => { composingRef.current = true; clearTimer(); }}
                         onCompositionEnd={() => { composingRef.current = false; scheduleSave(); }}
                         onChange={(event) => updateSegment(index, event.target.value)} />
+                      {removed.filter((row) => Math.min(row.ordinal, tokens.length) === index).map((row) => (
+                        <div key={row.token} className={styles.removedSlot}>
+                          <span>첨부를 뺐어요</span>
+                          <button type="button" data-removed-token={row.token} className={styles.actionBtn}
+                            onClick={() => restoreBlock(row.token, row.ordinal, row.offset, row.trimmed)}>되돌리기</button>
+                        </div>
+                      ))}
                       {index < tokens.length && (
-                        <MediaBlock tokenId={tokens[index]} attachment={ownedAttachments.get(tokens[index]) ?? null} />
+                        <MediaBlock tokenId={tokens[index]} attachment={ownedAttachments.get(tokens[index]) ?? null}
+                          title={draft.title} linkTitle={linkTitleFor(tokens[index])} onZoom={openViewer}
+                          actions={(
+                            <BlockActions open={blockMenu === index} first={index === 0}
+                              last={index === tokens.length - 1} busy={attaching}
+                              onToggle={() => toggleBlockMenu(index)}
+                              onOpen={() => { blockMenuIdRef.current = index; setBlockMenu(index); }}
+                              onClose={() => closeBlockMenu(false)}
+                              onMove={(delta) => moveBlock(index, delta)}
+                              onRemove={() => removeBlock(index)} />
+                          )} />
                       )}
                     </div>
                   ))}
@@ -630,7 +1231,16 @@ export default function MemoEditor({
               </section>
             </div>
 
+            <p id="editorNotice" role="status" className={styles.notice}>{notice}</p>
+            {linkError && <p id="editorLinkError" role="alert" className={styles.notice}>{linkError}</p>}
+
             <div id="editorError" role="alert" className={styles.errorBox}>
+              {deleteFailed && (
+                <>
+                  <span>삭제하지 못했어요. 다시 시도해 주세요.</span>
+                  <button type="button" className={styles.actionBtn} onClick={() => void deleteMemo()}>재시도</button>
+                </>
+              )}
               {saveError && (
                 <>
                   <span>{saveError}</span>
@@ -646,36 +1256,97 @@ export default function MemoEditor({
               )}
             </div>
 
-            <div id="editorToolbar" role="toolbar" aria-label="서식 도구" className={styles.toolbar}>
-              <button type="button" aria-label="굵게" className={styles.toolBtn} disabled={preview}
-                onPointerDown={(event) => event.preventDefault()} onClick={() => onFormat('bold')}>
-                <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M6 4h8a4 4 0 0 1 0 8H6zM6 12h9a4 4 0 0 1 0 8H6z" />
-                </svg>
-              </button>
-              <button type="button" aria-label="기울임" className={styles.toolBtn} disabled={preview}
-                onPointerDown={(event) => event.preventDefault()} onClick={() => onFormat('italic')}>
-                <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-                  <path d="M19 4h-9M14 20H5M15 4 9 20" />
-                </svg>
-              </button>
-              <button type="button" aria-label="글머리 목록" className={styles.toolBtn} disabled={preview}
-                onPointerDown={(event) => event.preventDefault()} onClick={() => onFormat('ul')}>
-                <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-                  <path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" strokeLinecap="round" />
-                </svg>
-              </button>
-              <button type="button" aria-label="번호 목록" className={styles.toolBtn} disabled={preview}
-                onPointerDown={(event) => event.preventDefault()} onClick={() => onFormat('ol')}>
-                <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-                  <path d="M10 6h10M10 12h10M10 18h10M4 6h2v4M4 10h2M4 15h2l-2 3h2" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </button>
-              <button type="button" aria-label="미리보기" aria-pressed={preview} className={styles.toolBtn}
-                onClick={() => setPreview((v) => !v)}>
-                {preview ? '편집' : '미리보기'}
-              </button>
+            {linkOpen ? (
+              <form id="editorLinkBar" aria-label="링크 추가" noValidate className={styles.toolbar}
+                onSubmit={(event) => { event.preventDefault(); submitLink(); }}>
+                <input id="editorLinkInput" ref={linkInputRef} type="url" aria-label="링크 주소" className={styles.linkInput}
+                  placeholder="https://" value={linkValue}
+                  aria-describedby={linkError ? 'editorLinkError' : undefined}
+                  onChange={(event) => { setLinkValue(event.target.value); setLinkError(''); }} />
+                <button type="submit" className={styles.actionBtn}>추가</button>
+                <button type="button" className={styles.actionBtn} onClick={() => closeLinkBar(true)}>취소</button>
+              </form>
+            ) : (
+            <div className={styles.toolbarWrap}>
+              <div id="editorToolbar" ref={toolbarRef} role="toolbar" aria-label="서식 도구"
+                className={`${styles.toolbar} ${styles.toolbarScroll}`} onScroll={syncToolbarScroll}>
+                <button id="editorAttach" type="button" aria-label="첨부" className={styles.toolBtn}
+                  disabled={preview || attaching} aria-disabled={committedId === null}
+                  title={committedId === null ? '메모를 한 번 저장한 뒤 첨부할 수 있어요' : undefined}
+                  onPointerDown={(event) => event.preventDefault()} onClick={openFilePicker}>
+                  <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m21 11-8.5 8.5a5 5 0 0 1-7-7l9-9a3.3 3.3 0 0 1 4.7 4.7l-9 9a1.7 1.7 0 0 1-2.4-2.4l8.2-8.2" />
+                  </svg>
+                </button>
+                <input id="editorFile" ref={fileRef} type="file" multiple accept="image/*,video/*,audio/*" hidden
+                  onChange={(event) => {
+                    const picked = Array.from(event.currentTarget.files ?? []);
+                    // 같은 파일을 다시 고를 수 있게 선택값을 비운다.
+                    event.currentTarget.value = '';
+                    void insertFiles(picked);
+                  }} />
+                <button type="button" aria-label="굵게" className={styles.toolBtn} disabled={preview}
+                  onPointerDown={(event) => event.preventDefault()} onClick={() => onFormat('bold')}>
+                  <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M6 4h8a4 4 0 0 1 0 8H6zM6 12h9a4 4 0 0 1 0 8H6z" />
+                  </svg>
+                </button>
+                <button type="button" aria-label="기울임" className={styles.toolBtn} disabled={preview}
+                  onPointerDown={(event) => event.preventDefault()} onClick={() => onFormat('italic')}>
+                  <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
+                    <path d="M19 4h-9M14 20H5M15 4 9 20" />
+                  </svg>
+                </button>
+                <button id="editorLink" type="button" aria-label="링크" className={styles.toolBtn} disabled={preview || attaching}
+                  onPointerDown={(event) => event.preventDefault()} onClick={openLinkBar}>
+                  <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
+                  </svg>
+                </button>
+                <button type="button" aria-label="글머리 목록" className={styles.toolBtn} disabled={preview}
+                  onPointerDown={(event) => event.preventDefault()} onClick={() => onFormat('ul')}>
+                  <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
+                    <path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" strokeLinecap="round" />
+                  </svg>
+                </button>
+                <button type="button" aria-label="번호 목록" className={styles.toolBtn} disabled={preview}
+                  onPointerDown={(event) => event.preventDefault()} onClick={() => onFormat('ol')}>
+                  <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
+                    <path d="M10 6h10M10 12h10M10 18h10M4 6h2v4M4 10h2M4 15h2l-2 3h2" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </button>
+                <button type="button" aria-label="미리보기" aria-pressed={preview} className={styles.toolBtn}
+                  onClick={() => setPreview((v) => !v)}>
+                  {preview ? '편집' : '미리보기'}
+                </button>
+              </div>
+              {toolbarScroll.left && (
+                <button type="button" aria-label="도구 바 왼쪽으로 스크롤"
+                  className={`${styles.toolbarNav} ${styles.toolbarNavLeft}`}
+                  onPointerDown={(event) => event.preventDefault()}
+                  onClick={() => scrollToolbar(-1)}>
+                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m15 18-6-6 6-6" />
+                  </svg>
+                </button>
+              )}
+              {toolbarScroll.right && (
+                <button type="button" aria-label="도구 바 오른쪽으로 스크롤"
+                  className={`${styles.toolbarNav} ${styles.toolbarNavRight}`}
+                  onPointerDown={(event) => event.preventDefault()}
+                  onClick={() => scrollToolbar(1)}>
+                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m9 18 6-6-6-6" />
+                  </svg>
+                </button>
+              )}
             </div>
+            )}
+            {viewer && <MediaViewer url={viewer.url} onClose={closeViewer} />}
           </>
         )}
       </div>
