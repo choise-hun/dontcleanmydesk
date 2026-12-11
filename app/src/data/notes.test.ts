@@ -1146,7 +1146,12 @@ describe('WP-2C-2 S-02 파일 첨부 편집', () => {
     const fx = mkDb({
       books: [a], meta: { defaultBookId: 'a' },
       items: [memo('m', 'a', { content: `${tok('p')}\n${tok('q')}`, type: 'image' }), memo('o', 'a')],
-      attachments: [attach('p', 'm'), attach('q', 'm', { kind: 'video', mimeType: 'video/mp4' }), attach('x', 'o')],
+      attachments: [
+        attach('p', 'm'),
+        attach('q', 'm', { kind: 'video', mimeType: 'video/mp4' }),
+        attach('x', 'o'),
+        attach('deleted-other', 'o', { deletedAt: NOW - 1 }),
+      ],
     });
     await fx.repo.init();
     const c0 = `${tok('p')}\n${tok('q')}`;
@@ -1163,10 +1168,13 @@ describe('WP-2C-2 S-02 파일 첨부 편집', () => {
     const restored = await fx.repo.updateEditorItem('m', { base: { content: removed.content }, patch: { content: `${tok('q')}\n${tok('p')}` } });
     expect(fx.read().attachments.find((at) => at.id === 'p')?.deletedAt).toBeNull();
     expect(fx.repo.getSnapshot().attachments.map((at) => at.id).sort()).toEqual(['p', 'q', 'x']);
-    // 남의 첨부·처음 보는·중복 토큰
-    for (const bad of [`${restored.content}\n${tok('x')}`, `${restored.content}\n${tok('zz')}`, `${restored.content}\n${tok('p')}`]) {
-      await expect(fx.repo.updateEditorItem('m', { base: { content: restored.content }, patch: { content: bad } }))
+    // 다른 메모의 첨부는 삭제 상태여도 되살리거나 가져올 수 없다.
+    const before = fx.read();
+    for (const token of ['x', 'deleted-other', 'zz', 'p']) {
+      const content = `${restored.content}\n${tok(token)}`;
+      await expect(fx.repo.updateEditorItem('m', { base: { content: restored.content }, patch: { content } }))
         .rejects.toMatchObject({ code: 'invalid', message: 'attachment_token_invalid' });
+      expect(fx.read()).toEqual(before);
     }
   });
 
