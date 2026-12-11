@@ -34,7 +34,7 @@ data class LinkRequest(val code: String)
  * 모든 엔티티는 updatedAt 과 소프트 삭제(deletedAt)를 가지므로 삭제도 그냥 하나의 변경이다.
  * 기본은 H2 파일 DB, DB_URL 로 PostgreSQL 을 쓴다.
  */
-class SyncStore(private val ds: DataSource) {
+class SyncStore(internal val ds: DataSource) {
     private val json = Json
 
     init {
