@@ -1,5 +1,6 @@
 package desk.room
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.future.await
@@ -45,7 +46,6 @@ class SafeHttp(
     suspend fun getAsync(url: String, maxBytes: Int, accept: String = "*/*"): Fetched {
         var uri = parse(url)
         repeat(MAX_REDIRECTS + 1) {
-            check(uri)
             val req = HttpRequest.newBuilder(uri)
                 .timeout(timeout)
                 .header("User-Agent", USER_AGENT)
@@ -56,6 +56,7 @@ class SafeHttp(
             // 헤더와 본문을 합쳐 한 홉에 [timeout] 을 넘기지 않는다(본문을 천천히 흘리는 서버 대비)
             val hop = try {
                 withTimeout(timeout.toMillis()) {
+                    check(uri) // DNS 해석도 같은 홉 시간 제한 안에서, IO 스레드로
                     val res = client.sendAsync(req, HttpResponse.BodyHandlers.ofInputStream()).await()
                     try {
                         if (res.statusCode() in 300..399) {
@@ -105,9 +106,15 @@ class SafeHttp(
         return u
     }
 
-    private fun check(uri: URI) {
+    private suspend fun check(uri: URI) {
         if (allowPrivate) return
-        val addrs = try { InetAddress.getAllByName(uri.host) } catch (e: Exception) { throw UnknownHost(uri.host) }
+        val addrs = try {
+            runInterruptible(Dispatchers.IO) { InetAddress.getAllByName(uri.host) }
+        } catch (e: CancellationException) {
+            throw e // 시간 초과·호출자 취소는 UnknownHost 로 바꾸지 않는다(H-ARCH-03)
+        } catch (e: Exception) {
+            throw UnknownHost(uri.host)
+        }
         if (addrs.any { blockedAddress(it) }) throw Blocked("internal address")
     }
 
