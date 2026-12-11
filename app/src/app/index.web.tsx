@@ -533,6 +533,7 @@ export default function HomeScreen() {
             undoSeq.current += 1;
             setUndo({ key: undoSeq.current, itemId, revision, busy: false, note: '' });
           }}
+          onAttachmentsInserted={(itemId, files, created) => capture.enqueueMedia(itemId, files, created)}
           onCommittedInitialDraft={(committed) => {
             setDraft((current) => current === committed ? '' : current);
           }}

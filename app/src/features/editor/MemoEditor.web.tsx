@@ -2,8 +2,10 @@ import { type JSX, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, 
 
 import {
   type Attachment, type Book, type EditorPatch, type Item, LIMITS, normalizeTag, normalizeTags, notes, NotesError,
-  suggestTags,
+  QUICK_FILE_LIMIT, suggestTags,
 } from '@/data/notes';
+import { checkFile } from '@/data/capture';
+import { fileMessage } from '@/features/capture/useCapture.web';
 import { useFileUrl } from '@/platform/media.web';
 // @ts-expect-error Expo web CSS Module import (no global *.module.css d.ts in repo)
 import rawStyles from './editor.module.css';
@@ -11,6 +13,7 @@ import rawStyles from './editor.module.css';
 const styles = rawStyles as Record<string, string>;
 const AUTO_SAVE_MS = 500;
 const DAYS = ['일', '월', '화', '수', '목', '금', '토'] as const;
+const LIMIT_NOTICE = '첨부는 10개까지예요.';
 
 type FormatKind = 'bold' | 'italic' | 'ul' | 'ol';
 
@@ -129,17 +132,19 @@ function MarkdownPreview({ content }: { content: string }) {
   return <div className={styles.preview} aria-label="미리보기">{blocks}</div>;
 }
 
-function MediaBlock({ tokenId, attachment }: { tokenId: string; attachment: Attachment | null }) {
+function MediaBlock({ tokenId, attachment, actions }: { tokenId: string; attachment: Attachment | null; actions: ReactNode }) {
   const url = useFileUrl(attachment?.localUri ?? null);
   if (!attachment) {
     return (
       <div className={styles.mediaBlock} data-token-id={tokenId}>
+        {actions}
         <p className={styles.mediaMissing}>첨부를 찾을 수 없어요 (원본 참조 유지)</p>
       </div>
     );
   }
   return (
     <div className={styles.mediaBlock} data-token-id={tokenId}>
+      {actions}
       {attachment.kind === 'image' && url && <img className={styles.mediaImg} src={url} alt="첨부 이미지" />}
       {url ? (
         <a className={styles.mediaLink} href={url} target="_blank" rel="noopener noreferrer">
@@ -147,6 +152,59 @@ function MediaBlock({ tokenId, attachment }: { tokenId: string; attachment: Atta
         </a>
       ) : (
         <p className={styles.mediaMissing}>파일을 불러오는 중…</p>
+      )}
+    </div>
+  );
+}
+
+function BlockActions({ open, first, last, busy, onToggle, onOpen, onClose, onMove, onRemove }: {
+  open: boolean;
+  first: boolean;
+  last: boolean;
+  busy: boolean;
+  onToggle(): void;
+  onOpen(): void;
+  onClose(): void;
+  onMove(delta: -1 | 1): void;
+  onRemove(): void;
+}) {
+  const items: { label: string; disabled: boolean; run(): void }[] = [
+    { label: '위로', disabled: first, run: () => onMove(-1) },
+    { label: '아래로', disabled: last, run: () => onMove(1) },
+    { label: '빼기', disabled: false, run: onRemove },
+  ];
+  return (
+    <div className={styles.blockTools}>
+      <button type="button" data-block-more aria-label="첨부 더 보기" aria-haspopup="menu" aria-expanded={open}
+        className={styles.iconBtn} disabled={busy} onClick={onToggle}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowDown' || open) return;
+          event.preventDefault();
+          onOpen();
+        }}>
+        <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="currentColor">
+          <circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" />
+        </svg>
+      </button>
+      {open && (
+        <div data-block-menu role="menu" aria-label="첨부 더 보기" className={styles.blockMenu}
+          onKeyDown={(event) => {
+            const nodes = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+            const at = nodes.indexOf(document.activeElement as HTMLElement);
+            const go = (to: number) => { event.preventDefault(); nodes[(to + nodes.length) % nodes.length]?.focus(); };
+            if (event.key === 'ArrowDown') go(at + 1);
+            else if (event.key === 'ArrowUp') go(at - 1);
+            else if (event.key === 'Home') go(0);
+            else if (event.key === 'End') go(nodes.length - 1);
+            else if (event.key === 'Tab') onClose();
+          }}>
+          {items.map((item) => (
+            <button key={item.label} type="button" role="menuitem" className={styles.menuItem}
+              aria-disabled={item.disabled} onClick={() => { if (!item.disabled) item.run(); }}>
+              {item.label}
+            </button>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -168,6 +226,7 @@ function errorMessage(error: unknown): { message: string; conflict?: boolean; mi
       if (error.message === 'tag_too_long') return { message: `태그는 ${LIMITS.tagLength}자까지 쓸 수 있어요.` };
       if (error.message === 'too_many_tags') return { message: `태그는 최대 ${LIMITS.tagCount}개까지 붙일 수 있어요.` };
       if (error.message === 'attachment_token_invalid') return { message: '첨부 참조를 변경할 수 없어요.' };
+      if (error.message === 'too_many_attachments') return { message: LIMIT_NOTICE };
     }
   }
   return { message: '저장하지 못했어요. 다시 시도하거나 편집을 폐기할 수 있어요.' };
@@ -179,7 +238,7 @@ function sameTagList(a: readonly string[], b: readonly string[]): boolean {
 
 export default function MemoEditor({
   sessionId, itemId, initialBookId, initialContent = '', books, items, attachments, onClose, onCommittedInitialDraft,
-  onDeleted,
+  onDeleted, onAttachmentsInserted,
 }: {
   sessionId: number;
   itemId: string | null;
@@ -192,6 +251,8 @@ export default function MemoEditor({
   onCommittedInitialDraft?(draft: string): void;
   /** 삭제가 커밋된 뒤, 에디터가 닫히기 직전에 불린다. revision으로 실행 취소(restoreItem)한다. */
   onDeleted?(itemId: string, revision: number): void;
+  /** 첨부가 커밋된 뒤(트랜잭션 밖) 호출된다. 홈이 미디어 후처리(치수·썸네일)를 잇는다. */
+  onAttachmentsInserted?(itemId: string, files: readonly File[], attachments: readonly Attachment[]): void;
 }): JSX.Element {
   const initialItem = useMemo(() => (itemId ? items.find((row) => row.id === itemId) ?? null : null), [itemId, items]);
   const [unavailable, setUnavailable] = useState(() => Boolean(itemId && !initialItem));
@@ -215,12 +276,26 @@ export default function MemoEditor({
   const [menuOpen, setMenuOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteFailed, setDeleteFailed] = useState(false);
+  const [attaching, setAttaching] = useState(false);
+  const [notice, setNotice] = useState('');
+  // 뺀 블록의 자리표시. ordinal은 뺀 블록의 순번이며, 그 번호의 글 조각 바로 뒤에 보인다(에디터를 닫을 때까지 유지).
+  const [removed, setRemoved] = useState<{ token: string; ordinal: number }[]>([]);
+  const [blockMenu, setBlockMenu] = useState<string | null>(null);
 
   const moreRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuOpenRef = useRef(false);
   const deletingRef = useRef(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const blockMenuIdRef = useRef<string | null>(null);
+  const attachingRef = useRef(false);
+  const insertAtRef = useRef(0);
+  const focusedOnceRef = useRef(false);
+  const pendingFocusRef = useRef<string | null>(null);
+  const thumbRef = useRef<string | null>(initialItem?.thumbnailLocalUri ?? null);
+  const attachmentsRef = useRef(attachments);
+  useLayoutEffect(() => { attachmentsRef.current = attachments; });
   const activeBodyRef = useRef<HTMLTextAreaElement | null>(null);
   const activeSegmentRef = useRef(0);
   const mountedSessionRef = useRef(sessionId);
@@ -268,6 +343,8 @@ export default function MemoEditor({
   }
 
   function updateDraft(next: EditorDraft) {
+    // 첨부를 넣는 동안에는 기준 본문이 어긋나지 않도록 변경을 받지 않는다(본문·도구 바는 읽기 전용).
+    if (attachingRef.current) return;
     draftRef.current = next;
     revisionRef.current += 1;
     failedRevisionRef.current = -1;
@@ -301,12 +378,26 @@ export default function MemoEditor({
     draftRef.current = next;
     setDraft(next);
     setSourceUrl(saved.sourceUrl);
+    rethumb(saved);
     savedRevisionRef.current = targetRev;
     setStatusText('저장됨');
     setSaveError('');
     setConflict(false);
     setCanDiscard(false);
     if (revisionRef.current > targetRev) scheduleSave();
+  }
+
+  // 첫 블록이 바뀌어 저장소가 자동 썸네일을 비웠으면, 새 첫 파일로 후처리를 다시 건다(D-M7).
+  function rethumb(saved: Item) {
+    const previous = thumbRef.current;
+    thumbRef.current = saved.thumbnailLocalUri;
+    if (!previous || saved.thumbnailLocalUri || saved.thumbnailSource !== 'procedural' || !onAttachmentsInserted) return;
+    const owned = attachmentsRef.current.filter((at) => at.itemId === saved.id && at.deletedAt == null);
+    const first = splitContentTokens(saved.content).tokens.map((token) => owned.find((at) => at.id === token)).find(Boolean);
+    if (!first?.localUri) return;
+    void notes.readFile(first.localUri).then((blob) => {
+      if (blob) onAttachmentsInserted(saved.id, [new File([blob], first.id, { type: first.mimeType })], [first]);
+    });
   }
 
   function flush(manual: boolean): Promise<boolean> {
@@ -449,6 +540,112 @@ export default function MemoEditor({
     return () => document.removeEventListener('click', onOutside);
   }, [menuOpen]);
 
+  function closeBlockMenu(restoreFocus: boolean) {
+    const token = blockMenuIdRef.current;
+    blockMenuIdRef.current = null;
+    setBlockMenu(null);
+    if (restoreFocus && token) {
+      dialogRef.current?.querySelector<HTMLElement>(`[data-token-id="${CSS.escape(token)}"] [data-block-more]`)?.focus();
+    }
+  }
+
+  function toggleBlockMenu(token: string) {
+    const next = blockMenuIdRef.current === token ? null : token;
+    blockMenuIdRef.current = next;
+    setBlockMenu(next);
+  }
+
+  useEffect(() => {
+    if (!blockMenu) return undefined;
+    dialogRef.current?.querySelector<HTMLElement>('[data-block-menu] [role="menuitem"]')?.focus();
+    function onOutside(event: MouseEvent) {
+      const target = event.target;
+      if (target instanceof Element && !target.closest('[data-block-menu], [data-block-more]')) {
+        closeBlockMenu(false);
+      }
+    }
+    document.addEventListener('click', onOutside);
+    return () => document.removeEventListener('click', onOutside);
+  }, [blockMenu]);
+
+  // 순서 변경·빼기 뒤에 렌더가 끝나면 약속한 요소로 포커스를 옮긴다(S-03).
+  useEffect(() => {
+    const selector = pendingFocusRef.current;
+    if (!selector) return;
+    pendingFocusRef.current = null;
+    dialogRef.current?.querySelector<HTMLElement>(selector)?.focus();
+  });
+
+  function openFilePicker() {
+    if (preview || attachingRef.current || committedIdRef.current === null) return;
+    const parts = splitContentTokens(draftRef.current.content);
+    const area = activeBodyRef.current?.isConnected ? activeBodyRef.current : null;
+    const seg = Math.min(activeSegmentRef.current, parts.texts.length - 1);
+    let offset = 0;
+    for (let i = 0; i < seg; i++) offset += parts.texts[i].length + parts.tokens[i].length + 5;
+    insertAtRef.current = focusedOnceRef.current && area
+      ? offset + Math.min(area.selectionStart ?? parts.texts[seg].length, parts.texts[seg].length)
+      : draftRef.current.content.length;
+    fileRef.current?.click();
+  }
+
+  async function insertFiles(files: File[]) {
+    const id = committedIdRef.current;
+    if (!id || attachingRef.current || files.length === 0) return;
+    attachingRef.current = true;
+    setAttaching(true);
+    setNotice('');
+    clearTimer();
+    const slow = setTimeout(() => setStatusText('첨부하는 중…'), 1000);
+    try {
+      if (!(await flush(true))) return;
+      const baseContent = baseRef.current.content;
+      const room = QUICK_FILE_LIMIT - splitContentTokens(baseContent).tokens.length;
+      if (room <= 0) {
+        setNotice(LIMIT_NOTICE);
+        return;
+      }
+      const picked = files.slice(0, room);
+      // 종류·크기 거부는 어느 파일인지 알 수 있게 파일별로 미리 가려 안내한다(WP-2-3 문구 재사용).
+      const failed: string[] = [];
+      const good = picked.filter((file) => {
+        const check = checkFile(file);
+        if (!check.ok) failed.push(fileMessage(file, new NotesError('invalid', check.reason)));
+        return check.ok;
+      });
+      if (good.length > 0) {
+        let saved: { item: Item; attachments: Attachment[] };
+        try {
+          saved = await notes.insertAttachments(id, { baseContent, at: insertAtRef.current, files: good });
+        } catch (cause) {
+          if (mountedSessionRef.current !== sessionId) return;
+          const parsed = errorMessage(cause);
+          if (parsed.missing) setUnavailable(true);
+          setNotice(parsed.message);
+          return;
+        }
+        if (mountedSessionRef.current !== sessionId) return;
+        const { item, attachments: created } = saved;
+        baseRef.current = { ...baseRef.current, content: item.content };
+        draftRef.current = { ...draftRef.current, content: item.content };
+        setDraft(draftRef.current);
+        setSourceUrl(item.sourceUrl);
+        thumbRef.current = item.thumbnailLocalUri;
+        setStatusText('저장됨');
+        onAttachmentsInserted?.(item.id, good, created);
+      }
+      const skipped = files.length - picked.length;
+      if (failed.length > 0) setNotice(failed[0] + (failed.length > 1 ? ` 외 ${failed.length - 1}개` : ''));
+      else if (skipped > 0) setNotice(`첨부는 10개까지예요 (${skipped}개 제외)`);
+    } catch (cause) {
+      if (mountedSessionRef.current === sessionId) setNotice(errorMessage(cause).message);
+    } finally {
+      clearTimeout(slow);
+      attachingRef.current = false;
+      setAttaching(false);
+    }
+  }
+
   async function deleteMemo() {
     const id = committedIdRef.current;
     if (!id || deletingRef.current) return;
@@ -538,6 +735,48 @@ export default function MemoEditor({
     updateDraft({ ...draftRef.current, content: joinContentTokens(nextTexts, tokens) });
   }
 
+  function removeBlock(index: number) {
+    const token = tokens[index];
+    const nextTexts = texts.slice();
+    const nextTokens = tokens.slice();
+    // 빈 줄이 두 겹이 되지 않게 앞 조각이 줄바꿈으로 끝나면 뒤 조각의 첫 줄바꿈을 하나 덜어 낸다.
+    const tail = texts[index].endsWith('\n') && texts[index + 1].startsWith('\n') ? texts[index + 1].slice(1) : texts[index + 1];
+    nextTexts.splice(index, 2, texts[index] + tail);
+    nextTokens.splice(index, 1);
+    closeBlockMenu(false);
+    setNotice('');
+    setRemoved((rows) => [...rows, { token, ordinal: index }]);
+    pendingFocusRef.current = `[data-removed-token="${CSS.escape(token)}"]`;
+    updateDraft({ ...draftRef.current, content: joinContentTokens(nextTexts, nextTokens) });
+  }
+
+  function restoreBlock(token: string, ordinal: number) {
+    if (tokens.length >= QUICK_FILE_LIMIT) {
+      // 그사이 빈 칸을 다른 첨부가 채웠다. 자리표시는 그대로 두고 안내만 한다(D-M6).
+      setNotice('첨부는 10개까지예요. 다른 첨부를 뺀 뒤 되돌려 주세요.');
+      return;
+    }
+    const at = Math.min(ordinal, tokens.length);
+    const nextTexts = texts.slice();
+    const nextTokens = tokens.slice();
+    nextTokens.splice(at, 0, token);
+    nextTexts.splice(at + 1, 0, '');
+    setNotice('');
+    setRemoved((rows) => rows.filter((row) => row.token !== token));
+    pendingFocusRef.current = `[data-token-id="${CSS.escape(token)}"] [data-block-more]`;
+    updateDraft({ ...draftRef.current, content: joinContentTokens(nextTexts, nextTokens) });
+  }
+
+  function moveBlock(index: number, delta: -1 | 1) {
+    const to = index + delta;
+    if (to < 0 || to >= tokens.length) return;
+    const nextTokens = tokens.slice();
+    [nextTokens[index], nextTokens[to]] = [nextTokens[to], nextTokens[index]];
+    closeBlockMenu(false);
+    pendingFocusRef.current = `[data-token-id="${CSS.escape(tokens[index])}"] [data-block-more]`;
+    updateDraft({ ...draftRef.current, content: joinContentTokens(texts, nextTokens) });
+  }
+
   function onFormat(kind: FormatKind) {
     const target = activeBodyRef.current;
     const segIdx = activeSegmentRef.current;
@@ -578,7 +817,8 @@ export default function MemoEditor({
       onCancel={(event) => {
         event.preventDefault();
         // 메뉴의 Esc는 에디터 닫기보다 먼저 처리한다.
-        if (menuOpenRef.current) closeMenu(true);
+        if (blockMenuIdRef.current) closeBlockMenu(true);
+        else if (menuOpenRef.current) closeMenu(true);
         else void requestClose();
       }}>
       <div className={styles.shell}>
@@ -636,11 +876,11 @@ export default function MemoEditor({
           </div>
         ) : (
           <>
-            <div className={styles.paper}>
+            <div className={styles.paper} aria-busy={attaching}>
               <p className={styles.date} data-align-group="editor-paper:left,right">{formatFullDate(createdAt)}</p>
               <input id="editorTitle" type="text" className={styles.titleInput}
                 data-align-group="editor-paper:left,right"
-                placeholder="제목" maxLength={LIMITS.itemTitle} aria-label="메모 제목"
+                placeholder="제목" maxLength={LIMITS.itemTitle} aria-label="메모 제목" readOnly={attaching}
                 value={draft.title}
                 onCompositionStart={() => { composingRef.current = true; clearTimer(); }}
                 onCompositionEnd={() => { composingRef.current = false; scheduleSave(); }}
@@ -667,13 +907,33 @@ export default function MemoEditor({
                         className={`${styles.bodyArea} ${tokens.length > 0 ? styles.segmentArea : ''}`}
                         aria-label={index === 0 ? '메모 본문' : `메모 본문 ${index + 1}`}
                         placeholder={index === 0 ? '내용을 입력하세요' : '이어서 적기'}
-                        value={segment}
-                        onFocus={(event) => { activeSegmentRef.current = index; activeBodyRef.current = event.currentTarget; }}
+                        value={segment} readOnly={attaching}
+                        onFocus={(event) => {
+                          focusedOnceRef.current = true;
+                          activeSegmentRef.current = index;
+                          activeBodyRef.current = event.currentTarget;
+                        }}
                         onCompositionStart={() => { composingRef.current = true; clearTimer(); }}
                         onCompositionEnd={() => { composingRef.current = false; scheduleSave(); }}
                         onChange={(event) => updateSegment(index, event.target.value)} />
+                      {removed.filter((row) => Math.min(row.ordinal, tokens.length) === index).map((row) => (
+                        <div key={row.token} className={styles.removedSlot}>
+                          <span>첨부를 뺐어요</span>
+                          <button type="button" data-removed-token={row.token} className={styles.actionBtn}
+                            onClick={() => restoreBlock(row.token, row.ordinal)}>되돌리기</button>
+                        </div>
+                      ))}
                       {index < tokens.length && (
-                        <MediaBlock tokenId={tokens[index]} attachment={ownedAttachments.get(tokens[index]) ?? null} />
+                        <MediaBlock tokenId={tokens[index]} attachment={ownedAttachments.get(tokens[index]) ?? null}
+                          actions={(
+                            <BlockActions open={blockMenu === tokens[index]} first={index === 0}
+                              last={index === tokens.length - 1} busy={attaching}
+                              onToggle={() => toggleBlockMenu(tokens[index])}
+                              onOpen={() => { blockMenuIdRef.current = tokens[index]; setBlockMenu(tokens[index]); }}
+                              onClose={() => closeBlockMenu(false)}
+                              onMove={(delta) => moveBlock(index, delta)}
+                              onRemove={() => removeBlock(index)} />
+                          )} />
                       )}
                     </div>
                   ))}
@@ -719,6 +979,8 @@ export default function MemoEditor({
               </section>
             </div>
 
+            <p id="editorNotice" role="status" className={styles.notice}>{notice}</p>
+
             <div id="editorError" role="alert" className={styles.errorBox}>
               {deleteFailed && (
                 <>
@@ -742,6 +1004,22 @@ export default function MemoEditor({
             </div>
 
             <div id="editorToolbar" role="toolbar" aria-label="서식 도구" className={styles.toolbar}>
+              <button id="editorAttach" type="button" aria-label="첨부" className={styles.toolBtn}
+                disabled={preview || attaching} aria-disabled={committedId === null}
+                title={committedId === null ? '메모를 한 번 저장한 뒤 첨부할 수 있어요' : undefined}
+                onPointerDown={(event) => event.preventDefault()} onClick={openFilePicker}>
+                <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m21 11-8.5 8.5a5 5 0 0 1-7-7l9-9a3.3 3.3 0 0 1 4.7 4.7l-9 9a1.7 1.7 0 0 1-2.4-2.4l8.2-8.2" />
+                </svg>
+              </button>
+              <input id="editorFile" ref={fileRef} type="file" multiple accept="image/*,video/*,audio/*" hidden
+                onChange={(event) => {
+                  const picked = Array.from(event.currentTarget.files ?? []);
+                  // 같은 파일을 다시 고를 수 있게 선택값을 비운다.
+                  event.currentTarget.value = '';
+                  void insertFiles(picked);
+                }} />
               <button type="button" aria-label="굵게" className={styles.toolBtn} disabled={preview}
                 onPointerDown={(event) => event.preventDefault()} onClick={() => onFormat('bold')}>
                 <svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
