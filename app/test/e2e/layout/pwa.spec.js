@@ -1,6 +1,7 @@
 'use strict';
 
 // WP-2B-2 E-31~E-35: 설치·오프라인·공유 수신·클립보드 제안. Docker 8081(export 산출물)에서 서비스 워커가 실제로 동작한다.
+const http = require('node:http');
 const { test, expect } = require('@playwright/test');
 
 const HOME = (process.env.WP2_BASE_URL || 'http://localhost:8081').replace(/\/$/, '');
@@ -85,6 +86,68 @@ test.describe('PWA', () => {
     expect(names).not.toContain('messy-room-v1');
     const hasSkipWaiting = await page.evaluate(async () => (await (await fetch('/sw.js', { cache: 'no-store' })).text()).includes('skipWaiting'));
     expect(hasSkipWaiting).toBe(false);
+  });
+
+  // DEF-008: E-34는 한 버전만 본다. 같은 서버를 중계하며 sw.js의 BUILD_ID만 바꿔 두 빌드를 흉내 낸다
+  // (Chromium은 서비스 워커 스크립트 요청을 page.route로 가로채지 못한다).
+  test('E-34b 실제 구버전→대기→모든 탭 종료→신버전 활성화, 구·레거시 캐시 정리', async ({ browser }) => {
+    let buildId = 'e34b-old';
+    const proxy = http.createServer(async (req, res) => {
+      try {
+        const upstream = await fetch(HOME + req.url, { headers: { accept: req.headers.accept || '*/*' } });
+        let body = Buffer.from(await upstream.arrayBuffer());
+        const headers = { 'content-type': upstream.headers.get('content-type') || 'application/octet-stream', 'cache-control': 'no-store' };
+        if (new URL(req.url, 'http://x').pathname === '/sw.js') {
+          body = Buffer.from(body.toString('utf8').replace(/const BUILD_ID = (['"])[^'"]*\1;/, () => `const BUILD_ID = '${buildId}';`));
+          headers['content-type'] = 'text/javascript';
+        }
+        res.writeHead(upstream.status, headers);
+        res.end(body);
+      } catch {
+        res.writeHead(502);
+        res.end();
+      }
+    });
+    await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${proxy.address().port}`;
+    const context = await browser.newContext();
+    const shells = async (page) => page.evaluate(async () => (await caches.keys()).sort());
+    const first = await context.newPage();
+    await first.goto(base);
+    await first.evaluate(() => navigator.serviceWorker.ready);
+    await first.reload();
+    await expect.poll(() => first.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+    await first.evaluate(() => caches.open('messy-room-v1'));
+    expect(await shells(first)).toEqual(expect.arrayContaining(['dontcleanmydesk-shell-e34b-old', 'messy-room-v1']));
+
+    // 새 빌드 배포: 같은 주소의 sw.js가 다른 BUILD_ID를 돌려준다. 구 탭이 열려 있는 동안은 대기만 한다.
+    buildId = 'e34b-new';
+    await first.evaluate(async () => {
+      const registration = await navigator.serviceWorker.getRegistration();
+      await registration.update();
+    });
+    await expect.poll(() => first.evaluate(async () => Boolean((await navigator.serviceWorker.getRegistration()).waiting))).toBe(true);
+    expect(await first.evaluate(async () => (await navigator.serviceWorker.getRegistration()).active.scriptURL.endsWith('/sw.js'))).toBe(true);
+    const waitingNames = await shells(first);
+    expect(waitingNames).toEqual(expect.arrayContaining(['dontcleanmydesk-shell-e34b-old', 'dontcleanmydesk-shell-e34b-new', 'messy-room-v1']));
+    // 구 탭에서 오프라인으로도 구 셸이 계속 열려야 한다(대기 중 활성화되지 않음).
+    await context.setOffline(true);
+    await first.reload();
+    await expect(first.locator('#quickInput')).toBeVisible();
+    await context.setOffline(false);
+
+    // 모든 탭을 닫으면 신버전이 활성화되어 구 셸·레거시 캐시를 지운다.
+    await first.close();
+    const second = await context.newPage();
+    await second.goto(base);
+    await expect.poll(async () => shells(second), { timeout: 15000 }).toEqual(['dontcleanmydesk-shell-e34b-new']);
+    await expect(second.locator('#quickInput')).toBeVisible();
+    await context.setOffline(true);
+    await second.reload();
+    await expect(second.locator('#quickInput')).toBeVisible();
+    await context.setOffline(false);
+    await context.close();
+    await new Promise((resolve) => proxy.close(resolve));
   });
 
   test('E-35 clipboard-read 권한이 있으면 링크를 1회 제안하고 저장한다', async ({ browser }) => {
