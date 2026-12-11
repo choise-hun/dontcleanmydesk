@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 import type { ItemType } from '@/core/types';
 
-import { type AttachmentKind, checkFile, classifyText } from './capture';
+import { type AttachmentKind, checkFile, classifyText, classifyUrl } from './capture';
 import { localDb } from './localDb';
 
 export type { ItemType } from '@/core/types';
@@ -271,8 +271,43 @@ export function normalizeItemContent(content: string): string {
   return content.replace(/\r\n?/g, '\n');
 }
 
+/** 본문 블록 토큰: 파일(`![[<id>]]`)과 링크 카드(`![[link:<url>]]`, D-L1). 본문 순서대로 돌려준다. */
+export type BlockToken = { kind: 'file'; token: string } | { kind: 'link'; url: string };
+
+const LINK_PREFIX = 'link:';
+
+export function extractBlocks(content: string): BlockToken[] {
+  const out: BlockToken[] = [];
+  // 링크 분기는 `]` 가 든 주소도 `]]` 까지 읽어 link_invalid 로 잡히게 한다. 줄바꿈이 낀 형태는 파일 분기로 떨어지므로 `link:` 접두를 다시 본다.
+  for (const match of content.matchAll(/!\[\[link:(.*?)\]\]|!\[\[([^\]]*)\]\]/g)) {
+    if (match[1] !== undefined) out.push({ kind: 'link', url: match[1] });
+    else if (match[2].startsWith(LINK_PREFIX)) out.push({ kind: 'link', url: match[2].slice(LINK_PREFIX.length) });
+    else out.push({ kind: 'file', token: match[2] });
+  }
+  return out;
+}
+
 export function extractAttachmentTokens(content: string): string[] {
-  return Array.from(content.matchAll(/!\[\[([^\]]*)\]\]/g), (match) => match[1]);
+  return extractBlocks(content).flatMap((block) => block.kind === 'file' ? [block.token] : []);
+}
+
+export function extractLinkCards(content: string): string[] {
+  return extractBlocks(content).flatMap((block) => block.kind === 'link' ? [block.url] : []);
+}
+
+/** 링크 카드 주소 검사: `new URL()` 로 읽히는 http(s) 이고 공백·`[`·`]` 가 없어야 한다. */
+export function isValidLinkUrl(url: string): boolean {
+  if (!url || /[\s[\]]/.test(url)) return false;
+  try {
+    const parsed = new URL(url);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname !== '';
+  } catch {
+    return false;
+  }
+}
+
+function assertLinkCards(content: string): void {
+  if (extractLinkCards(content).some((url) => !isValidLinkUrl(url))) throw new NotesError('invalid', 'link_invalid');
 }
 
 export function normalizeTag(raw: string): string {
@@ -328,6 +363,24 @@ function firstBlockAttachment(content: string, rows: readonly Attachment[], item
     if (at) return at;
   }
   return null;
+}
+
+type FirstBlock = { kind: 'file'; attachment: Attachment } | { kind: 'link'; url: string } | null;
+
+/** 첫 유효 블록(파일 또는 링크 카드). 소유 활성 첨부가 아닌 파일 토큰은 건너뛴다(D-L4). */
+function firstBlock(content: string, rows: readonly Attachment[], itemId: string): FirstBlock {
+  for (const block of extractBlocks(content)) {
+    if (block.kind === 'link') return { kind: 'link', url: block.url };
+    const at = rows.find((row) => row.id === block.token && row.itemId === itemId && active(row));
+    if (at) return { kind: 'file', attachment: at };
+  }
+  return null;
+}
+
+function sameBlock(a: FirstBlock, b: FirstBlock): boolean {
+  if (!a || !b) return a === b;
+  if (a.kind === 'file' && b.kind === 'file') return a.attachment.id === b.attachment.id;
+  return a.kind === 'link' && b.kind === 'link' && a.url === b.url;
 }
 
 /** 첫 블록이 바뀌면 자동 썸네일(resize·frame·cover)을 비운다. user·og 등은 건드리지 않는다(불변식 7). */
@@ -511,7 +564,11 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
     await init();
     const target = bookId ?? snapshot.defaultBookId;
     if (target === null) throw new NotesError('book_unavailable');
-    const { type, sourceUrl } = classifyText(content);
+    // 새 메모에는 파일 블록이 없으므로 첫 블록이 링크 카드면 그 주소가 유형·sourceUrl 을 정한다(D-L4).
+    const firstCard = extractLinkCards(content)[0];
+    const { type, sourceUrl } = firstCard
+      ? { type: classifyUrl(firstCard), sourceUrl: firstCard }
+      : classifyText(content);
     const now = deps.now();
     const item = newItem(uuidv7(now, deps.random), target, now, {
       type, title, content, sourceUrl, color: contentColor(sourceUrl ?? content), tags,
@@ -543,6 +600,8 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       const content = normalizeItemContent(input.content);
       if (!content.trim()) throw new NotesError('empty');
       if (extractAttachmentTokens(content).length > 0) throw new NotesError('invalid', 'attachment_token_invalid');
+      assertLinkCards(content);
+      if (extractLinkCards(content).length > QUICK_FILE_LIMIT) throw new NotesError('invalid', 'too_many_attachments');
       return writeTextRecord(title, content, input.bookId, normalizeTags(input.tags ?? []));
     },
     async refreshEditorItem(id) {
@@ -629,31 +688,48 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
             if (!at || (active(at) && !currentSet.has(token))) throw new NotesError('invalid', 'attachment_token_invalid');
             if (!active(at)) restoredRows.push({ ...at, deletedAt: null, updatedAt: now });
           }
-          if (nextTokens.length > QUICK_FILE_LIMIT) throw new NotesError('invalid', 'too_many_attachments');
+          assertLinkCards(nextContent);
+          if (extractBlocks(nextContent).length > QUICK_FILE_LIMIT) throw new NotesError('invalid', 'too_many_attachments');
           removedRows = owned
             .filter((at) => active(at) && currentSet.has(at.id) && !nextSet.has(at.id))
             .map((at) => ({ ...at, deletedAt: now, updatedAt: now }));
-          const firstBefore = firstBlockAttachment(current.content, got.attachments, current.id);
           const nextRows = owned.map((at) => restoredRows.find((row) => row.id === at.id) ?? at);
-          const firstAfter = firstBlockAttachment(nextContent, nextRows, current.id);
-          const hasValidAttachment = firstAfter !== null;
+          const fileBefore = firstBlockAttachment(current.content, got.attachments, current.id);
+          const fileAfter = firstBlockAttachment(nextContent, nextRows, current.id);
+          const blockBefore = firstBlock(current.content, got.attachments, current.id);
+          const blockAfter = firstBlock(nextContent, nextRows, current.id);
+          // D-L5a: 카드에서 온 sourceUrl 인데 그 카드가 사라졌으면 비우고 새 본문으로 다시 판정한다.
+          const cardGone = current.sourceUrl !== null
+            && extractLinkCards(current.content).includes(current.sourceUrl)
+            && !extractLinkCards(nextContent).includes(current.sourceUrl);
+          const baseSourceUrl = cardGone ? null : current.sourceUrl;
           const textOnly = nextContent.replace(/!\[\[[^\]]*\]\]/g, '').trim();
-          if (!textOnly && !hasValidAttachment && !current.sourceUrl) throw new NotesError('empty');
-          if (firstAfter && firstAfter.id !== firstBefore?.id) {
-            if (!current.typeLocked) finalType = firstAfter.kind;
-            resetThumb = true;
-          } else if (!firstAfter && firstBefore) {
-            resetThumb = true;
+          if (!textOnly && !blockAfter && !baseSourceUrl) throw new NotesError('empty');
+          if (fileAfter?.id !== fileBefore?.id) resetThumb = true;
+          if (cardGone) {
+            finalSourceUrl = null;
+            finalLinkMeta = null;
           }
-          if (!hasValidAttachment) {
+          if (blockAfter?.kind === 'link') {
+            // D-L4: 첫 블록이 카드면 유형·sourceUrl 이 그 주소를 따른다.
+            if (!current.typeLocked) finalType = classifyUrl(blockAfter.url);
+            if (blockAfter.url !== current.sourceUrl) {
+              finalSourceUrl = blockAfter.url;
+              finalLinkMeta = null;
+            }
+          } else if (blockAfter?.kind === 'file') {
+            if ((cardGone || !sameBlock(blockBefore, blockAfter)) && !current.typeLocked) {
+              finalType = blockAfter.attachment.kind;
+            }
+          } else {
             const classified = classifyText(nextContent);
             if (classified.sourceUrl) {
               if (!current.typeLocked) finalType = classified.type;
-              if (classified.sourceUrl !== current.sourceUrl) {
+              if (classified.sourceUrl !== baseSourceUrl) {
                 finalSourceUrl = classified.sourceUrl;
                 finalLinkMeta = null;
               }
-            } else if (!current.sourceUrl && !current.typeLocked) {
+            } else if (!baseSourceUrl && !current.typeLocked) {
               finalType = 'text';
             }
           }
@@ -734,7 +810,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
           if (current.content !== base) throw new NotesError('invalid', 'editor_conflict');
           const book = got.books.find((row) => row.id === current.bookId);
           if (!book || !active(book)) throw new NotesError('book_unavailable');
-          if (extractAttachmentTokens(current.content).length + created.length > QUICK_FILE_LIMIT) {
+          if (extractBlocks(current.content).length + created.length > QUICK_FILE_LIMIT) {
             throw new NotesError('invalid', 'too_many_attachments');
           }
           // 토큰 안을 가리키는 위치는 그 토큰 끝으로 옮긴다.

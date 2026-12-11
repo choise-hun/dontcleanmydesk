@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
-  bookRecentAt, CONTENT_COLORS, contentColor, createNotesRepo, displayTitle, formatMemoDate,
+  bookRecentAt, CONTENT_COLORS, contentColor, createNotesRepo, displayTitle, extractAttachmentTokens, extractLinkCards, formatMemoDate,
   normalizeBookInput, normalizeTags, NotesError, pickCoverPreset, rankTags, RETENTION_MS, shelfBooks, suggestTags, uuidv7,
 } from './notes';
 import type { Attachment, Book, Item, LocalDb, StoredFile, TxGot, TxRead, TxWrite } from './notes';
@@ -1200,5 +1200,118 @@ describe('WP-2C-2 S-02 파일 첨부 편집', () => {
     expect(fa.read().attachments.find((at) => at.id === 'q')).toMatchObject({ width: 4, height: 3 });
     await fa.repo.applyMedia('m', 'p', info);
     expect(fa.read().items[0].thumbnailSource).toBe('resize');
+  });
+});
+
+describe('WP-2C-3 링크 카드', () => {
+  const card = (url: string) => `![[link:${url}]]`;
+  const tok = (id: string) => `![[${id}]]`;
+  const mkDb = (seed: Parameters<typeof memoryDb>[0]) => {
+    const fx = memoryDb(seed);
+    return { ...fx, repo: createNotesRepo(fx.adapter, counterDeps()) };
+  };
+  const edit = (fx: ReturnType<typeof mkDb>, base: string, content: string) =>
+    fx.repo.updateEditorItem('m', { base: { content: base }, patch: { content } });
+
+  it('U-49a extractLinkCards·extractAttachmentTokens는 카드와 파일 토큰을 나눈다', () => {
+    const c = `글\n${tok('p')}\n${card('https://a.example/x')}\n${card('https://b.example')}`;
+    expect(extractAttachmentTokens(c)).toEqual(['p']);
+    expect(extractLinkCards(c)).toEqual(['https://a.example/x', 'https://b.example']);
+    expect(extractLinkCards('![[link:http://a b]]')).toEqual(['http://a b']);
+  });
+
+  it('U-49b 잘못된 주소(ftp·공백·`]`·`[`)는 link_invalid이고 쓰기 0이다', async () => {
+    const a = book('a');
+    const fx = mkDb({ books: [a], meta: { defaultBookId: 'a' }, items: [memo('m', 'a', { content: '글' })] });
+    await fx.repo.init();
+    const before = fx.read();
+    for (const bad of ['ftp://a.example', 'http://a b', 'http://a]b', 'http://a[b', 'a.example', '']) {
+      await expect(edit(fx, '글', `글\n${card(bad)}`)).rejects.toMatchObject({ code: 'invalid', message: 'link_invalid' });
+    }
+    expect(fx.read()).toEqual(before);
+    await expect(fx.repo.createEditorItem({ title: null, content: card('ftp://a.example') }))
+      .rejects.toMatchObject({ code: 'invalid', message: 'link_invalid' });
+  });
+
+  it('U-49c 파일 9 + 카드 2는 too_many_attachments이고 쓰기 0이다', async () => {
+    const a = book('a');
+    const ids = Array.from({ length: 9 }, (_, i) => `p${i}`);
+    const content = ids.map(tok).join('\n');
+    const fx = mkDb({
+      books: [a], meta: { defaultBookId: 'a' }, items: [memo('m', 'a', { content, type: 'image' })],
+      attachments: ids.map((id) => attach(id, 'm')),
+    });
+    await fx.repo.init();
+    const before = fx.read();
+    await expect(edit(fx, content, `${content}\n${card('https://a.example')}\n${card('https://b.example')}`))
+      .rejects.toMatchObject({ code: 'invalid', message: 'too_many_attachments' });
+    expect(fx.read()).toEqual(before);
+    const ok = await edit(fx, content, `${content}\n${card('https://a.example')}`);
+    expect(ok.content.endsWith(card('https://a.example'))).toBe(true);
+    // 카드가 한 칸을 차지하므로 파일 삽입은 거부된다.
+    await expect(fx.repo.insertAttachments('m', {
+      baseContent: ok.content, at: 0, files: [new File([new Uint8Array([1])], 'a.png', { type: 'image/png' })],
+    })).rejects.toMatchObject({ code: 'invalid', message: 'too_many_attachments' });
+  });
+
+  it('U-49d 첫 블록이 카드면 type·sourceUrl이 따라가고 linkMeta는 비며 typeLocked는 유형을 유지한다', async () => {
+    const a = book('a');
+    const meta = { title: 't', description: null, image: null, fetchedAt: NOW };
+    const fx = mkDb({ books: [a], meta: { defaultBookId: 'a' }, items: [memo('m', 'a', { content: '글' })] });
+    await fx.repo.init();
+    const yt = 'https://www.youtube.com/watch?v=abc';
+    const one = await edit(fx, '글', `${card(yt)}\n글`);
+    expect(one).toMatchObject({ type: 'video', sourceUrl: yt, linkMeta: null });
+
+    const locked = mkDb({
+      books: [a], meta: { defaultBookId: 'a' },
+      items: [memo('m', 'a', { content: '글', type: 'image', typeLocked: true, linkMeta: meta as never })],
+    });
+    await locked.repo.init();
+    const kept = await edit(locked, '글', `${card(yt)}\n글`);
+    expect(kept).toMatchObject({ type: 'image', sourceUrl: yt, linkMeta: null });
+
+    // 새 메모를 카드로 시작해도 같은 규칙이다.
+    const made = await fx.repo.createEditorItem({ title: null, content: `${card('https://open.spotify.com/track/1')}\n메모` });
+    expect(made).toMatchObject({ type: 'music', sourceUrl: 'https://open.spotify.com/track/1' });
+  });
+
+  it('U-49e 카드를 빼면 sourceUrl을 비우고 다시 판정한다(텍스트·둘째 카드·파일)', async () => {
+    const a = book('a');
+    const fx = mkDb({ books: [a], meta: { defaultBookId: 'a' }, items: [memo('m', 'a', { content: '글' })] });
+    await fx.repo.init();
+    const u1 = 'https://one.example/a';
+    const u2 = 'https://www.youtube.com/watch?v=zz';
+    const added = await edit(fx, '글', `글\n${card(u1)}`);
+    expect(added).toMatchObject({ type: 'link', sourceUrl: u1 });
+    const removed = await edit(fx, added.content, '글');
+    expect(removed).toMatchObject({ type: 'text', sourceUrl: null, linkMeta: null });
+
+    // 카드 2개 중 첫 카드를 빼면 둘째 카드 주소로 바뀐다.
+    const two = await edit(fx, removed.content, `${card(u1)}\n${card(u2)}`);
+    expect(two.sourceUrl).toBe(u1);
+    const second = await edit(fx, two.content, card(u2));
+    expect(second).toMatchObject({ type: 'video', sourceUrl: u2 });
+
+    // 카드를 빼고 남은 첫 블록이 파일이면 그 파일 종류가 유형이고 sourceUrl은 null이다.
+    const fy = mkDb({
+      books: [a], meta: { defaultBookId: 'a' },
+      items: [memo('m', 'a', { content: `${card(u1)}\n${tok('p')}`, type: 'link', sourceUrl: u1 })],
+      attachments: [attach('p', 'm', { kind: 'music', mimeType: 'audio/mpeg' })],
+    });
+    await fy.repo.init();
+    const file = await edit(fy, `${card(u1)}\n${tok('p')}`, tok('p'));
+    expect(file).toMatchObject({ type: 'music', sourceUrl: null });
+  });
+
+  it('U-49f 단독 URL로 저장된 예전 메모의 sourceUrl은 글을 덧붙여도 유지된다', async () => {
+    const a = book('a');
+    const url = 'https://old.example/page';
+    const fx = mkDb({
+      books: [a], meta: { defaultBookId: 'a' }, items: [memo('m', 'a', { content: url, type: 'link', sourceUrl: url })],
+    });
+    await fx.repo.init();
+    const next = await edit(fx, url, `${url}\n덧붙인 글`);
+    expect(next).toMatchObject({ type: 'link', sourceUrl: url });
   });
 });
