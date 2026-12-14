@@ -1,3 +1,8 @@
+.scroll {
+  height: 100dvh;
+  overflow-y: auto;
+}
+
 .root {
   box-sizing: border-box;
   width: 100%;
@@ -19,6 +24,31 @@
   outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
+
+.storageNotice {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.storageActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.root .storageActions :is(a, button) {
+  display: inline-grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 8px;
+  border: 0;
+  border-radius: var(--radius-block);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+}
+.storageActions a { text-underline-offset: 3px; }
+.root .storageActions :is(a, button):hover { background: var(--surface2); }
 
 .header {
   position: relative;

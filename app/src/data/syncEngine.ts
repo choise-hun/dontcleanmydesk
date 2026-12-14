@@ -257,6 +257,11 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
   function onChange() {
     const current = session;
     if (!current) return;
+    void repo.getSyncState().then(({ pending }) => {
+      if (active(current)) publish({ pending });
+    }).catch((error: unknown) => {
+      if (active(current)) publish({ error });
+    });
     clearTimeout(debounce);
     debounce = setTimeout(() => { void syncOnce(current); }, 5_000);
   }
@@ -284,7 +289,7 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
           : null;
         await repo.applyLinkPreview(item.id, url, { ...preview, thumbnailBlob }, signal);
       }).catch((error: unknown) => {
-        if (!signal.aborted && session) publish({ error });
+        if (!signal.aborted) console.debug('[link preview] 절차적 썸네일을 유지합니다.', error);
       }).finally(() => clearTimeout(timeout));
     }
   }
@@ -341,9 +346,11 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
     });
   }
 
-  function signIn(method: 'login' | 'register', email: string, password: string) {
+  function signIn(method: 'login' | 'register', email: string, password: string, caller?: AbortSignal) {
     clearSession();
-    return runAuth(async (signal) => {
+    return runAuth(async (operationSignal) => {
+      const signal = caller ? AbortSignal.any([operationSignal, caller]) : operationSignal;
+      signal.throwIfAborted();
       const { user, accessToken } = await client[method](email, password, signal);
       await connect(user, accessToken, signal);
     });
@@ -388,8 +395,8 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
         platform = undefined;
       };
     },
-    login: (email: string, password: string) => signIn('login', email, password),
-    register: (email: string, password: string) => signIn('register', email, password),
+    login: (email: string, password: string, signal?: AbortSignal) => signIn('login', email, password, signal),
+    register: (email: string, password: string, signal?: AbortSignal) => signIn('register', email, password, signal),
     logout() {
       const current = session;
       forgetUser();

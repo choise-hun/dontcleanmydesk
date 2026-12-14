@@ -8,6 +8,7 @@ import { checkFile, proceduralFace } from '@/data/capture';
 import {
   type Book, displayTitle, formatMemoDate, type Item, notes, NotesError, QUICK_FILE_LIMIT, rankTags, shelfBooks, useNotes,
 } from '@/data/notes';
+import { useSyncStatus } from '@/data/syncEngine';
 import BookSheet, { coverClass, CoverFace } from '@/features/books/BookSheet.web';
 import { fileMessage, useCapture } from '@/features/capture/useCapture.web';
 import { useClipboardSuggest } from '@/features/capture/useClipboardSuggest.web';
@@ -106,7 +107,10 @@ export default function HomeScreen() {
     if (shared) setDraft((current) => appendShared(current, shared));
   }
 
-  const { status, books, items, attachments, defaultBookId } = useNotes();
+  const { status, books, items, attachments, defaultBookId, persistDenied, storageNoticeDismissed } = useNotes();
+  const { user } = useSyncStatus();
+  const showStorageNotice = !user && !storageNoticeDismissed && (persistDenied || items.length >= 20);
+  const [dismissError, setDismissError] = useState(false);
   const [filterBookId, setFilterBookId] = useState<string | null>(null);
   const [filterTag, setFilterTag] = useState<string | null>(null);
   const [sheet, setSheet] = useState<{ book: Book | null; trigger: HTMLButtonElement } | null>(null);
@@ -323,7 +327,7 @@ export default function HomeScreen() {
     setEditor({ sessionId: editorSessionSeq.current, itemId, bookId: targetBookId, initialContent, trigger });
   }
 
-  return (
+  return <div className={styles.scroll}>
     <main id="home" className={styles.root}>
       <header id="homeHeader" className={styles.header} data-align-group="head:center-y">
         <h1 id="homeTitle" data-align-group="head:center-y">
@@ -343,8 +347,21 @@ export default function HomeScreen() {
           aria-haspopup="menu" aria-expanded={menuOpen} aria-controls="homeMenu" className={styles.menuButton}
           data-align-group="head:center-y" onClick={() => setMenuOpen(!menuOpen)}>⋮</button>
         {menuOpen && (
-          <div id="homeMenu" ref={menu} role="menu" className={styles.menu}>
+          <div id="homeMenu" ref={menu} role="menu" className={styles.menu} onKeyDown={(event) => {
+            const links = Array.from(event.currentTarget.querySelectorAll('a'));
+            const index = links.indexOf(document.activeElement as HTMLAnchorElement);
+            const target = {
+              ArrowDown: (index + 1) % links.length,
+              ArrowUp: (index + links.length - 1) % links.length,
+              Home: 0,
+              End: links.length - 1,
+            }[event.key];
+            if (target === undefined) return;
+            event.preventDefault();
+            links[target]?.focus();
+          }}>
             <Link id="homeMenuLegacy" role="menuitem" href="/legacy" onPress={() => setMenuOpen(false)}>기존 자료</Link>
+            <Link id="homeMenuSettings" role="menuitem" href="/settings" onPress={() => setMenuOpen(false)}>설정</Link>
           </div>
         )}
       </header>
@@ -372,6 +389,21 @@ export default function HomeScreen() {
       )}
       <section id="quickPane" className={styles.pane} aria-labelledby="quickPaneLabel">
         <h2 id="quickPaneLabel" className={styles.visuallyHidden}>메모</h2>
+        {showStorageNotice && (
+          <aside id="storageNotice" role="status" className={styles.storageNotice} data-align-group="pane:left,right">
+            <p>{persistDenied
+              ? '브라우저가 영구 저장을 허용하지 않아 데이터가 지워질 수 있어요. 로그인해 동기화하거나 백업해 두세요.'
+              : '브라우저가 로컬 데이터를 지울 수 있어요. 로그인해 동기화하거나 설정에서 백업해 두세요.'}</p>
+            <div className={styles.storageActions}>
+              <Link id="storageNoticeAction" href="/settings">설정으로 가기</Link>
+              <button id="storageNoticeDismiss" type="button" onClick={() => {
+                setDismissError(false);
+                void notes.dismissStorageNotice().catch(() => setDismissError(true));
+              }}>닫기</button>
+            </div>
+            {dismissError && <p role="alert">안내를 닫지 못했어요. 다시 시도해 주세요.</p>}
+          </aside>
+        )}
         {clip.suggestion && (
           <div id="clipSuggest" role="status" className={styles.clipSuggest} data-align-group="pane:left,right">
             <p className={styles.clipText}>복사한 링크를 저장할까요?<small data-layout-ignore="G3: 도메인은 한 줄 말줄임">{clip.suggestion.host}</small></p>
@@ -550,6 +582,6 @@ export default function HomeScreen() {
               (trigger.isConnected ? trigger : input.current)?.focus();
             });
           }} />}
-      </main>
-    );
+    </main>
+  </div>;
   }

@@ -273,8 +273,9 @@ export function contentColor(content: string): string {
 
 const TYPE_NAMES: Partial<Record<ItemType, string>> = { image: '사진', video: '영상', music: '음악' };
 
-export function displayTitle(item: Pick<Item, 'title' | 'content'> & { type?: ItemType }): string {
+export function displayTitle(item: Pick<Item, 'title' | 'content'> & Partial<Pick<Item, 'type' | 'linkMeta'>>): string {
   return item.title?.trim()
+    || item.linkMeta?.title?.trim()
     || item.content.replace(/!\[\[[^\]]*\]\]/g, '').split(/\r\n?|\n/).map((line) => line.trim()).find(Boolean)
     || (item.type && TYPE_NAMES[item.type])
     || '제목 없음';

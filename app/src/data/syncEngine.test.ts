@@ -81,6 +81,8 @@ describe('WP-3-3 sync engine', () => {
     expect(fx.pull).toHaveBeenCalledTimes(1);
     fx.push.mockClear();
     const item = await fx.repo.addTextItem('first');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fx.engine.getStatus().pending).toBe(1);
     await vi.advanceTimersByTimeAsync(3_000);
     await fx.repo.updateEditorItem(item.id, { base: {}, patch: { title: 'second' } });
     await vi.advanceTimersByTimeAsync(4_999);
@@ -88,6 +90,7 @@ describe('WP-3-3 sync engine', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(fx.push).toHaveBeenCalledTimes(1);
     expect(fx.push.mock.calls[0][0].items[0].title).toBe('second');
+    expect(fx.engine.getStatus().pending).toBe(0);
     fx.focus();
     await vi.advanceTimersByTimeAsync(0);
     expect(fx.pull).toHaveBeenCalledTimes(3);
@@ -222,12 +225,14 @@ describe('WP-3-3 sync engine', () => {
 
   it('U-60 collects link previews on save and retains a procedural thumbnail through failure', async () => {
     const fx = setup();
+    await fx.login();
     fx.preview.mockImplementationOnce(() => { throw new TypeError('offline'); });
     const url = 'https://example.com/article';
     const item = await fx.repo.addTextItem(url);
     await vi.advanceTimersByTimeAsync(0);
     expect(fx.preview).toHaveBeenCalledWith(url);
     expect(fx.repo.getSnapshot().items[0]).toMatchObject({ id: item.id, thumbnailSource: 'procedural' });
+    expect(fx.engine.getStatus()).toMatchObject({ user, error: null });
     fx.online();
     await vi.waitFor(() => expect(fx.repo.getSnapshot().items[0].thumbnailSource).toBe('og'));
     const saved = fx.repo.getSnapshot().items[0];

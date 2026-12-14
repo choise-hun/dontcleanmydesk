@@ -1,4 +1,4 @@
-import { Stack, usePathname } from 'expo-router';
+import { DefaultTheme, Stack, ThemeProvider, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, View } from 'react-native';
@@ -8,15 +8,19 @@ import { setupPwa } from '@/pwa';
 import { store } from '@/store/store';
 import { startAutoSync } from '@/sync/sync';
 
-const LEGACY_ROUTES = new Set(['legacy', 'desk', 'list', 'settings']);
+const LEGACY_ROUTES = new Set(['legacy', 'desk', 'list', 'legacy-settings']);
+const WEB_SETTINGS_ROUTES = new Set(['settings', 'login', 'capture']);
+const WEB_SETTINGS_THEME = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: 'var(--bg)' } };
 
 function isLegacyRoute(name: string) {
-  return LEGACY_ROUTES.has(name) || (Platform.OS !== 'web' && name === 'index');
+  return LEGACY_ROUTES.has(name) || (Platform.OS !== 'web' && (name === 'index' || name === 'settings'));
 }
 
 export default function RootLayout() {
   const pathname = usePathname();
-  const isLegacy = isLegacyRoute(pathname === '/' ? 'index' : pathname.slice(1));
+  const routeName = pathname === '/' ? 'index' : pathname.slice(1);
+  const isLegacy = isLegacyRoute(routeName);
+  const theme = Platform.OS === 'web' && WEB_SETTINGS_ROUTES.has(routeName) ? WEB_SETTINGS_THEME : DefaultTheme;
   const [legacyWanted, setLegacyWanted] = useState(isLegacy);
   const [ready, setReady] = useState(store.ready);
   if (isLegacy && !legacyWanted) setLegacyWanted(true);
@@ -43,16 +47,18 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <StatusBar style="dark" />
-      <Stack
-        screenOptions={{ headerShown: false, animation: 'fade' }}
-        screenLayout={({ route, children }) => (
-          !ready && isLegacyRoute(route.name) ? (
-            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#e9c99b' }}>
-              <ActivityIndicator color="#7a4a26" />
-            </View>
-          ) : <>{children}</>
-        )}
-      />
+      <ThemeProvider value={theme}>
+        <Stack
+          screenOptions={{ headerShown: false, animation: 'fade' }}
+          screenLayout={({ route, children }) => (
+            !ready && isLegacyRoute(route.name) ? (
+              <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#e9c99b' }}>
+                <ActivityIndicator color="#7a4a26" />
+              </View>
+            ) : <>{children}</>
+          )}
+        />
+      </ThemeProvider>
     </SafeAreaProvider>
   );
 }

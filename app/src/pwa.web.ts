@@ -1,6 +1,7 @@
 // 웹 수집 보완: PWA 설치(매니페스트 + 서비스 워커). 설치하면 안드로이드 공유 시트(share_target)에도 뜬다.
 import { syncEngine } from '@/data/syncEngine';
 import type { V1User } from '@/data/v1Client';
+import { startMotionPreference } from '@/features/settings/reduceMotion.web';
 
 const SYNC_USER = 'collage-sync-user';
 
@@ -16,7 +17,8 @@ export function setupPwa() {
   if ('serviceWorker' in navigator && process.env.NODE_ENV === 'production') {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
-  return syncEngine.start({
+  const stopMotion = startMotionPreference();
+  const stopSync = syncEngine.start({
     subscribeFocus(listener) {
       const onVisible = () => { if (document.visibilityState === 'visible') listener(); };
       window.addEventListener('focus', listener);
@@ -47,4 +49,8 @@ export function setupPwa() {
       }
     },
   });
+  return () => {
+    stopSync();
+    stopMotion();
+  };
 }

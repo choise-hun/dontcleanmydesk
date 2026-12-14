@@ -121,7 +121,11 @@ export default function CollectScreen() {
 
       <View style={[styles.memos, { width: contentW, paddingBottom: insets.bottom }]}>
         <View style={styles.header}>
-          <Text style={[styles.headerText, { color: ui.ink }]}>메모</Text>
+          <Text style={[styles.headerText, { color: ui.ink, flex: 1 }]}>메모</Text>
+          <Pressable onPress={() => router.push('/legacy-settings')} accessibilityRole="button"
+            accessibilityLabel="기존 자료 설정" style={styles.settingsButton}>
+            <Text style={[styles.plus, { color: ui.ink }]}>⋯</Text>
+          </Pressable>
           <Pressable
             onPress={() => setComposing((c) => !c)}
             hitSlop={10}
@@ -192,6 +196,7 @@ const styles = StyleSheet.create({
   memos: { flex: 1, paddingTop: 28 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, marginBottom: 10 },
   headerText: { fontSize: 15, fontWeight: '700' },
+  settingsButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   plus: { fontSize: 24, lineHeight: 26, fontWeight: '300' },
   composer: { height: 230, marginHorizontal: 16, marginBottom: 14 },
   list: { paddingHorizontal: 16, paddingBottom: 24, gap: 10 },

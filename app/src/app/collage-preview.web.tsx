@@ -19,6 +19,7 @@ import {
   type PiecePose,
 } from '@/desk/preview/collageLayout';
 import type { CollageSceneProps } from '@/desk/preview/CollageScene';
+import { useReduceMotion } from '@/features/settings/reduceMotion.web';
 // @ts-expect-error Expo web CSS Module import (no global *.module.css d.ts in repo)
 import rawStyles from '@/desk/preview/collage-preview.module.css';
 
@@ -74,20 +75,7 @@ export default function CollagePreviewScreen() {
   const [SceneComp, setSceneComp] = useState<SceneComponent | null>(null);
   const [loadState, setLoadState] = useState<LoadState>('loading');
   const [listOpen, setListOpen] = useState(false);
-  const [reduceMotion, setReduceMotion] = useState(() =>
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      : false,
-  );
-
-  // prefers-reduced-motion 구독
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const onChange = (e: MediaQueryListEvent) => setReduceMotion(e.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, []);
+  const reduceMotion = useReduceMotion();
 
   // 컨테이너 실제 CSS px 크기 측정
   useEffect(() => {

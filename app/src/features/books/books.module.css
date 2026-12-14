@@ -245,7 +245,5 @@
 
 .sheet button:disabled { opacity: 0.65; cursor: default; }
 
-@media (prefers-reduced-motion: reduce) {
-  .preview { animation: none; }
-  .sheet .stackCard { transition: none; }
-}
+:global(:root[data-reduce-motion]) .preview { animation: none; }
+:global(:root[data-reduce-motion]) .sheet .stackCard { transition: none; }
