@@ -122,6 +122,7 @@ async function run<R>(
           got.fileKeys = keys.filter((key): key is string => typeof key === 'string');
         });
       }
+      if (read.files) collect(tx.objectStore('files').getAll(), (files) => { got.files = files; });
       if (mode === 'readonly') {
         const meta = tx.objectStore('meta');
         const keys = meta.getAllKeys();
@@ -159,8 +160,12 @@ export const localDb: LocalDb = {
       request.onerror = () => reject(toNotesError(request.error, 'unavailable'));
     });
   },
-  requestPersist() {
-    // Persistence is optional and cannot affect an already committed write.
-    void Promise.resolve().then(() => navigator.storage?.persist?.()).catch(() => undefined);
+  exportAll() {
+    return run([...LOAD_STORES, 'files'], 'readonly', { books: 'all', items: 'all', attachments: 'all', files: true },
+      ({ books, items, attachments, files }) => ({ write: {}, result: { books, items, attachments, files: files ?? [] } }));
+  },
+  async requestPersist() {
+    try { return await navigator.storage?.persist?.() ?? null; }
+    catch { return null; }
   },
 };

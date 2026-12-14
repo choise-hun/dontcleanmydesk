@@ -21,7 +21,7 @@ export default function RootLayout() {
   const [ready, setReady] = useState(store.ready);
   if (isLegacy && !legacyWanted) setLegacyWanted(true);
 
-  useEffect(() => { setupPwa(); }, []);
+  useEffect(() => setupPwa(), []);
 
   useEffect(() => {
     if (!legacyWanted) return;

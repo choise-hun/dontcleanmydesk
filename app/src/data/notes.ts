@@ -121,6 +121,7 @@ export interface TxRead {
   meta?: string[];
   /** files store의 키 목록만 읽는다(blob 값은 읽지 않는다). 30일 정리 전용. */
   fileKeys?: boolean;
+  files?: boolean;
 }
 export interface TxGot {
   books: Book[];
@@ -128,6 +129,7 @@ export interface TxGot {
   attachments: Attachment[];
   meta: Record<string, unknown>;
   fileKeys?: string[];
+  files?: StoredFile[];
 }
 export interface RowDeletes { books?: string[]; items?: string[]; attachments?: string[] }
 export interface TxWrite {
@@ -146,7 +148,8 @@ export interface LocalDb {
   /** books·items·attachments·meta만 읽는다. files(blob)는 readFile로 따로 읽는다(D24). */
   loadAll(): Promise<TxGot>;
   transact<R>(stores: StoreName[], read: TxRead, decide: (got: TxGot) => { write: TxWrite; result: R }): Promise<R>;
-  requestPersist(): void;
+  requestPersist(): Promise<boolean | null>;
+  exportAll(): Promise<NoteRows & { files: StoredFile[] }>;
   readFile(key: string): Promise<StoredFile | null>;
 }
 export interface NotesSnapshot {
@@ -156,7 +159,60 @@ export interface NotesSnapshot {
   items: Item[];
   attachments: Attachment[];
   defaultBookId: string | null;
+  persistDenied: boolean;
+  storageNoticeDismissed: boolean;
 }
+export interface NoteRows { books: Book[]; items: Item[]; attachments: Attachment[] }
+export interface LinkPreview {
+  type: ItemType;
+  title: string | null;
+  description: string | null;
+  siteName: string | null;
+  imageUrl: string | null;
+  thumbnailBlob?: Blob | null;
+  thumbnailSource?: 'og' | 'oembed';
+}
+export type SyncAsset = {
+  purpose: 'attachment' | 'thumbnail' | 'cover';
+  id: string;
+  localUri: string | null;
+  remoteKey: string | null;
+};
+type SyncGuard = Pick<AbortSignal, 'aborted'>;
+const ROW_NAMES = ['books', 'items', 'attachments'] as const;
+const ALL_ROWS = { books: 'all', items: 'all', attachments: 'all' } as const;
+const SYNC_STORES: StoreName[] = [...ROW_NAMES, 'meta'];
+const SYNC_META = ['syncDirty', 'syncUserId', 'syncCursor', 'defaultBookId'];
+const emptyDirty = (): Required<RowDeletes> => ({ books: [], items: [], attachments: [] });
+
+function isCurrent(meta: TxGot['meta'], userId: string, signal: SyncGuard) {
+  return !signal.aborted && meta.syncUserId === userId;
+}
+
+function samePendingOrRemote(
+  beforeRemote: string | null, rowRemote: string | null,
+  beforeUpdatedAt: number, rowUpdatedAt: number,
+): boolean {
+  return rowRemote !== null ? beforeRemote === rowRemote : beforeRemote === null && beforeUpdatedAt === rowUpdatedAt;
+}
+
+function mergeRows<T extends { id: string; updatedAt: number }>(
+  current: T[], incoming: T[], sent: T[], dirty: Set<string>,
+  preserveFile: (row: T, before?: T) => T,
+) {
+  const existing = new Map(current.map((row) => [row.id, row]));
+  const submitted = new Map(sent.map((row) => [row.id, row.updatedAt]));
+  return incoming.flatMap((row) => {
+    const before = existing.get(row.id);
+    if (before && (before.updatedAt > row.updatedAt ||
+      (dirty.has(row.id) && before.updatedAt !== submitted.get(row.id) && before.updatedAt === row.updatedAt))) {
+      return [];
+    }
+    dirty.delete(row.id);
+    return [preserveFile(row, before)];
+  });
+}
+
 export interface NotesRepo {
   init(): Promise<void>;
   getSnapshot(): NotesSnapshot;
@@ -177,6 +233,19 @@ export interface NotesRepo {
   /** 저장된 메모 본문의 `at`(문자 오프셋) 위치에 파일 블록을 넣는다. baseContent는 에디터가 마지막으로 저장한 본문이다(WP-2C-2). */
   insertAttachments(id: string, input: InsertAttachmentsInput): Promise<{ item: Item; attachments: Attachment[] }>;
   applyMedia(itemId: string, attachmentId: string, info: MediaInfo): Promise<boolean>;
+  subscribeChanges(listener: () => void): () => void;
+  applyLinkPreview(itemId: string, sourceUrl: string, preview: LinkPreview, signal?: SyncGuard): Promise<boolean>;
+  getSyncState(): Promise<{ userId: string | null; cursor: number; pending: number; syncedAt: number | null }>;
+  connectSync(userId: string, signal: SyncGuard): Promise<boolean>;
+  collectDirty(all?: boolean): Promise<NoteRows>;
+  markSynced(applied: Required<RowDeletes>, syncedAt: number, sent: NoteRows, userId: string, signal: SyncGuard): Promise<void>;
+  applyRemoteChanges(changes: NoteRows, cursor: number | null, syncedAt: number,
+    userId?: string, signal?: SyncGuard, sent?: NoteRows): Promise<void>;
+  markAttachmentUpload(attachmentId: string, state: Attachment['uploadState'], remoteKey?: string | null): Promise<void>;
+  applySyncAsset(asset: SyncAsset, update: { remoteKey: string } | { blob: Blob } | { failed: true },
+    userId: string, signal: SyncGuard): Promise<void>;
+  dismissStorageNotice(): Promise<void>;
+  exportAllData(): Promise<NoteRows & { files: StoredFile[] }>;
   readFile(localUri: string): Promise<Blob | null>;
 }
 
@@ -459,14 +528,19 @@ function fileKeyOf(uri: string | null): string | null {
 }
 
 /** 30일 정리 판정. 시계를 주입받는 순수 함수다(불변식 8). 경계는 `>=`이다. */
+export interface PurgeOptions {
+  protectedIds?: { [K in keyof NoteRows]?: ReadonlySet<string> };
+}
+
 export function decidePurge(
-  got: Pick<TxGot, 'books' | 'items' | 'attachments'> & { fileKeys?: string[] }, now: number,
+  got: Pick<TxGot, 'books' | 'items' | 'attachments'> & { fileKeys?: string[] }, now: number, options?: PurgeOptions,
 ): { rows: Required<RowDeletes>; files: string[]; counts: PurgeCounts } {
   const expired = (row: { deletedAt: number | null }) => row.deletedAt != null && now - row.deletedAt >= RETENTION_MS;
-  const books = got.books.filter((book) => expired(book) && !book.isDefault);
-  const items = got.items.filter(expired);
+  const protectedIds = options?.protectedIds;
+  const books = got.books.filter((book) => expired(book) && !book.isDefault && !protectedIds?.books?.has(book.id));
+  const items = got.items.filter((item) => expired(item) && !protectedIds?.items?.has(item.id));
   const goneItems = new Set(items.map((item) => item.id));
-  const attachments = got.attachments.filter((at) => expired(at) || goneItems.has(at.itemId));
+  const attachments = got.attachments.filter((at) => !protectedIds?.attachments?.has(at.id) && (expired(at) || goneItems.has(at.itemId)));
   const goneBooks = new Set(books.map((book) => book.id));
   const goneAttachments = new Set(attachments.map((at) => at.id));
   const referenced = new Set<string>();
@@ -503,18 +577,70 @@ function decideDefault(got: TxGot, candidate: Book): { write: TxWrite; result: s
 
 export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes: Uint8Array<ArrayBuffer>): void }): NotesRepo {
   const listeners = new Set<() => void>();
-  let snapshot: NotesSnapshot = { status: 'idle', error: null, books: [], items: [], attachments: [], defaultBookId: null };
+  const changes = new Set<() => void>();
+  let snapshot: NotesSnapshot = {
+    status: 'idle', error: null, books: [], items: [], attachments: [], defaultBookId: null,
+    persistDenied: false, storageNoticeDismissed: false,
+  };
   let inflight: Promise<void> | null = null;
   let persistAsked = false;
 
-  function askPersist() {
+  async function askPersist() {
     if (persistAsked) return;
     persistAsked = true;
-    db.requestPersist();
+    if (await db.requestPersist().catch(() => null) === false) {
+      snapshot = { ...snapshot, persistDenied: true };
+      emit();
+    }
   }
 
   function emit() {
     for (const listener of listeners) listener();
+  }
+
+  function showRows(all: TxGot) {
+    snapshot = {
+      ...snapshot,
+      books: all.books.filter(active).sort(newestBook),
+      items: all.items.filter(active).sort(newestItem),
+      attachments: all.attachments.filter(active),
+      defaultBookId: (all.meta.defaultBookId as string | undefined) ?? null,
+      storageNoticeDismissed: all.meta.storageNoticeDismissed === true,
+    };
+  }
+
+  async function transactLocal<R>(stores: StoreName[], read: TxRead,
+    decide: (got: TxGot) => { write: TxWrite; result: R }): Promise<R> {
+    let wroteRows = false;
+    const result = await db.transact(stores.includes('meta') ? stores : [...stores, 'meta'],
+      { ...read, meta: [...new Set([...(read.meta ?? []), 'syncDirty', 'syncUserId', 'syncLocalAt'])] }, (got) => {
+        const decision = decide(got);
+        const { write } = decision;
+        wroteRows = ROW_NAMES.some((name) => write[name]?.length);
+        if (!wroteRows) return decision;
+        const dirty = (got.meta.syncDirty as Required<RowDeletes> | undefined) ?? emptyDirty();
+        let localAt = Number(got.meta.syncLocalAt ?? 0);
+        for (const name of ROW_NAMES) {
+          const ids = new Set(dirty[name]);
+          for (const row of write[name] ?? []) {
+            if (got.meta.syncUserId) {
+              row.updatedAt = Math.max(
+                row.updatedAt, localAt + 1, (got[name].find(({ id }) => id === row.id)?.updatedAt ?? -1) + 1,
+              );
+              localAt = row.updatedAt;
+            }
+            ids.add(row.id);
+          }
+          dirty[name] = [...ids];
+        }
+        write.meta = { ...write.meta, syncDirty: dirty, syncLocalAt: localAt };
+        return decision;
+      });
+    if (wroteRows) {
+      void askPersist();
+      for (const listener of changes) listener();
+    }
+    return result;
   }
 
   function init(): Promise<void> {
@@ -537,17 +663,17 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         updatedAt: now,
         deletedAt: null,
       };
-      const defaultBookId = await db.transact(['books', 'meta'], { books: 'all', meta: ['defaultBookId'] },
-        (got) => decideDefault(got, candidate));
-      const all = await db.loadAll();
-      snapshot = {
-        status: 'ready',
-        error: null,
-        books: all.books.filter((book) => book.deletedAt == null).sort(newestBook),
-        items: all.items.filter(active).sort(newestItem),
-        attachments: all.attachments.filter(active),
-        defaultBookId,
-      };
+      await db.transact(['books', 'meta'], { books: 'all', meta: SYNC_META }, (got) => {
+        const decision = decideDefault(got, candidate);
+        if (decision.write.books?.length && got.meta.syncUserId) {
+          const syncDirty = (got.meta.syncDirty as Required<RowDeletes> | undefined) ?? emptyDirty();
+          syncDirty.books = [...new Set([...syncDirty.books, candidate.id])];
+          decision.write.meta = { ...decision.write.meta, syncDirty };
+        }
+        return decision;
+      });
+      showRows(await db.loadAll());
+      snapshot = { ...snapshot, status: 'ready', error: null };
     }).catch((cause: unknown) => {
       const error = cause instanceof NotesError ? cause : new NotesError('unavailable', undefined, cause);
       snapshot = { ...snapshot, status: 'error', error };
@@ -573,19 +699,205 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
     const item = newItem(uuidv7(now, deps.random), target, now, {
       type, title, content, sourceUrl, color: contentColor(sourceUrl ?? content), tags,
     });
-    await db.transact(['books', 'items'], { books: [target] }, ({ books }) => {
+    await transactLocal(['books', 'items'], { books: [target] }, ({ books }) => {
       if (!books[0] || books[0].deletedAt != null) throw new NotesError('book_unavailable');
       return { write: { items: [item] }, result: item };
     });
     snapshot = { ...snapshot, items: [item, ...snapshot.items].sort(newestItem) };
     emit();
-    askPersist();
     return item;
+  }
+
+  async function refreshSnapshot(signal?: SyncGuard) {
+    const all = await db.loadAll();
+    if (signal?.aborted) return;
+    showRows(all);
+    emit();
   }
 
   return {
     init,
     getSnapshot: () => snapshot,
+    subscribeChanges(listener) {
+      changes.add(listener);
+      return () => { changes.delete(listener); };
+    },
+    async getSyncState() {
+      await init();
+      const { meta } = await db.loadAll();
+      const dirty = (meta.syncDirty as Required<RowDeletes> | undefined) ?? emptyDirty();
+      return {
+        userId: (meta.syncUserId as string | undefined) ?? null,
+        cursor: Number(meta.syncCursor ?? 0),
+        pending: ROW_NAMES.reduce((count, name) => count + dirty[name].length, 0),
+        syncedAt: (meta.syncAt as number | undefined) ?? null,
+      };
+    },
+    async connectSync(userId, signal) {
+      await init();
+      return db.transact(SYNC_STORES, { ...ALL_ROWS, meta: ['syncUserId'] }, (got) => {
+        if (signal.aborted || (got.meta.syncUserId && got.meta.syncUserId !== userId)) {
+          return { write: {}, result: false };
+        }
+        if (got.meta.syncUserId === userId) return { write: {}, result: true };
+        const syncDirty = {
+          books: got.books.map(({ id }) => id), items: got.items.map(({ id }) => id),
+          attachments: got.attachments.map(({ id }) => id),
+        };
+        return { write: { meta: { syncUserId: userId, syncDirty, syncCursor: 0 } }, result: true };
+      });
+    },
+    async collectDirty(all = false) {
+      await init();
+      const got = await db.loadAll();
+      const dirty = (got.meta.syncDirty as Required<RowDeletes> | undefined) ?? emptyDirty();
+      function select<K extends keyof NoteRows>(name: K): NoteRows[K] {
+        if (all) return got[name];
+        const ids = new Set(dirty[name]);
+        return got[name].filter(({ id }) => ids.has(id)) as NoteRows[K];
+      }
+      return { books: select('books'), items: select('items'), attachments: select('attachments') };
+    },
+    async markSynced(applied, syncedAt, sent, userId, signal) {
+      const read = { books: applied.books, items: applied.items, attachments: applied.attachments, meta: SYNC_META };
+      await db.transact(SYNC_STORES, read, (got) => {
+        if (!isCurrent(got.meta, userId, signal)) return { write: {}, result: undefined };
+        const syncDirty = (got.meta.syncDirty as Required<RowDeletes> | undefined) ?? emptyDirty();
+        for (const name of ROW_NAMES) {
+          const submitted = new Map(sent[name].map(({ id, updatedAt }) => [id, updatedAt]));
+          const confirmed = new Set(got[name].filter((row) => row.updatedAt === submitted.get(row.id)).map(({ id }) => id));
+          syncDirty[name] = syncDirty[name].filter((id) => !confirmed.has(id));
+        }
+        return { write: { meta: { syncDirty, syncAt: syncedAt } }, result: undefined };
+      });
+    },
+    async applyRemoteChanges(incoming, cursor, syncedAt, userId, signal, sent) {
+      await init();
+      const changed = await db.transact(SYNC_STORES, { ...ALL_ROWS, meta: SYNC_META }, (got) => {
+        if (signal?.aborted || (userId && got.meta.syncUserId !== userId) ||
+          (cursor !== null && cursor < Number(got.meta.syncCursor ?? 0))) return { write: {}, result: false };
+        const dirty = (got.meta.syncDirty as Required<RowDeletes> | undefined) ?? emptyDirty();
+        const booksDirty = new Set(dirty.books);
+        const itemsDirty = new Set(dirty.items);
+        const attachmentsDirty = new Set(dirty.attachments);
+        const books = mergeRows(got.books, incoming.books, sent?.books ?? [], booksDirty, (row, before) => ({
+          ...row,
+          coverLocalUri: before && samePendingOrRemote(before.coverRemoteKey, row.coverRemoteKey, before.updatedAt, row.updatedAt)
+            ? before.coverLocalUri : null,
+        }));
+        const items = mergeRows(got.items, incoming.items, sent?.items ?? [], itemsDirty, (row, before) => ({
+          ...row,
+          thumbnailLocalUri: before && samePendingOrRemote(before.thumbnailRemoteKey, row.thumbnailRemoteKey, before.updatedAt, row.updatedAt)
+            && before.thumbnailSource === row.thumbnailSource && before.sourceUrl === row.sourceUrl ? before.thumbnailLocalUri : null,
+        }));
+        const attachments = mergeRows<Attachment>(got.attachments, incoming.attachments, sent?.attachments ?? [], attachmentsDirty, (row, before) => ({
+          ...row,
+          localUri: before && samePendingOrRemote(before.remoteKey, row.remoteKey, before.updatedAt, row.updatedAt)
+            ? before.localUri : null,
+          uploadState: row.remoteKey ? 'uploaded' : before?.uploadState === 'failed' ? 'failed' : 'local',
+        }));
+        const mergedBooks = new Map([...got.books, ...books].map((row) => [row.id, row]));
+        const defaults = [...mergedBooks.values()].filter((row) => active(row) && row.isDefault);
+        const defaultBookId = defaults.find(({ id }) => id === got.meta.defaultBookId)?.id
+          ?? defaults.sort((a, b) => a.createdAt - b.createdAt || byId(a, b))[0]?.id ?? null;
+        const meta = {
+          defaultBookId,
+          syncDirty: { books: [...booksDirty], items: [...itemsDirty], attachments: [...attachmentsDirty] },
+          ...(cursor === null ? {} : { syncCursor: cursor, syncAt: syncedAt }),
+        };
+        return { write: { books, items, attachments, meta }, result: Boolean(books.length || items.length || attachments.length) };
+      });
+      if (changed) await refreshSnapshot(signal);
+    },
+    async applyLinkPreview(itemId, sourceUrl, preview, signal) {
+      await init();
+      const now = deps.now();
+      const key = preview.thumbnailBlob ? uuidv7(now, deps.random) : null;
+      const changed = await transactLocal(['items', 'attachments', 'files'], { items: [itemId], attachments: 'all' }, ({ items, attachments }) => {
+        const item = items[0];
+        if (signal?.aborted || !item || !active(item) || item.sourceUrl !== sourceUrl) {
+          return { write: {}, result: false };
+        }
+        const first = firstBlock(item.content, attachments, item.id);
+        const keepFirstFile = first?.kind === 'file';
+        const linkMeta = {
+          title: preview.title ?? undefined, description: preview.description ?? undefined,
+          siteName: preview.siteName ?? undefined, imageUrl: preview.imageUrl ?? undefined, fetchedAt: now,
+        };
+        const next = {
+          ...item,
+          linkMeta,
+          type: item.typeLocked || keepFirstFile ? item.type : preview.type,
+          updatedAt: now,
+        };
+        const blob = preview.thumbnailBlob;
+        const write: TxWrite = { items: [next] };
+        if (blob && key && item.thumbnailSource !== 'user' && !keepFirstFile) {
+          next.thumbnailLocalUri = FILE_URI_PREFIX + key;
+          next.thumbnailRemoteKey = null;
+          next.thumbnailSource = preview.thumbnailSource ?? 'og';
+          write.files = [{ key, blob, mimeType: blob.type, bytes: blob.size, createdAt: now }];
+        }
+        return { write, result: true };
+      });
+      if (changed) await refreshSnapshot(signal);
+      return changed;
+    },
+    async markAttachmentUpload(id, uploadState, remoteKey) {
+      await init();
+      const now = deps.now();
+      const changed = await transactLocal(['attachments'], { attachments: [id] }, ({ attachments }) => {
+        const current = attachments[0];
+        if (!current || !active(current)) return { write: {}, result: false };
+        const row = { ...current, uploadState, remoteKey: remoteKey === undefined ? current.remoteKey : remoteKey, updatedAt: now };
+        return { write: { attachments: [row] }, result: true };
+      });
+      if (changed) await refreshSnapshot();
+    },
+    async applySyncAsset(asset, update, userId, signal) {
+      await init();
+      const now = deps.now();
+      const key = 'blob' in update ? `${asset.purpose}:${asset.id}:${uuidv7(now, deps.random)}` : null;
+      const store = asset.purpose === 'cover' ? 'books' : asset.purpose === 'thumbnail' ? 'items' : 'attachments';
+      const read = { [store]: [asset.id], meta: SYNC_META };
+      const decide = (got: TxGot) => {
+        const write: TxWrite = {};
+        if (!isCurrent(got.meta, userId, signal)) return { write, result: false };
+        const localUri = key ? FILE_URI_PREFIX + key : asset.localUri;
+        const remoteKey = 'remoteKey' in update ? update.remoteKey : asset.remoteKey;
+        const updatedAt = 'remoteKey' in update ? now : undefined;
+        const matches = (row: Book | Item | Attachment, local: string | null, remote: string | null) =>
+          active(row) && local === asset.localUri && remote === asset.remoteKey;
+        const book = got.books[0], item = got.items[0], at = got.attachments[0];
+        if (book && matches(book, book.coverLocalUri, book.coverRemoteKey)) {
+          write.books = [{ ...book, coverLocalUri: localUri, coverRemoteKey: remoteKey, updatedAt: updatedAt ?? book.updatedAt }];
+        } else if (item && matches(item, item.thumbnailLocalUri, item.thumbnailRemoteKey)) {
+          write.items = [{ ...item, thumbnailLocalUri: localUri, thumbnailRemoteKey: remoteKey, updatedAt: updatedAt ?? item.updatedAt }];
+        } else if (at && matches(at, at.localUri, at.remoteKey)) {
+          write.attachments = [{ ...at, localUri, remoteKey, uploadState: remoteKey ? 'uploaded' : 'failed', updatedAt: updatedAt ?? at.updatedAt }];
+        } else {
+          return { write, result: false };
+        }
+        if (key && 'blob' in update) {
+          write.files = [{ key, blob: update.blob, mimeType: update.blob.type, bytes: update.blob.size, createdAt: now }];
+        }
+        return { write, result: true };
+      };
+      const changed = 'remoteKey' in update
+        ? await transactLocal([store, 'meta'], read, decide)
+        : await db.transact([store, 'meta', 'files'], read, decide);
+      if (changed) await refreshSnapshot(signal);
+    },
+    async dismissStorageNotice() {
+      await init();
+      await db.transact(['meta'], {}, () => ({ write: { meta: { storageNoticeDismissed: true } }, result: undefined }));
+      snapshot = { ...snapshot, storageNoticeDismissed: true };
+      emit();
+    },
+    async exportAllData() {
+      await init();
+      return db.exportAll();
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
@@ -647,7 +959,8 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         items: [id],
         attachments: needAttachments ? 'all' : undefined,
       };
-      const outcome = await db.transact<{ item: Item; changed: boolean; removed: string[]; restored: Attachment[] }>(stores, read, (got) => {
+      const now = deps.now();
+      const outcome = await transactLocal<{ item: Item; changed: boolean; removed: string[]; restored: Attachment[] }>(stores, read, (got) => {
         const current = got.items[0];
         if (!current || !active(current)) throw new NotesError('invalid', 'item_unavailable');
         if (hasTitle && Object.prototype.hasOwnProperty.call(base, 'title') && current.title !== (base.title ?? null)) {
@@ -670,7 +983,6 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         let finalType = current.type;
         let finalSourceUrl = current.sourceUrl;
         let finalLinkMeta = current.linkMeta;
-        const now = deps.now();
         let removedRows: Attachment[] = [];
         let restoredRows: Attachment[] = [];
         let resetThumb = false;
@@ -803,7 +1115,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         };
       });
       const block = created.map((row) => `![[${row.id}]]`).join('\n');
-      const updated = await db.transact(['books', 'items', 'attachments', 'files'],
+      const updated = await transactLocal(['books', 'items', 'attachments', 'files'],
         { books: 'all', items: [id], attachments: 'all' }, (got) => {
           const current = got.items[0];
           if (!current || !active(current)) throw new NotesError('invalid', 'item_unavailable');
@@ -841,7 +1153,6 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         };
         emit();
       }
-      askPersist();
       return { item: updated, attachments: created };
     },
     async addFileItem(file, bookId) {
@@ -868,7 +1179,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         color: contentColor(`${title ?? ''}\n${mimeType}\n${file.size}`),
       });
       // 원본 blob·첨부·메모를 한 트랜잭션에 쓴다(D10).
-      await db.transact(['books', 'items', 'attachments', 'files'], { books: [target] }, ({ books }) => {
+      await transactLocal(['books', 'items', 'attachments', 'files'], { books: [target] }, ({ books }) => {
         if (!books[0] || books[0].deletedAt != null) throw new NotesError('book_unavailable');
         return { write: { items: [item], attachments: [attachment], files: [stored] }, result: null };
       });
@@ -878,7 +1189,6 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         attachments: [...snapshot.attachments, attachment],
       };
       emit();
-      askPersist();
       return { item, attachment };
     },
     async addQuickItem({ content, files, bookId }) {
@@ -917,7 +1227,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         color: contentColor(`${text}\n${attachments.map((at) => `${at.mimeType}:${at.bytes}`).join(',')}`),
       });
       // 메모·첨부·원본 blob을 한 트랜잭션에 쓴다. 하나라도 실패하면 전부 쓰지 않는다.
-      await db.transact(['books', 'items', 'attachments', 'files'], { books: [target] }, ({ books }) => {
+      await transactLocal(['books', 'items', 'attachments', 'files'], { books: [target] }, ({ books }) => {
         if (!books[0] || books[0].deletedAt != null) throw new NotesError('book_unavailable');
         return { write: { items: [item], attachments, files: stored }, result: null };
       });
@@ -927,14 +1237,13 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         attachments: [...snapshot.attachments, ...attachments],
       };
       emit();
-      askPersist();
       return { item, attachments };
     },
     async applyMedia(itemId, attachmentId, info) {
       await init();
       const now = deps.now();
       const thumbKey = info.thumbnail ? uuidv7(now, deps.random) : null;
-      const changed = await db.transact<{ at: Attachment; it: Item | null } | null>(['items', 'attachments', 'files'],
+      const changed = await transactLocal<{ at: Attachment; it: Item | null } | null>(['items', 'attachments', 'files'],
         { items: [itemId], attachments: [attachmentId] }, (got) => {
           const it = got.items[0];
           const at = got.attachments[0];
@@ -950,7 +1259,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
             return { write: { attachments: [nextAt] }, result: { at: nextAt, it: null } };
           }
           const { blob, source } = info.thumbnail;
-          const nextIt: Item = { ...it, thumbnailLocalUri: FILE_URI_PREFIX + thumbKey, thumbnailSource: source, updatedAt: now };
+          const nextIt: Item = { ...it, thumbnailLocalUri: FILE_URI_PREFIX + thumbKey, thumbnailRemoteKey: null, thumbnailSource: source, updatedAt: now };
           const file: StoredFile = { key: thumbKey, blob, mimeType: blob.type, bytes: blob.size, createdAt: now };
           return { write: { items: [nextIt], attachments: [nextAt], files: [file] }, result: { at: nextAt, it: nextIt } };
         });
@@ -987,7 +1296,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         updatedAt: now,
         deletedAt: null,
       };
-      await db.transact(['books', 'files'], {}, () => ({
+      await transactLocal(['books', 'files'], {}, () => ({
         write: { books: [book], files: cover ? [cover] : undefined }, result: book,
       }));
       snapshot = { ...snapshot, books: [book, ...snapshot.books].sort(newestBook) };
@@ -1000,7 +1309,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       const keepCoverPreset = input.coverPreset == null;
       const now = deps.now();
       const cover = input.coverImage ? coverFile(id, input.coverImage, uuidv7(now, deps.random), now) : null;
-      const updated = await db.transact(['books', 'files'], { books: [id] }, ({ books }) => {
+      const updated = await transactLocal(['books', 'files'], { books: [id] }, ({ books }) => {
         const book = books[0];
         if (!book || book.deletedAt != null) throw new NotesError('book_unavailable');
         const row = {
@@ -1008,7 +1317,10 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         };
         // 새 blob 쓰기·행 갱신·이전 blob 삭제를 한 트랜잭션에 둔다(D-B5).
         const replaced = input.coverImage !== undefined ? ownCoverKey(book) : null;
-        if (input.coverImage !== undefined) row.coverLocalUri = cover ? FILE_URI_PREFIX + cover.key : null;
+        if (input.coverImage !== undefined) {
+          row.coverLocalUri = cover ? FILE_URI_PREFIX + cover.key : null;
+          row.coverRemoteKey = null;
+        }
         return {
           write: { books: [row], files: cover ? [cover] : undefined, deleteFiles: replaced ? [replaced] : undefined },
           result: row,
@@ -1021,7 +1333,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
     async deleteItem(id) {
       await init();
       const now = deps.now();
-      const { item, attachments } = await db.transact(['items', 'attachments'], { items: [id], attachments: 'all' },
+      const { item, attachments } = await transactLocal(['items', 'attachments'], { items: [id], attachments: 'all' },
         (got) => {
           const row = got.items[0];
           if (!row || !active(row)) throw new NotesError('invalid', 'item_unavailable');
@@ -1042,7 +1354,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
     async restoreItem(id, revision) {
       await init();
       const now = deps.now();
-      const { item, attachments } = await db.transact(['books', 'items', 'attachments'],
+      const { item, attachments } = await transactLocal(['books', 'items', 'attachments'],
         { books: 'all', items: [id], attachments: 'all' }, (got) => {
           const row = got.items[0];
           // 영구 삭제됐거나, 이미 되살렸거나, 다른 삭제(노트 연쇄 등)의 리비전이면 되살리지 않는다.
@@ -1066,16 +1378,24 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       await init();
       const now = deps.now();
       // 읽기·판정·삭제를 한 트랜잭션에 둔다. 하나라도 실패하면 아무것도 지우지 않는다.
-      return db.transact(['books', 'items', 'attachments', 'files'],
-        { books: 'all', items: 'all', attachments: 'all', fileKeys: true }, (got) => {
-          const { rows, files, counts } = decidePurge(got, now);
-          return { write: { deleteRows: rows, deleteFiles: files }, result: counts };
+      return db.transact([...SYNC_STORES, 'files'],
+        { ...ALL_ROWS, fileKeys: true, meta: SYNC_META }, (got) => {
+          const dirty = (got.meta.syncDirty as Required<RowDeletes> | undefined) ?? emptyDirty();
+          const protectedIds = got.meta.syncUserId
+            ? { books: new Set(dirty.books), items: new Set(dirty.items), attachments: new Set(dirty.attachments) }
+            : undefined;
+          const { rows, files, counts } = decidePurge(got, now, { protectedIds });
+          for (const name of ROW_NAMES) {
+            const removed = new Set(rows[name]);
+            dirty[name] = dirty[name].filter((id) => !removed.has(id));
+          }
+          return { write: { deleteRows: rows, deleteFiles: files, meta: { syncDirty: dirty } }, result: counts };
         });
     },
     async deleteBook(id, mode) {
       await init();
       const now = deps.now();
-      const { items, attachments } = await db.transact(
+      const { items, attachments } = await transactLocal(
         mode === 'delete' ? ['books', 'items', 'attachments', 'meta'] : ['books', 'items', 'meta'],
         { books: 'all', items: 'all', attachments: mode === 'delete' ? 'all' : undefined, meta: ['defaultBookId'] },
         ({ books, items, attachments, meta }) => {

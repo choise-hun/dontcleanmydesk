@@ -4,85 +4,9 @@ import {
   bookRecentAt, CONTENT_COLORS, contentColor, createNotesRepo, displayTitle, extractAttachmentTokens, extractLinkCards, formatMemoDate,
   normalizeBookInput, normalizeTags, NotesError, pickCoverPreset, rankTags, RETENTION_MS, shelfBooks, suggestTags, uuidv7,
 } from './notes';
-import type { Attachment, Book, Item, LocalDb, StoredFile, TxGot, TxRead, TxWrite } from './notes';
+import type { Attachment, Item, StoredFile } from './notes';
 
-const NOW = new Date(2026, 10, 30, 12).getTime();
-const deps = { now: () => NOW, random: (bytes: Uint8Array) => bytes.fill(0x55) };
-
-function memoryDb(seed: Partial<TxGot> = {}, seedFiles: StoredFile[] = []) {
-  let data: TxGot = { books: [], items: [], attachments: [], meta: {}, ...structuredClone(seed) };
-  // Blob은 structuredClone 대상이 아니므로 files는 참조 그대로 보관한다.
-  let files = new Map(seedFiles.map((file) => [file.key, file]));
-  let queue = Promise.resolve();
-  const db = {
-    open: vi.fn(async () => undefined),
-    loadAll: vi.fn(() => queue.then(() => structuredClone(data))),
-    transact,
-    requestPersist: vi.fn(),
-    readFile: vi.fn(async (key: string) => files.get(key) ?? null),
-  };
-  const calls = vi.fn<(stores: Parameters<LocalDb['transact']>[0]) => void>();
-  let failWrite: DOMException | null = null;
-
-  function transact<R>(
-    stores: Parameters<LocalDb['transact']>[0], read: TxRead,
-    decide: (got: TxGot) => { write: TxWrite; result: R },
-  ): Promise<R> {
-    calls(stores);
-    const next = queue.then(() => {
-      const got = structuredClone({
-        books: data.books.filter(({ id }) => read.books === 'all' || read.books?.includes(id)),
-        items: data.items.filter(({ id }) => read.items === 'all' || read.items?.includes(id)),
-        attachments: data.attachments.filter(({ id }) => read.attachments === 'all' || read.attachments?.includes(id)),
-        meta: Object.fromEntries(Object.entries(data.meta).filter(([key]) => read.meta?.includes(key))),
-        ...(read.fileKeys ? { fileKeys: [...files.keys()] } : {}),
-      });
-      const { write, result } = decide(got);
-      if (failWrite && (write.items?.length || write.books?.length || write.files?.length || write.deleteFiles?.length)) {
-        const error = failWrite;
-        failWrite = null;
-        throw new NotesError('quota', undefined, error);
-      }
-      data = {
-        books: put(data.books, write.books).filter(({ id }) => !write.deleteRows?.books?.includes(id)),
-        items: put(data.items, write.items).filter(({ id }) => !write.deleteRows?.items?.includes(id)),
-        attachments: put(data.attachments, write.attachments).filter(({ id }) => !write.deleteRows?.attachments?.includes(id)),
-        meta: { ...data.meta, ...structuredClone(write.meta) },
-      };
-      if (write.files?.length) files = new Map([...files, ...write.files.map((file) => [file.key, file] as const)]);
-      for (const key of write.deleteFiles ?? []) files.delete(key);
-      return result;
-    });
-    queue = next.then(() => undefined, () => undefined);
-    return next;
-  }
-
-  const adapter: LocalDb = db;
-  return {
-    adapter,
-    repo: createNotesRepo(adapter, deps),
-    open: db.open,
-    transact: calls,
-    requestPersist: db.requestPersist,
-    loadAll: db.loadAll,
-    readFileCalls: db.readFile,
-    read: () => structuredClone(data),
-    files: () => files,
-    failNextWrite: () => { failWrite = new DOMException('Full', 'QuotaExceededError'); },
-  };
-}
-
-function put<T extends { id: string }>(rows: T[], writes: T[] = []): T[] {
-  return [...rows.filter((row) => !writes.some((write) => write.id === row.id)), ...structuredClone(writes)];
-}
-
-function book(id: string, overrides: Partial<Book> = {}): Book {
-  return {
-    id, name: '첫 노트', period: null, coverPreset: 'cover-1', coverLocalUri: null,
-    coverRemoteKey: null, themeId: null, isDefault: true, lastView: 'collage',
-    createdAt: NOW, updatedAt: NOW, deletedAt: null, ...overrides,
-  };
-}
+import { book, deps, memoryDb, NOW } from './notes.testSupport';
 
 describe('WP-2-1 notes', () => {
   it('U-01 빈 DB에 기본 노트와 meta를 만들고 진행 중 init을 합친다', async () => {
@@ -244,7 +168,7 @@ describe('WP-2-2 notes', () => {
       books: [a, { ...b, deletedAt: NOW, updatedAt: NOW }],
       items: [deleted, other, ...moved],
       attachments: [],
-      meta: { defaultBookId: a.id },
+      meta: { defaultBookId: a.id, syncDirty: { books: ['b'], items: ['b1', 'b2'], attachments: [] }, syncLocalAt: 0 },
     });
     expect(repo.getSnapshot().books).toEqual([a]);
     expect(repo.getSnapshot().items).toEqual([moved[1], moved[0], other]);
@@ -427,7 +351,7 @@ describe('WP-2-3 notes', () => {
     const blob = new File([new Uint8Array([1, 2, 3])], ' a.png ', { type: 'image/PNG' });
     const { item, attachment } = await repo.addFileItem(blob, b.id);
     expect(transact).toHaveBeenCalledOnce();
-    expect(transact.mock.calls[0][0]).toEqual(['books', 'items', 'attachments', 'files']);
+    expect(transact.mock.calls[0][0]).toEqual(['books', 'items', 'attachments', 'files', 'meta']);
     const key = attachment.localUri!.slice('idb-file:'.length);
     expect(new Set([key, attachment.id, item.id]).size).toBe(3);
     expect(item).toMatchObject({
@@ -792,7 +716,7 @@ describe('WP-2B-1 addQuickItem', () => {
     const list = [file('a.webm', 'video/webm'), file('b.png'), file('c.mp3', 'audio/mpeg')];
     const { item, attachments } = await repo.addQuickItem({ content: '  바다\n둘째 줄  ', files: list, bookId: b.id });
     expect(transact).toHaveBeenCalledOnce();
-    expect(transact.mock.calls[0][0]).toEqual(['books', 'items', 'attachments', 'files']);
+    expect(transact.mock.calls[0][0]).toEqual(['books', 'items', 'attachments', 'files', 'meta']);
     expect(attachments.map((at) => at.kind)).toEqual(['video', 'image', 'music']);
     expect(item.content).toBe(`${attachments.map((at) => `![[${at.id}]]`).join('\n')}\n바다\n둘째 줄`);
     expect(item).toMatchObject({ bookId: b.id, type: 'video', title: null, sourceUrl: null, thumbnailSource: 'procedural' });
@@ -1078,7 +1002,7 @@ describe('WP-2C-2 S-02 파일 첨부 편집', () => {
     fx.transact.mockClear();
     const first = await fx.repo.insertAttachments('m', { baseContent: '첫 줄\n둘째 줄', at: '첫 줄\n'.length, files: [png('a.png'), mp3('b.mp3')] });
     expect(fx.transact).toHaveBeenCalledOnce();
-    expect(fx.transact.mock.calls[0][0]).toEqual(['books', 'items', 'attachments', 'files']);
+    expect(fx.transact.mock.calls[0][0]).toEqual(['books', 'items', 'attachments', 'files', 'meta']);
     const [p1, p2] = first.attachments;
     expect([p1.kind, p2.kind]).toEqual(['image', 'music']);
     expect(first.item.content).toBe(`첫 줄\n${tok(p1.id)}\n${tok(p2.id)}\n둘째 줄`);
@@ -1332,5 +1256,145 @@ describe('WP-2C-3 링크 카드', () => {
     await fx.repo.init();
     const next = await edit(fx, url, `${url}\n덧붙인 글`);
     expect(next).toMatchObject({ type: 'link', sourceUrl: url });
+  });
+});
+
+describe('WP-3-3 local sync', () => {
+  it('U-50 reads the clock before entering the transaction callback', async () => {
+    const db = memoryDb({ books: [book('default')], items: [memo('m', 'default')] });
+    const now = vi.fn(() => NOW);
+    const repo = createNotesRepo(db.adapter, { ...deps, now });
+    await repo.init();
+    now.mockClear();
+    db.beforeDecide.mockImplementation(() => expect(now).toHaveBeenCalledOnce());
+    await repo.updateEditorItem('m', { base: {}, patch: { title: 'changed' } });
+    expect(now).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true, null])('U-51 only an explicit persistence denial sets the notice state (%s)', async (decision) => {
+    const db = memoryDb({ books: [book('default')] });
+    db.requestPersist.mockResolvedValue(decision);
+    const changed = vi.fn();
+    db.repo.subscribe(changed);
+    await db.repo.addTextItem('saved');
+    expect(db.repo.getSnapshot().persistDenied).toBe(decision === false);
+    await db.repo.updateEditorItem(db.repo.getSnapshot().items[0].id, { base: {}, patch: { title: 'changed' } });
+    expect(db.requestPersist).toHaveBeenCalledOnce();
+    expect(changed).toHaveBeenCalled();
+    await db.repo.dismissStorageNotice();
+    const restarted = createNotesRepo(db.adapter, deps);
+    await restarted.init();
+    expect(restarted.getSnapshot()).toMatchObject({ storageNoticeDismissed: true, persistDenied: false });
+  });
+
+  it('U-52 retains every pending tombstone and its blob until the same revision is acknowledged', async () => {
+    const old = NOW - RETENTION_MS;
+    const key = uuidv7(old, deps.random);
+    const uri = 'idb-file:' + key;
+    const db = memoryDb({
+      books: [book('default'), book('deleted', { deletedAt: old, isDefault: false, coverLocalUri: uri })],
+      items: [memo('m', 'deleted', { deletedAt: old, thumbnailLocalUri: uri })],
+      attachments: [attach('a', 'm', { deletedAt: old, localUri: uri })],
+    }, [{ key, blob: new Blob(['x']), mimeType: 'image/png', bytes: 1, createdAt: old }]);
+    const signal = new AbortController().signal;
+    expect(await db.repo.connectSync('user', signal)).toBe(true);
+    expect(await db.repo.purgeExpired()).toEqual({ books: 0, items: 0, attachments: 0, files: 0 });
+    expect(db.files().has(key)).toBe(true);
+    const sent = await db.repo.collectDirty();
+    await db.repo.markSynced({ books: ['deleted'], items: ['m'], attachments: [] }, NOW, sent, 'user', signal);
+    expect(await db.repo.purgeExpired()).toEqual({ books: 1, items: 1, attachments: 0, files: 0 });
+    expect(db.files().has(key)).toBe(true);
+    await db.repo.markSynced({ books: [], items: [], attachments: ['a'] }, NOW, sent, 'user', signal);
+    expect(await db.repo.purgeExpired()).toEqual({ books: 0, items: 0, attachments: 1, files: 1 });
+    expect(db.files().has(key)).toBe(false);
+  });
+
+  it('U-53 applies newer rows, keeps stale local rows and repairs the default pointer', async () => {
+    const db = memoryDb({
+      books: [book('local')], items: [memo('stale', 'local'), memo('new', 'local')],
+      meta: { defaultBookId: 'local' },
+    });
+    const signal = new AbortController().signal;
+    await db.repo.connectSync('user', signal);
+    await db.repo.applyRemoteChanges({
+      books: [book('local', { updatedAt: NOW + 1, isDefault: false }), book('winning')],
+      items: [memo('stale', 'local', { updatedAt: NOW - 1, title: 'stale' }),
+        memo('new', 'winning', { updatedAt: NOW + 1, title: 'new' })],
+      attachments: [],
+    }, 12, NOW, 'user', signal);
+    const { defaultBookId, books, items } = db.repo.getSnapshot();
+    expect(defaultBookId).toBe('winning');
+    expect(books.find(({ id }) => id === 'local')?.isDefault).toBe(false);
+    expect(items.find(({ id }) => id === 'stale')?.title).toBeNull();
+    expect(items.find(({ id }) => id === 'new')).toMatchObject({ title: 'new', bookId: 'winning' });
+    expect((await db.repo.getSyncState()).cursor).toBe(12);
+    expect((await db.repo.collectDirty()).items.map(({ id }) => id)).toEqual(['stale']);
+  });
+
+  it('U-54 keeps user thumbnail and locked type and discards a preview for a previous URL', async () => {
+    const url = 'https://example.com/current';
+    const db = memoryDb({
+      books: [book('default')],
+      items: [memo('m', 'default', {
+        type: 'text', typeLocked: true, sourceUrl: url, thumbnailSource: 'user', thumbnailLocalUri: 'idb-file:mine',
+      })],
+    });
+    const preview = {
+      type: 'video' as const, title: 'metadata', description: null, siteName: null,
+      imageUrl: 'https://example.com/preview.png', thumbnailBlob: new Blob(['preview'], { type: 'image/png' }),
+    };
+    expect(await db.repo.applyLinkPreview('m', 'https://example.com/previous', preview)).toBe(false);
+    expect(db.read().items[0].linkMeta).toBeNull();
+    expect(await db.repo.applyLinkPreview('m', url, preview)).toBe(true);
+    expect(db.repo.getSnapshot().items[0]).toMatchObject({
+      type: 'text', typeLocked: true, thumbnailSource: 'user', thumbnailLocalUri: 'idb-file:mine',
+      linkMeta: { title: 'metadata' },
+    });
+    expect(db.files().size).toBe(0);
+  });
+
+  it('U-59 checks cancellation inside the queued storage callback before committing a pull', async () => {
+    const db = memoryDb({ books: [book('default')] });
+    const controller = new AbortController();
+    await db.repo.connectSync('user', controller.signal);
+    const before = db.read();
+    db.beforeDecide.mockImplementationOnce(() => controller.abort());
+    await db.repo.applyRemoteChanges({ books: [], items: [memo('late', 'default')], attachments: [] },
+      20, NOW, 'user', controller.signal);
+    expect(db.read()).toEqual(before);
+  });
+
+  it('U-60 preserves first-file type and thumbnail when a delayed link preview arrives', async () => {
+    const url = 'https://example.com/article';
+    const db = memoryDb({ books: [book('default')] });
+    const item = await db.repo.addTextItem(url);
+    await db.repo.insertAttachments(item.id, {
+      baseContent: item.content, at: 0, files: [new Blob(['png'], { type: 'image/png' })],
+    });
+    const preview = {
+      type: 'video' as const, title: 'preview', description: null, siteName: null,
+      imageUrl: 'https://example.com/preview.png', thumbnailBlob: new Blob(['og'], { type: 'image/png' }),
+    };
+    expect(await db.repo.applyLinkPreview(item.id, url, preview)).toBe(true);
+    expect(db.repo.getSnapshot().items[0]).toMatchObject({
+      id: item.id, type: 'image', thumbnailSource: 'procedural', thumbnailLocalUri: null,
+      linkMeta: { title: 'preview' },
+    });
+    expect(db.files().size).toBe(1);
+  });
+
+  it('drops pending local cover URI when a newer remote removal has coverRemoteKey null', async () => {
+    const db = memoryDb({
+      books: [book('default', { coverLocalUri: 'idb-file:pending', coverRemoteKey: null, updatedAt: NOW })],
+    });
+    const signal = new AbortController().signal;
+    await db.repo.connectSync('user', signal);
+    await db.repo.applyRemoteChanges({
+      books: [book('default', { coverLocalUri: null, coverRemoteKey: null, updatedAt: NOW + 10 })],
+      items: [], attachments: [],
+    }, 15, NOW + 10, 'user', signal);
+    expect(db.repo.getSnapshot().books[0]).toMatchObject({
+      id: 'default', coverLocalUri: null, coverRemoteKey: null,
+    });
   });
 });
