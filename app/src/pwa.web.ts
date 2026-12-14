@@ -1,4 +1,9 @@
 // 웹 수집 보완: PWA 설치(매니페스트 + 서비스 워커). 설치하면 안드로이드 공유 시트(share_target)에도 뜬다.
+import { syncEngine } from '@/data/syncEngine';
+import type { V1User } from '@/data/v1Client';
+
+const SYNC_USER = 'collage-sync-user';
+
 export function setupPwa() {
   if (typeof document === 'undefined') return;
   if (!document.querySelector('link[rel="manifest"]')) {
@@ -11,4 +16,35 @@ export function setupPwa() {
   if ('serviceWorker' in navigator && process.env.NODE_ENV === 'production') {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
+  return syncEngine.start({
+    subscribeFocus(listener) {
+      const onVisible = () => { if (document.visibilityState === 'visible') listener(); };
+      window.addEventListener('focus', listener);
+      document.addEventListener('visibilitychange', onVisible);
+      return () => {
+        window.removeEventListener('focus', listener);
+        document.removeEventListener('visibilitychange', onVisible);
+      };
+    },
+    subscribeOnline(listener) {
+      window.addEventListener('online', listener);
+      return () => window.removeEventListener('online', listener);
+    },
+    readUser() {
+      try {
+        const user = JSON.parse(localStorage.getItem(SYNC_USER) ?? 'null') as V1User | null;
+        return user && typeof user.id === 'string' && typeof user.email === 'string' ? user : null;
+      } catch {
+        return null;
+      }
+    },
+    writeUser(user) {
+      try {
+        if (user) localStorage.setItem(SYNC_USER, JSON.stringify(user));
+        else localStorage.removeItem(SYNC_USER);
+      } catch {
+        // The in-memory session still works when preference storage is unavailable.
+      }
+    },
+  });
 }

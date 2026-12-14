@@ -1,0 +1,238 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { book, memoryDb, NOW } from './notes.testSupport';
+import { createSyncEngine } from './syncEngine';
+import { createV1Client, type V1User, type WireRows } from './v1Client';
+
+const user = { id: 'owner', email: 'owner@example.com' };
+const token = (id: string, rev: string) => 'header.' + btoa(JSON.stringify({ sub: id })).replace(/=+$/, '') + '.' + rev;
+const emptyRows: WireRows = { books: [], items: [], attachments: [], collageStates: [] };
+const json = (body: unknown, status = 200) => Response.json(body, { status });
+
+function setup() {
+  const db = memoryDb({ books: [book('default')] });
+  let focus = () => {};
+  let online = () => {};
+  let remembered: V1User | null = null;
+  const pull = vi.fn<(cursor: number, signal: AbortSignal) => Response | Promise<Response>>(
+    (cursor) => json({ ...emptyRows, nextCursor: cursor, hasMore: false }),
+  );
+  const push = vi.fn<(rows: WireRows, signal: AbortSignal) => Response | Promise<Response>>((rows) => json({
+    applied: {
+      books: rows.books.map(({ id }) => id), items: rows.items.map(({ id }) => id),
+      attachments: rows.attachments.map(({ id }) => id), collageStates: [],
+    },
+    conflicts: emptyRows,
+    cursor: 999,
+  }));
+  const refresh = vi.fn(() => json({ accessToken: token(user.id, 'new'), refreshToken: 'ignored' }));
+  const put = vi.fn<() => Response>(() => new Response(null, { status: 204 }));
+  const preview = vi.fn<(url: string) => Response>(() => json({
+    type: 'link', title: 'preview', description: null, siteName: null, imageUrl: 'https://example.com/image.png',
+  }));
+  const auth = vi.fn(() => json({ user, accessToken: token(user.id, 'old'), refreshToken: 'ignored' }));
+  const fetcher: typeof fetch = vi.fn(async (input, init) => {
+    const url = new URL(String(input));
+    const signal = init?.signal as AbortSignal;
+    switch (url.pathname) {
+      case '/v1/auth/login':
+      case '/v1/auth/register': return auth();
+      case '/v1/auth/logout': return new Response(null, { status: 204 });
+      case '/v1/auth/refresh': return refresh();
+      case '/v1/sync/push': return push(JSON.parse(String(init?.body)), signal);
+      case '/v1/sync/pull': return pull(Number(url.searchParams.get('cursor')), signal);
+      case '/v1/uploads/presign': return json({
+        remoteKey: 'users/owner/attachment/object.png', uploadUrl: '/v1/uploads/direct/signed',
+      });
+      case '/v1/uploads/direct/signed': return put();
+      case '/v1/link-preview': return preview(url.searchParams.get('url') ?? '');
+      case '/api/image': return new Response(new Blob(['png'], { type: 'image/png' }));
+      default: throw new Error('Unexpected request ' + url.pathname);
+    }
+  });
+  const engine = createSyncEngine(db.repo, createV1Client('https://api.example.com', fetcher));
+  const stop = engine.start({
+    subscribeFocus(listener) { focus = listener; return () => {}; },
+    subscribeOnline(listener) { online = listener; return () => {}; },
+    readUser: () => remembered,
+    writeUser: (next) => { remembered = next; },
+  });
+  return {
+    ...db, engine, stop, pull, push, refresh, put, preview, auth, fetcher,
+    focus: () => focus(), online: () => online(),
+    async login() {
+      await engine.login(user.email, 'example-password');
+      await vi.advanceTimersByTimeAsync(0);
+    },
+  };
+}
+
+describe('WP-3-3 sync engine', () => {
+  beforeEach(() => vi.useFakeTimers({ now: NOW }));
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  it('U-55 debounces changes for five seconds and pulls on focus and every 60 seconds', async () => {
+    const fx = setup();
+    await fx.login();
+    expect(fx.pull).toHaveBeenCalledTimes(1);
+    fx.push.mockClear();
+    const item = await fx.repo.addTextItem('first');
+    await vi.advanceTimersByTimeAsync(3_000);
+    await fx.repo.updateEditorItem(item.id, { base: {}, patch: { title: 'second' } });
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(fx.push).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fx.push).toHaveBeenCalledTimes(1);
+    expect(fx.push.mock.calls[0][0].items[0].title).toBe('second');
+    fx.focus();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fx.pull).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(52_000);
+    expect(fx.pull).toHaveBeenCalledTimes(4);
+    fx.stop();
+  });
+
+  it('U-56 pushes the existing dataset exactly once and resumes at the last applied pull page', async () => {
+    const fx = setup();
+    const local = await fx.repo.addTextItem('offline note');
+    fx.pull.mockImplementationOnce(() => json({
+      ...emptyRows, items: [{ ...local, id: 'other-device', title: 'other device' }], nextCursor: 4, hasMore: true,
+    })).mockImplementationOnce(() => json({ error: { code: 'internal', message: 'retry' } }, 500));
+    await fx.login();
+    expect(fx.push).toHaveBeenCalledTimes(1);
+    const sent = fx.push.mock.calls[0][0];
+    expect(sent.items.map(({ id }) => id)).toEqual([local.id]);
+    expect(sent.items[0]).not.toHaveProperty('thumbnailLocalUri');
+    expect(sent.books[0]).not.toHaveProperty('coverLocalUri');
+    expect(fx.pull.mock.calls.map(([cursor]) => cursor)).toEqual([0, 4]);
+    expect((await fx.repo.getSyncState()).cursor).toBe(4);
+    expect(fx.repo.getSnapshot().items.some(({ id }) => id === 'other-device')).toBe(true);
+    await fx.engine.syncNow();
+    expect(fx.pull.mock.calls.map(([cursor]) => cursor)).toEqual([0, 4, 4]);
+    expect(fx.push).toHaveBeenCalledTimes(1);
+    fx.stop();
+  });
+
+  it('U-56 splits the first push at 500 and requeues a revision edited in flight', async () => {
+    const fx = setup();
+    await fx.repo.init();
+    const local = await fx.repo.addTextItem('edited later');
+    await fx.adapter.transact(['items'], {}, () => ({
+      write: { items: Array.from({ length: 500 }, (_, index) => ({ ...local, id: 'seed-' + index })) },
+      result: undefined,
+    }));
+    const firstPush = fx.push.getMockImplementation()!;
+    fx.push.mockImplementationOnce(async (rows, signal) => {
+      await fx.repo.updateEditorItem(local.id, { base: {}, patch: { title: 'new while pending' } });
+      return firstPush(rows, signal);
+    });
+    await fx.login();
+    expect(fx.push.mock.calls.map(([rows]) => rows.books.length + rows.items.length)).toEqual([500, 2]);
+    expect((await fx.repo.collectDirty()).items).toMatchObject([{ id: local.id, title: 'new while pending' }]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fx.push.mock.calls[2][0].items[0].title).toBe('new while pending');
+    expect((await fx.repo.collectDirty()).items).toEqual([]);
+    fx.stop();
+  });
+
+  it('U-57 retries upload after 2, 4 and 8 seconds and pushes the assigned key', async () => {
+    const fx = setup();
+    const { attachment } = await fx.repo.addFileItem(new Blob(['png'], { type: 'image/png' }));
+    for (let i = 0; i < 3; i++) fx.put.mockReturnValueOnce(new Response(null, { status: 503 }));
+    await fx.login();
+    expect(fx.put).toHaveBeenCalledTimes(1);
+    for (const [index, delay] of [2_000, 4_000, 8_000].entries()) {
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(fx.put).toHaveBeenCalledTimes(index + 1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fx.put).toHaveBeenCalledTimes(index + 2);
+    }
+    const remoteKey = 'users/owner/attachment/object.png';
+    expect(fx.repo.getSnapshot().attachments[0]).toMatchObject({ id: attachment.id, uploadState: 'uploaded', remoteKey });
+    await vi.advanceTimersByTimeAsync(5_000);
+    const uploaded = fx.push.mock.calls.at(-1)?.[0].attachments[0];
+    expect(uploaded).toMatchObject({ remoteKey });
+    expect(uploaded).not.toHaveProperty('localUri');
+    fx.stop();
+  });
+
+  it('U-57 stops after five attempts and leaves the attachment available locally', async () => {
+    const fx = setup();
+    const { attachment } = await fx.repo.addFileItem(new Blob(['png'], { type: 'image/png' }));
+    fx.put.mockImplementation(() => new Response(null, { status: 503 }));
+    await fx.login();
+    await vi.advanceTimersByTimeAsync(43_999);
+    expect(fx.put).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(5_001);
+    expect(fx.put).toHaveBeenCalledTimes(5);
+    expect(fx.repo.getSnapshot().attachments[0]).toMatchObject({ uploadState: 'failed', remoteKey: null });
+    expect(await fx.repo.readFile(attachment.localUri!)).toBeInstanceOf(Blob);
+    fx.stop();
+  });
+
+  it('U-58 refreshes once on 401 and signs out if refresh fails', async () => {
+    const fx = setup();
+    const unauthorized = () => json({ error: { code: 'unauthorized', message: 'expired' } }, 401);
+    fx.pull.mockImplementationOnce(unauthorized);
+    await fx.login();
+    expect(fx.refresh).toHaveBeenCalledOnce();
+    expect(fx.pull).toHaveBeenCalledTimes(2);
+    const requests = vi.mocked(fx.fetcher).mock.calls.filter(([url]) => String(url).includes('/v1/sync/pull'));
+    expect(requests.map(([, init]) => new Headers(init?.headers).get('Authorization')))
+      .toEqual(['Bearer ' + token(user.id, 'old'), 'Bearer ' + token(user.id, 'new')]);
+    fx.pull.mockImplementationOnce(unauthorized);
+    fx.refresh.mockImplementationOnce(unauthorized);
+    await fx.engine.syncNow();
+    expect(fx.engine.getStatus().user).toBeNull();
+    expect(fx.refresh).toHaveBeenCalledTimes(2);
+    expect(fx.pull).toHaveBeenCalledTimes(3);
+    fx.stop();
+  });
+
+  it.each(['push', 'pull'] as const)('U-59 aborts an in-flight %s and discards its late response', async (path) => {
+    const fx = setup();
+    const local = await fx.repo.addTextItem('owner only');
+    const delayed = Promise.withResolvers<Response>();
+    if (path === 'push') fx.push.mockReturnValueOnce(delayed.promise);
+    else fx.pull.mockReturnValueOnce(delayed.promise);
+    await fx.login();
+    const signal = path === 'push' ? fx.push.mock.calls[0][1] : fx.pull.mock.calls[0][1];
+    const before = fx.read();
+    await fx.engine.logout();
+    expect(signal.aborted).toBe(true);
+    const rows = { ...emptyRows, items: [{ ...local, title: 'late', updatedAt: NOW + 10 }] };
+    delayed.resolve(json(path === 'pull'
+      ? { ...rows, nextCursor: 10, hasMore: false }
+      : { applied: { books: ['default'], items: [local.id], attachments: [] }, conflicts: rows, cursor: 10 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fx.read()).toEqual(before);
+    expect(fx.engine.getStatus().user).toBeNull();
+    fx.auth.mockReturnValueOnce(json({
+      user: { id: 'other', email: 'other@example.com' }, accessToken: token('other', 'login'),
+    }));
+    const pushCount = fx.push.mock.calls.length;
+    await expect(fx.engine.login('other@example.com', 'password')).rejects.toThrow('sync_account_mismatch');
+    expect(fx.push).toHaveBeenCalledTimes(pushCount);
+    fx.stop();
+  });
+
+  it('U-60 collects link previews on save and retains a procedural thumbnail through failure', async () => {
+    const fx = setup();
+    fx.preview.mockImplementationOnce(() => { throw new TypeError('offline'); });
+    const url = 'https://example.com/article';
+    const item = await fx.repo.addTextItem(url);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fx.preview).toHaveBeenCalledWith(url);
+    expect(fx.repo.getSnapshot().items[0]).toMatchObject({ id: item.id, thumbnailSource: 'procedural' });
+    fx.online();
+    await vi.waitFor(() => expect(fx.repo.getSnapshot().items[0].thumbnailSource).toBe('og'));
+    const saved = fx.repo.getSnapshot().items[0];
+    expect(saved).toMatchObject({ id: item.id, thumbnailSource: 'og', linkMeta: { title: 'preview' } });
+    expect(await fx.repo.readFile(saved.thumbnailLocalUri!)).toBeInstanceOf(Blob);
+    expect(vi.mocked(fx.fetcher).mock.calls.every(([url]) => new URL(String(url)).hostname === 'api.example.com')).toBe(true);
+    fx.stop();
+  });
+});
