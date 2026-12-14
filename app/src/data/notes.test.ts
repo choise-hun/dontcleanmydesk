@@ -1397,4 +1397,32 @@ describe('WP-3-3 local sync', () => {
       id: 'default', coverLocalUri: null, coverRemoteKey: null,
     });
   });
+
+  it('reloads snapshots written by another tab and drops stale reloads after a local write', async () => {
+    const db = memoryDb({ books: [book('default')] });
+    await db.repo.init();
+    const changed = vi.fn();
+    db.repo.subscribe(changed);
+
+    const popup = createNotesRepo(db.adapter, { ...deps, now: () => NOW + 5 });
+    const captured = await popup.createEditorItem({ title: '북마클릿', content: 'https://example.com/captured' });
+    await db.repo.init();
+    expect(db.repo.getSnapshot().items).toHaveLength(0);
+
+    await db.repo.reload();
+    expect(db.repo.getSnapshot().items.map((item) => item.id)).toEqual([captured.id]);
+    expect(changed).toHaveBeenCalled();
+
+    let releaseStale!: (got: ReturnType<typeof db.read>) => void;
+    const staleSnapshot = db.read();
+    db.loadAll.mockImplementationOnce(() => new Promise((resolve) => {
+      releaseStale = resolve;
+    }));
+    const pendingReload = db.repo.reload();
+    await Promise.resolve();
+    const localItem = await db.repo.createEditorItem({ title: '로컬', content: 'https://example.com/local' });
+    releaseStale(staleSnapshot);
+    await pendingReload;
+    expect(db.repo.getSnapshot().items.map((item) => item.id)).toContain(localItem.id);
+  });
 });

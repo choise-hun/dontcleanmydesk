@@ -2,7 +2,7 @@ import { Link } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 
 import { soleUrl } from '@/data/capture';
-import { LIMITS, notes } from '@/data/notes';
+import { LIMITS, notes, NOTES_SYNC_CHANNEL } from '@/data/notes';
 import { styles } from '@/features/settings/SettingsScreen.web';
 
 async function saveCapture() {
@@ -11,6 +11,15 @@ async function saveCapture() {
   if (!url) return 'invalid';
   const title = query.get('title')?.trim().slice(0, LIMITS.itemTitle).replace(/[\uD800-\uDBFF]$/, '') ?? null;
   await notes.createEditorItem({ title, content: url });
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      const channel = new BroadcastChannel(NOTES_SYNC_CHANNEL);
+      channel.postMessage({ type: 'captured' });
+      channel.close();
+    } catch {
+      // BroadcastChannel is best-effort; focus refresh still covers tab return.
+    }
+  }
   return 'saved';
 }
 

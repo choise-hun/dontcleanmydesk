@@ -1,4 +1,5 @@
 // 웹 수집 보완: PWA 설치(매니페스트 + 서비스 워커). 설치하면 안드로이드 공유 시트(share_target)에도 뜬다.
+import { notes, NOTES_SYNC_CHANNEL } from '@/data/notes';
 import { syncEngine } from '@/data/syncEngine';
 import type { V1User } from '@/data/v1Client';
 import { startMotionPreference } from '@/features/settings/reduceMotion.web';
@@ -17,6 +18,25 @@ export function setupPwa() {
   if ('serviceWorker' in navigator && process.env.NODE_ENV === 'production') {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
+  let channel: BroadcastChannel | undefined;
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      channel = new BroadcastChannel(NOTES_SYNC_CHANNEL);
+      channel.onmessage = () => {
+        void notes.reload().catch(() => {});
+      };
+    } catch {
+      channel = undefined;
+    }
+  }
+  const onFocus = () => {
+    void notes.reload().catch(() => {});
+  };
+  const onVisible = () => {
+    if (document.visibilityState === 'visible') onFocus();
+  };
+  window.addEventListener('focus', onFocus);
+  document.addEventListener('visibilitychange', onVisible);
   const stopMotion = startMotionPreference();
   const stopSync = syncEngine.start({
     subscribeFocus(listener) {
@@ -50,6 +70,9 @@ export function setupPwa() {
     },
   });
   return () => {
+    window.removeEventListener('focus', onFocus);
+    document.removeEventListener('visibilitychange', onVisible);
+    channel?.close();
     stopSync();
     stopMotion();
   };

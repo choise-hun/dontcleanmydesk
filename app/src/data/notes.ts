@@ -84,6 +84,7 @@ export interface MediaInfo {
 }
 
 export const LIMITS = { bookName: 40, bookPeriod: 80, itemTitle: 120, tagLength: 20, tagCount: 10 } as const;
+export const NOTES_SYNC_CHANNEL = 'collage-notes-sync';
 export const DEFAULT_BOOK_NAME = '첫 노트';
 export const COVER_PRESET_IDS = ['cover-1', 'cover-2', 'cover-3', 'cover-4', 'cover-5', 'cover-6', 'cover-7', 'cover-8'] as const;
 export const SOLID_COVER_IDS = ['solid-1', 'solid-2', 'solid-3', 'solid-4', 'solid-5', 'solid-6', 'solid-7', 'solid-8'] as const;
@@ -215,6 +216,7 @@ function mergeRows<T extends { id: string; updatedAt: number }>(
 
 export interface NotesRepo {
   init(): Promise<void>;
+  reload(): Promise<void>;
   getSnapshot(): NotesSnapshot;
   subscribe(listener: () => void): () => void;
   addTextItem(content: string, bookId?: string): Promise<Item>;
@@ -585,6 +587,8 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
   };
   let inflight: Promise<void> | null = null;
   let persistAsked = false;
+  let reloadSeq = 0;
+  let localWriteSeq = 0;
 
   async function askPersist() {
     if (persistAsked) return;
@@ -638,6 +642,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         return decision;
       });
     if (wroteRows) {
+      localWriteSeq++;
       void askPersist();
       for (const listener of changes) listener();
     }
@@ -716,8 +721,23 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
     emit();
   }
 
+  async function reload() {
+    if (!inflight) {
+      await init();
+      return;
+    }
+    await init();
+    const seq = ++reloadSeq;
+    const writeSeq = localWriteSeq;
+    const all = await db.loadAll();
+    if (seq !== reloadSeq || writeSeq !== localWriteSeq) return;
+    showRows(all);
+    emit();
+  }
+
   return {
     init,
+    reload,
     getSnapshot: () => snapshot,
     subscribeChanges(listener) {
       changes.add(listener);
