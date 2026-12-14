@@ -22,6 +22,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import org.slf4j.LoggerFactory
+import java.nio.file.Path
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.sql.Connection
@@ -315,11 +316,13 @@ class V1Config(
     val trustForwardedFor: Boolean = false,
 )
 
-class V1Services(
+class V1Services internal constructor(
     val auth: V1AuthService,
     val jwt: JwtCodec,
     val preview: V1LinkPreviewService,
     val limiter: SlidingWindowRateLimiter,
+    internal val sync: V1SyncStore,
+    internal val objects: ObjectStorage,
     val config: V1Config = V1Config(),
 ) {
     companion object {
@@ -337,6 +340,8 @@ class V1Services(
                 jwt = jwt,
                 preview = V1LinkPreviewService(desk.room.SafeHttp()),
                 limiter = SlidingWindowRateLimiter(),
+                sync = V1SyncStore(ds),
+                objects = LocalSignedObjectStorage(Path.of(env["FILES_DIR"] ?: "./data/files").resolve(".v1-objects"), secret),
                 config = V1Config(env["COOKIE_SECURE"] == "true", env["TRUST_FORWARDED_FOR"] == "true"),
             )
         }

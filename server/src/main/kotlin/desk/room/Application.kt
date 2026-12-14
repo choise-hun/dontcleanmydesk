@@ -7,10 +7,14 @@ import desk.room.v1.isV1Path
 import desk.room.v1.respondV1Error
 import desk.room.v1.v1AuthRoutes
 import desk.room.v1.v1LinkPreviewRoute
+import desk.room.v1.v1SyncRoutes
+import desk.room.v1.v1UploadRoutes
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.URLDecodeException
+import io.ktor.http.decodeURLPart
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
@@ -24,6 +28,7 @@ import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.cors.routing.CORS
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.header
+import io.ktor.server.request.path
 import io.ktor.server.request.receive
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.header
@@ -36,6 +41,7 @@ import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.jvm.javaio.toInputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -90,7 +96,18 @@ fun main() {
 }
 
 fun Application.module(deps: Deps) {
-    install(CallLogging)
+    install(CallLogging) {
+        filter { call ->
+            val path = try {
+                call.request.path().decodeURLPart()
+            } catch (badPath: URLDecodeException) {
+                return@filter false
+            }
+            // CallLogging includes the Location header for redirects.
+            !path.startsWith("/v1/uploads/direct/") && !path.startsWith("/v1/files/direct/") &&
+                call.response.headers[HttpHeaders.Location]?.startsWith("/v1/files/direct/") != true
+        }
+    }
     install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true; explicitNulls = false }) }
     install(CORS) {
         if ("*" in deps.corsOrigins) anyHost() else deps.corsOrigins.forEach { allowHost(it.substringAfter("://"), listOf(it.substringBefore("://"))) }
@@ -125,6 +142,7 @@ fun Application.module(deps: Deps) {
             else call.respond(HttpStatusCode.BadGateway, ErrorBody(e.message ?: "upstream failed"))
         }
         exception<Throwable> { call, e ->
+            if (e is CancellationException) throw e
             log.error("unhandled", e)
             if (call.isV1Path()) call.respondV1Error(V1ErrorCode.INTERNAL, "서버 오류가 났어요.")
             else call.respond(HttpStatusCode.InternalServerError, ErrorBody("server error"))
@@ -149,6 +167,8 @@ fun Application.module(deps: Deps) {
         route("/v1") {
             v1AuthRoutes(v1)
             v1LinkPreviewRoute(v1)
+            v1SyncRoutes(v1)
+            v1UploadRoutes(v1)
         }
 
         route("/api") {
