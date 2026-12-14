@@ -189,6 +189,13 @@ function isCurrent(meta: TxGot['meta'], userId: string, signal: SyncGuard) {
   return !signal.aborted && meta.syncUserId === userId;
 }
 
+function samePendingOrRemote(
+  beforeRemote: string | null, rowRemote: string | null,
+  beforeUpdatedAt: number, rowUpdatedAt: number,
+): boolean {
+  return rowRemote !== null ? beforeRemote === rowRemote : beforeRemote === null && beforeUpdatedAt === rowUpdatedAt;
+}
+
 function mergeRows<T extends { id: string; updatedAt: number }>(
   current: T[], incoming: T[], sent: T[], dirty: Set<string>,
   preserveFile: (row: T, before?: T) => T,
@@ -774,14 +781,19 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         const itemsDirty = new Set(dirty.items);
         const attachmentsDirty = new Set(dirty.attachments);
         const books = mergeRows(got.books, incoming.books, sent?.books ?? [], booksDirty, (row, before) => ({
-          ...row, coverLocalUri: before && before.coverRemoteKey === row.coverRemoteKey ? before.coverLocalUri : null,
+          ...row,
+          coverLocalUri: before && samePendingOrRemote(before.coverRemoteKey, row.coverRemoteKey, before.updatedAt, row.updatedAt)
+            ? before.coverLocalUri : null,
         }));
         const items = mergeRows(got.items, incoming.items, sent?.items ?? [], itemsDirty, (row, before) => ({
-          ...row, thumbnailLocalUri: before && before.thumbnailRemoteKey === row.thumbnailRemoteKey
+          ...row,
+          thumbnailLocalUri: before && samePendingOrRemote(before.thumbnailRemoteKey, row.thumbnailRemoteKey, before.updatedAt, row.updatedAt)
             && before.thumbnailSource === row.thumbnailSource && before.sourceUrl === row.sourceUrl ? before.thumbnailLocalUri : null,
         }));
         const attachments = mergeRows<Attachment>(got.attachments, incoming.attachments, sent?.attachments ?? [], attachmentsDirty, (row, before) => ({
-          ...row, localUri: before && before.remoteKey === row.remoteKey ? before.localUri : null,
+          ...row,
+          localUri: before && samePendingOrRemote(before.remoteKey, row.remoteKey, before.updatedAt, row.updatedAt)
+            ? before.localUri : null,
           uploadState: row.remoteKey ? 'uploaded' : before?.uploadState === 'failed' ? 'failed' : 'local',
         }));
         const mergedBooks = new Map([...got.books, ...books].map((row) => [row.id, row]));
@@ -801,19 +813,26 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       await init();
       const now = deps.now();
       const key = preview.thumbnailBlob ? uuidv7(now, deps.random) : null;
-      const changed = await transactLocal(['items', 'files'], { items: [itemId] }, ({ items }) => {
+      const changed = await transactLocal(['items', 'attachments', 'files'], { items: [itemId], attachments: 'all' }, ({ items, attachments }) => {
         const item = items[0];
         if (signal?.aborted || !item || !active(item) || item.sourceUrl !== sourceUrl) {
           return { write: {}, result: false };
         }
+        const first = firstBlock(item.content, attachments, item.id);
+        const keepFirstFile = first?.kind === 'file';
         const linkMeta = {
           title: preview.title ?? undefined, description: preview.description ?? undefined,
           siteName: preview.siteName ?? undefined, imageUrl: preview.imageUrl ?? undefined, fetchedAt: now,
         };
-        const next = { ...item, linkMeta, type: item.typeLocked ? item.type : preview.type, updatedAt: now };
+        const next = {
+          ...item,
+          linkMeta,
+          type: item.typeLocked || keepFirstFile ? item.type : preview.type,
+          updatedAt: now,
+        };
         const blob = preview.thumbnailBlob;
         const write: TxWrite = { items: [next] };
-        if (blob && key && item.thumbnailSource !== 'user') {
+        if (blob && key && item.thumbnailSource !== 'user' && !keepFirstFile) {
           next.thumbnailLocalUri = FILE_URI_PREFIX + key;
           next.thumbnailRemoteKey = null;
           next.thumbnailSource = preview.thumbnailSource ?? 'og';

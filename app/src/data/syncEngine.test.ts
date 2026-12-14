@@ -9,11 +9,11 @@ const token = (id: string, rev: string) => 'header.' + btoa(JSON.stringify({ sub
 const emptyRows: WireRows = { books: [], items: [], attachments: [], collageStates: [] };
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
-function setup() {
+function setup(initialUser: V1User | null = null, onFirstRefresh?: () => Response) {
   const db = memoryDb({ books: [book('default')] });
   let focus = () => {};
   let online = () => {};
-  let remembered: V1User | null = null;
+  let remembered: V1User | null = initialUser;
   const pull = vi.fn<(cursor: number, signal: AbortSignal) => Response | Promise<Response>>(
     (cursor) => json({ ...emptyRows, nextCursor: cursor, hasMore: false }),
   );
@@ -26,6 +26,7 @@ function setup() {
     cursor: 999,
   }));
   const refresh = vi.fn(() => json({ accessToken: token(user.id, 'new'), refreshToken: 'ignored' }));
+  if (onFirstRefresh) refresh.mockImplementationOnce(onFirstRefresh);
   const put = vi.fn<() => Response>(() => new Response(null, { status: 204 }));
   const preview = vi.fn<(url: string) => Response>(() => json({
     type: 'link', title: 'preview', description: null, siteName: null, imageUrl: 'https://example.com/image.png',
@@ -234,5 +235,30 @@ describe('WP-3-3 sync engine', () => {
     expect(await fx.repo.readFile(saved.thumbnailLocalUri!)).toBeInstanceOf(Blob);
     expect(vi.mocked(fx.fetcher).mock.calls.every(([url]) => new URL(String(url)).hostname === 'api.example.com')).toBe(true);
     fx.stop();
+  });
+
+  it('retries session restoration on focus and syncNow after transient startup failure', async () => {
+    const fx = setup(user, () => json({ error: { code: 'unavailable', message: 'retry' } }, 503));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fx.refresh).toHaveBeenCalledTimes(1);
+    expect(fx.engine.getStatus().user).toBeNull();
+    expect(fx.pull).not.toHaveBeenCalled();
+
+    fx.focus();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fx.refresh).toHaveBeenCalledTimes(2);
+    expect(fx.engine.getStatus().user).toEqual(user);
+    expect(fx.pull).toHaveBeenCalledTimes(1);
+    fx.stop();
+
+    const fx2 = setup(user, () => json({ error: { code: 'unavailable', message: 'retry' } }, 503));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fx2.engine.getStatus().user).toBeNull();
+    await fx2.engine.syncNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fx2.refresh).toHaveBeenCalledTimes(2);
+    expect(fx2.engine.getStatus().user).toEqual(user);
+    expect(fx2.pull).toHaveBeenCalledTimes(1);
+    fx2.stop();
   });
 });

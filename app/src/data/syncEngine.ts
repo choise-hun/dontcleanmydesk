@@ -321,11 +321,11 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
     void syncOnce(current);
   }
 
-  function resumeSession() {
-    if (session || authAbort) return;
+  function resumeSession(): Promise<void> {
+    if (session || authAbort) return Promise.resolve();
     const remembered = platform?.readUser();
-    if (!remembered) return;
-    void runAuth(async (signal) => {
+    if (!remembered) return Promise.resolve();
+    return runAuth(async (signal) => {
       try {
         const { accessToken } = await client.refresh(signal);
         if (tokenUser(accessToken) !== remembered.id) {
@@ -350,7 +350,8 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
   }
 
   function syncNow() {
-    session?.assetFailures.clear();
+    if (!session) return resumeSession();
+    session.assetFailures.clear();
     return syncOnce();
   }
 
@@ -364,7 +365,10 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
       platform = events;
       const unsubscribeChanges = repo.subscribeChanges(onChange);
       const unsubscribeSnapshot = repo.subscribe(scanLinks);
-      const unsubscribeFocus = events.subscribeFocus(() => { void syncOnce(); });
+      const unsubscribeFocus = events.subscribeFocus(() => {
+        if (session) void syncOnce();
+        else void resumeSession();
+      });
       const unsubscribeOnline = events.subscribeOnline(() => {
         resetPreviews();
         scanLinks();
@@ -372,7 +376,7 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
         else resumeSession();
       });
       scanLinks();
-      resumeSession();
+      void resumeSession();
       return () => {
         unsubscribeChanges();
         unsubscribeSnapshot();

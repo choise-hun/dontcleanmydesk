@@ -1363,4 +1363,38 @@ describe('WP-3-3 local sync', () => {
       20, NOW, 'user', controller.signal);
     expect(db.read()).toEqual(before);
   });
+
+  it('U-60 preserves first-file type and thumbnail when a delayed link preview arrives', async () => {
+    const url = 'https://example.com/article';
+    const db = memoryDb({ books: [book('default')] });
+    const item = await db.repo.addTextItem(url);
+    await db.repo.insertAttachments(item.id, {
+      baseContent: item.content, at: 0, files: [new Blob(['png'], { type: 'image/png' })],
+    });
+    const preview = {
+      type: 'video' as const, title: 'preview', description: null, siteName: null,
+      imageUrl: 'https://example.com/preview.png', thumbnailBlob: new Blob(['og'], { type: 'image/png' }),
+    };
+    expect(await db.repo.applyLinkPreview(item.id, url, preview)).toBe(true);
+    expect(db.repo.getSnapshot().items[0]).toMatchObject({
+      id: item.id, type: 'image', thumbnailSource: 'procedural', thumbnailLocalUri: null,
+      linkMeta: { title: 'preview' },
+    });
+    expect(db.files().size).toBe(1);
+  });
+
+  it('drops pending local cover URI when a newer remote removal has coverRemoteKey null', async () => {
+    const db = memoryDb({
+      books: [book('default', { coverLocalUri: 'idb-file:pending', coverRemoteKey: null, updatedAt: NOW })],
+    });
+    const signal = new AbortController().signal;
+    await db.repo.connectSync('user', signal);
+    await db.repo.applyRemoteChanges({
+      books: [book('default', { coverLocalUri: null, coverRemoteKey: null, updatedAt: NOW + 10 })],
+      items: [], attachments: [],
+    }, 15, NOW + 10, 'user', signal);
+    expect(db.repo.getSnapshot().books[0]).toMatchObject({
+      id: 'default', coverLocalUri: null, coverRemoteKey: null,
+    });
+  });
 });
