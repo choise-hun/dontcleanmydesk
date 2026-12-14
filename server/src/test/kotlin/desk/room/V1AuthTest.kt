@@ -4,10 +4,12 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import desk.room.v1.JwtCodec
+import desk.room.v1.LocalSignedObjectStorage
 import desk.room.v1.SlidingWindowRateLimiter
 import desk.room.v1.V1AuthService
 import desk.room.v1.V1LinkPreviewService
 import desk.room.v1.V1Services
+import desk.room.v1.V1SyncStore
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -26,6 +28,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.Base64
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -49,16 +52,19 @@ fun testDeps(
     clock: TestClock = TestClock(),
     previewHttp: SafeHttp = SafeHttp(),
     oembed: (String) -> String? = { null },
+    objectRoot: Path = Files.createTempDirectory("v1-objects"),
+    dbUrl: String = "jdbc:h2:mem:v1${System.nanoTime()};MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
 ): Deps {
     val http = SafeHttp()
-    val db = "jdbc:h2:mem:v1${System.nanoTime()};MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1"
-    val store = SyncStore(SyncStore.dataSource(db))
+    val store = SyncStore(SyncStore.dataSource(dbUrl))
     val jwt = JwtCodec(TEST_SECRET, clock::read)
     val v1 = V1Services(
         auth = V1AuthService(store.ds, jwt, clock::read),
         jwt = jwt,
         preview = V1LinkPreviewService(previewHttp, clock::read, oembed),
         limiter = SlidingWindowRateLimiter(clock::read),
+        sync = V1SyncStore(store.ds, clock::read),
+        objects = LocalSignedObjectStorage(objectRoot, TEST_SECRET, clock::read),
     )
     return Deps(http, LinkMetaService(http), store, LocalFileStorage(Files.createTempDirectory("files")), listOf("*"), v1)
 }
