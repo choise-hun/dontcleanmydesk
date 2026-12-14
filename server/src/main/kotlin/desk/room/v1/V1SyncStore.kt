@@ -167,7 +167,8 @@ internal class V1SyncStore(
         val receivedById = incoming.placements.associateBy { it.itemId }
         val serverHasNewer = saved.placements.any { stored ->
             val received = receivedById[stored.itemId]
-            received == null || stored.updatedAt > received.updatedAt
+            received == null || stored.updatedAt > received.updatedAt ||
+                (stored.updatedAt == received.updatedAt && stored != received)
         }
         for (received in incoming.placements) {
             val stored = placements[received.itemId]

@@ -166,6 +166,18 @@ class V1SyncTest {
         assertEquals(emptyList(), replay.applied.collageStates)
         assertEquals(merged.cursor, replay.cursor)
         assertEquals(listOf(expected), replay.conflicts.collageStates)
+        val equalTimestampCoordTie = push(user, batch(collages = listOf(expected.copy(placements = listOf(movedOne.copy(x = 0.0), movedTwo, removed)))))
+        assertEquals(emptyList(), equalTimestampCoordTie.applied.collageStates)
+        assertEquals(merged.cursor, equalTimestampCoordTie.cursor)
+        assertEquals(listOf(expected), equalTimestampCoordTie.conflicts.collageStates)
+        val equalTimestampRemovalTie = push(user, batch(collages = listOf(expected.copy(placements = listOf(movedOne, movedTwo, removed.copy(removedAt = null))))))
+        assertEquals(emptyList(), equalTimestampRemovalTie.applied.collageStates)
+        assertEquals(merged.cursor, equalTimestampRemovalTie.cursor)
+        assertEquals(listOf(expected), equalTimestampRemovalTie.conflicts.collageStates)
+        val identical = push(user, batch(collages = listOf(expected)))
+        assertEquals(emptyList(), identical.applied.collageStates)
+        assertEquals(merged.cursor, identical.cursor)
+        assertEquals(emptyList(), identical.conflicts.collageStates)
         assertEquals(listOf(expected), pull(user).decode<SyncPullResponse>().collageStates)
     }
 
