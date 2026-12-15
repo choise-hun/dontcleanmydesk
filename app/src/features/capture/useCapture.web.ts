@@ -142,7 +142,7 @@ export function useCapture(opts: {
       if (files.length) {
         event.preventDefault();
         const toDraft = draftFilesRef.current;
-        if (toDraft && event.target instanceof HTMLElement && event.target.id === 'quickInput') toDraft(files);
+        if (toDraft && event.target instanceof HTMLElement && event.target.id === 'typingInput') toDraft(files);
         else captureFiles(files);
         return;
       }

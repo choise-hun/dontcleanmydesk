@@ -9,7 +9,7 @@ import { store } from '@/store/store';
 import { startAutoSync } from '@/sync/sync';
 
 const LEGACY_ROUTES = new Set(['legacy', 'desk', 'list', 'legacy-settings']);
-const WEB_SETTINGS_ROUTES = new Set(['settings', 'login', 'capture']);
+const WEB_SETTINGS_ROUTES = new Set(['index', 'settings', 'login', 'capture']);
 const WEB_SETTINGS_THEME = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: 'var(--bg)' } };
 
 function isLegacyRoute(name: string) {

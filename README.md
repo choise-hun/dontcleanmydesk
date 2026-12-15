@@ -1,13 +1,15 @@
-# 어질러진 방 (dontcleanmydesk)
+# dontcleanmydesk
 
-아이디어(글·사진·음악·영상·링크)를 빠르게 저장하고, 어질러진 책상처럼 펼쳐 보며 영감을 얻는 아이디어 수집 앱.
+아이디어(글·사진·음악·영상·링크)를 3초 안에 노트에 끼워 넣고, 노트를 펼치면 조각들이 콜라주로 겹쳐 나타나 우연한 마주침을 주는 **아이디어 콜라주 노트 앱**.
 
-현재 `app/`과 `server/`에는 개발 초안(2026-10-14) 기반 웹 우선 프로토타입이 구현되어 있으며, [`docs/requirements.md`](docs/requirements.md)에 `Book`·`CollageState` 기반 **아이디어 콜라주 노트 앱**(`P1`~`P8`)으로 재정의한 최신 요구사항이 정리되어 있다.
+로컬 우선(Local-First) 아키텍처로 서버 없이도 동작하며, 서버를 연결하면 계정 인증·링크 미리보기·양방향 동기화·파일 백업이 붙는다. 기획 및 설계 기준은 [`docs/requirements.md`](docs/requirements.md)(`P1`~`P8`)에 정의되어 있다.
 
-```
+```text
 app/                Expo(React Native) + Expo Router — 웹·모바일 공용 클라이언트
-server/             Kotlin(Ktor) — 링크 메타데이터, 이미지 프록시, 계정·동기화, 파일 업로드
-docs/               요구사항 정의서(requirements.md) 및 UI 레퍼런스(references/frame.jpeg)
+server/             Kotlin(Ktor) — /v1 JWT 인증, 링크 미리보기(SSRF 방어), LWW 동기화, 파일 저장소
+docs/               요구사항 정의서(requirements.md) 및 UI 레퍼런스(references/)
+계획/               상용 서비스 로드맵 및 단계별 계획(상용_서비스_계획.md)
+개발산출물/         단계별 구현 명세·진행·결과·시안 문서
 docker-compose.yml  server(8787) + web(8081) 컨테이너 실행 구성
 .github/workflows/  GitHub Actions CI (app: typecheck·lint·test·export, server: gradle build)
 ```
@@ -19,54 +21,69 @@ docker-compose.yml  server(8787) + web(8081) 컨테이너 실행 구성
 cd server
 ./gradlew run            # Windows: gradlew.bat run
 
-# 웹 앱
+# 웹 앱 (개발 서버)
 cd app
-npm install
-npm run web              # http://localhost:8081
+npm install              # 또는 npm ci
+npm run web
 ```
 
-Docker Compose로 한 번에 띄울 수도 있다.
+Docker Compose로 서버와 웹 빌드를 한 번에 실행할 수도 있다.
 
 ```bash
 docker compose up --build
+# 웹: http://localhost:8081 / 서버: http://localhost:8787
 ```
 
-서버 없이도 앱은 동작한다(로컬 저장, 절차적 썸네일). 서버가 있으면 링크 썸네일·제목과 동기화가 붙는다.
-앱이 보는 서버 주소는 `EXPO_PUBLIC_API_URL`(기본 `http://localhost:8787`)이다.
+서버 없이도 앱은 로컬 저장소(웹 IndexedDB `collage-notes`)와 절차적 썸네일로 동작한다.
+앱이 바라보는 서버 주소는 `EXPO_PUBLIC_API_URL`(기본 `http://localhost:8787`)이다.
 
 ### 서버 환경 변수
 
 | 변수 | 기본값 | 설명 |
 | --- | --- | --- |
-| `PORT` / `HOST` | `8787` / `0.0.0.0` | |
-| `DB_URL`, `DB_USER`, `DB_PASSWORD` | H2 파일(`./data/messy-room`, PostgreSQL 모드) | PostgreSQL 은 `jdbc:postgresql://…` |
-| `FILES_DIR` | `./data/files` | 미디어 원본·썸네일 (S3 는 `FileStorage` 구현 추가) |
-| `CORS_ORIGINS` | `*` | 쉼표 구분, 예: `https://room.example.com` |
+| `PORT` / `HOST` | `8787` / `0.0.0.0` | 서버 바인딩 포트 및 호스트 |
+| `DB_URL`, `DB_USER`, `DB_PASSWORD` | H2 파일(`./data/messy-room`, PostgreSQL 모드) | PostgreSQL 연결 시 `jdbc:postgresql://…` |
+| `FILES_DIR` | `./data/files` | 미디어 원본 및 `/v1` 사전 서명 객체(`.v1-objects`) 저장 경로 |
+| `CORS_ORIGINS` | `*` | 쉼표 구분 허용 출처. Refresh 쿠키(`SameSite=Lax`)를 쓰려면 명시적 origin 지정 필요 |
+| `JWT_SECRET` | 미설정 시 개발용 임시 키 생성 | `/v1` JWT(HS256) 및 사전 서명 토큰 서명 키 (운영 시 32바이트 이상 필수) |
+| `COOKIE_SECURE` | `false` | HTTPS 환경에서 Refresh 쿠키 `Secure` 속성 활성화 시 `true` |
+| `TRUST_FORWARDED_FOR` | `false` | 리버스 프록시 뒤에서 `X-Forwarded-For` 헤더 신뢰 시 `true` |
 | `ALLOW_PRIVATE_FETCH` | `false` | 내부망 URL 가져오기 허용 (개발용) |
 
-사내망처럼 TLS 를 검사하는 프록시 뒤에서는 JVM 이 외부 HTTPS 를 신뢰하지 못해 링크 미리보기가 실패한다.
-Windows 라면 `JAVA_OPTS=-Djavax.net.ssl.trustStoreType=Windows-ROOT` 로 OS 인증서 저장소를 쓰게 한다.
+사내망 등 TLS를 검사하는 프록시 뒤에서는 JVM이 외부 HTTPS를 신뢰하지 못해 링크 미리보기가 실패할 수 있다.
+Windows 환경이라면 `JAVA_OPTS=-Djavax.net.ssl.trustStoreType=Windows-ROOT`로 OS 인증서 저장소를 사용하도록 설정한다.
 
 ## 검사
 
 ```bash
-cd app && npm run typecheck && npm run lint && npm test     # 타입체크·린트·단위 테스트
-cd server && ./gradlew test                                  # 동기화 LWW, 인증, 파일, SSRF 차단, OG 파싱
+# 앱: 타입체크 · 린트 · 단위/가드레일 테스트 · 웹 정적 빌드
+cd app && npm run typecheck && npm run lint && npm test
+cd app && npm run export:web
+
+# 서버: /v1 인증, SSRF 차단 링크 미리보기, LWW 동기화, 파일 업로드, 레거시 호환 테스트
+cd server && ./gradlew test        # Windows: gradlew.bat test
 ```
 
 ## 구조 한눈에
 
-- `app/src/core/room.ts` — 어질러진 방 규칙(밀도 제한, 가중치 랜덤, 상태 유지, 자연 순환, 뒤지기, 침입자). 순수 로직.
-- `app/src/desk/` — Skia 책상. 레이어 1~3과 5~6은 한 번 구워 이미지로 쓰고, 매 프레임엔 카드(구김 셰이더 + 따뜻한 그림자)와 나뭇잎 흔들림만 그린다. 웹에서는 이 화면에 들어올 때 CanvasKit 을 지연 로딩한다.
-- `app/src/collect/` — 첫 화면(입력 + matter.js 통), 드래그 앤 드롭·붙여넣기·클립보드 링크 제안, 북마클릿·PWA 공유 대상 수신.
-- `app/src/thumbs/` — 썸네일 파이프라인(og:image → oEmbed → 영상 프레임 / ID3 커버 → 파형 → 절차적).
-- `app/src/themes/` — 테마 매니페스트. 기본 `오후 햇살`, 변형 `아침`·`밤`.
-- `app/src/store/` — 로컬 우선 저장(웹 IndexedDB, 모바일 expo-sqlite + 파일), `sync/` 는 서버와 LWW 동기화.
-- `server/src/main/kotlin/desk/room/` — Ktor 서버(`Application.kt`, `SyncStore.kt`, `LinkMeta.kt`, `SafeHttp.kt`, `FileStorage.kt`).
-- `docs/requirements.md` — 아이디어 콜라주 노트 앱 요구사항 정의서(`P1`~`P8` 단계별 범위, 용어·데이터·API 계약).
+- `app/src/app/` — Expo Router 기반 화면 라우트 (`/` 홈 책장+메모 칸, `/capture` 수집·공유 수신, `/collage-preview`·`/desk` 콜라주, `/settings` 설정, `/login` 로그인 등)
+- `app/src/features/` — 화면별 기능 모듈 (`home/`, `books/`, `capture/`, `editor/`, `settings/`)
+- `app/src/data/` — 로컬 우선 저장소 (`localDb.web.ts` IndexedDB, `notes.ts`, `capture.ts`, `exportZip.ts`) 및 `/v1` 서버 클라이언트·양방향 LWW 동기화 엔진 (`v1Client.ts`, `syncEngine.ts`)
+- `app/src/core/` · `app/src/desk/` · `app/src/thumbs/` · `app/src/themes/` — 분류 규칙, Skia 콜라주(지연 로딩), 절차적 썸네일 파이프라인, 테마 매니페스트
+- `server/src/main/kotlin/desk/room/v1/` — `/v1` API (`V1Auth.kt` JWT/PBKDF2 인증, `V1LinkPreview.kt` SSRF 차단 링크 미리보기, `V1SyncModels.kt`·`V1SyncStore.kt` LWW 동기화, `V1ObjectStorage.kt` HMAC 사전 서명 업로드/다운로드, `V1Errors.kt` 공통 에러 규격)
+- `server/src/main/kotlin/desk/room/` — Ktor 서버 진입점(`Application.kt`), 비동기 HTTP·SSRF 방어(`SafeHttp.kt`), 메타데이터 파서(`LinkMeta.kt`) 및 하위 호환 `/api/*` 레이어
+- `docs/requirements.md` — 아이디어 콜라주 노트 앱 요구사항 정의서 (`P1`~`P8` 단계별 범위, 용어·데이터·API 계약)
 
-## 현재 상태 및 다음 단계
+## 현재 상태 및 로드맵
 
-- **구현 상태:** `app/`·`server/`는 초안(`어질러진 방`: `Bin`/`RoomState`/`/api/*`) 기준 웹 프로토타입 상태다. 모바일 코드 경로는 타입체크만 통과했고 기기에서 돌려 보지 않았다.
-- **리뉴얼 계획:** `docs/requirements.md`에 따라 `WP-1`(콜라주 분위기 프로토타입)부터 단계적으로 재구성할 예정이다.
-- **미구현 확장 항목:** 모바일 공유 시트·위젯·네이티브 미디어, 생성형 썸네일, 임베딩 추천, 테마 팩 스토어, 8자리 연결 코드 만료·재발급·무차별 대입 제한.
+- **완료 (`WP-1` · `WP-2` · `WP-2B`):**
+  - `WP-1`: 웹 콜라주 분위기 프로토타입 (6개 레이어, 더미 조각 10개, 끌기·밀어내기 물리)
+  - `WP-2`·`WP-2B`: 홈 책장(`S-01`)·빠른 메모·노트 표지(`S-05`)·메모 에디터(`S-02`)·다중 입력·자동 분류·절차적 썸네일·로컬 IndexedDB 저장소·PWA 설치/공유 수신·사용자 표지 이미지
+- **진행 중 (`WP-3` 서버 1단계 및 클라이언트 연동):**
+  - `WP-3-1`~`WP-3-4` 구현 완료 (`/v1` 이메일+비밀번호 JWT 인증·로그인 `S-07`, SSRF 차단 링크 미리보기, LWW 양방향 동기화, 사전 서명 파일 업로드, 설정 `S-06`·북마클릿·ZIP 백업) — 통합 검증 관문 대기 중
+- **예정 (`WP-4` ~ `WP-8`):**
+  - `WP-4`: 콜라주 상태(`CollageState`) 저장·복원, 자연 순환, 쏟아내기·들춰보기
+  - `WP-5`: 태그·유형 필터, 침입자 스케줄러, 순서 보기(`S-04`)
+  - `WP-6`: 테마 시스템(매니페스트 검증, 셰이더/마스크, 기본 테마 3종)
+  - `WP-7`: 모바일 앱화(iOS·Android 네이티브 빌드, 공유 시트, 홈 위젯)
+  - `WP-8`: 영상 시점 스냅샷, 생성형 표지/썸네일, 임베딩 추천, 테마 팩 스토어
