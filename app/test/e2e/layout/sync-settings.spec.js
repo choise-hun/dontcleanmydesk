@@ -182,6 +182,62 @@ test('E-54 응답 대기 중 설정으로 돌아가면 로그인 요청을 취�
   }
 });
 
+test('E-64 같은 프로필의 두 탭이 동시에 세션을 복원하고 함께 로그아웃한다', async ({ page: first, context }) => {
+  const email = `wp3-tabs-${randomUUID()}@example.test`;
+  await first.goto(`${HOME}/login`);
+  await first.locator('#loginModeToggle').click();
+  await loginForm(first, email);
+  await expect(first.locator('#settingsSyncNow')).toBeEnabled();
+  const second = await context.newPage();
+
+  const refreshPath = '**/v1/auth/refresh';
+  const matchingRefresh = (response) => response.request().method() === 'POST' &&
+    new URL(response.url()).pathname === '/v1/auth/refresh';
+  let requests = 0;
+  let refreshGate = Promise.withResolvers();
+  await context.route(refreshPath, async (route) => {
+    requests++;
+    await refreshGate.promise;
+    await route.continue();
+  });
+  try {
+    const refreshed = Promise.all([first.waitForResponse(matchingRefresh), second.waitForResponse(matchingRefresh)]);
+    await first.reload();
+    await expect.poll(() => requests).toBe(1);
+    await second.goto(`${HOME}/settings`);
+    // Wait until the second tab has reached either the lock or the network.
+    await expect.poll(async () => requests >= 2 || second.evaluate(async () =>
+      (await navigator.locks.query()).pending.length > 0)).toBe(true);
+    refreshGate.resolve();
+    expect((await refreshed).map((response) => response.status())).toEqual([200, 200]);
+    for (const tab of [first, second]) {
+      await expect(tab.locator('#settings')).toContainText(email);
+      await expect(tab.locator('#settingsSyncNow')).toBeEnabled();
+    }
+
+    refreshGate = Promise.withResolvers();
+    const rotating = second.waitForResponse(matchingRefresh);
+    await second.reload();
+    await expect.poll(() => requests).toBe(3);
+    const logout = first.waitForResponse((response) => response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/v1/auth/logout');
+    await first.locator('#settingsLogout').click();
+    await expect(first.getByRole('status')).toHaveText('로그아웃하는 중…');
+    await expect.poll(() => first.evaluate(async () => (await navigator.locks.query()).pending.length)).toBe(1);
+    refreshGate.resolve();
+    expect((await rotating).status()).toBe(200);
+    expect((await logout).status()).toBe(204);
+    await expect(first.locator('#settingsLogin')).toBeVisible();
+    await expect(second.locator('#settingsLogin')).toBeVisible();
+    await second.reload();
+    await expect(second.locator('#settingsLogin')).toBeVisible();
+    expect((await context.cookies()).filter((cookie) => cookie.path === '/v1/auth')).toEqual([]);
+  } finally {
+    refreshGate.resolve();
+    await context.unrouteAll({ behavior: 'wait' });
+  }
+});
+
 test('E-63 오프라인에 저장한 첨부가 연결 복구 후 두 번째 기기에 원본으로 도착한다', async ({ page: first, browser }) => {
   test.setTimeout(60_000);
   const email = `wp3-media-${randomUUID()}@example.test`;

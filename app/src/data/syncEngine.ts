@@ -27,6 +27,8 @@ interface Session {
 interface PlatformEvents {
   subscribeFocus(listener: () => void): () => void;
   subscribeOnline(listener: () => void): () => void;
+  subscribeSignOut?(listener: () => void): () => void;
+  withAuthCookies?<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T>;
   readUser(): V1User | null;
   writeUser(user: V1User | null): void;
 }
@@ -116,6 +118,20 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
     return session === current && !current.abort.signal.aborted;
   }
 
+  function withAuthCookies<T>(signal: AbortSignal, work: () => Promise<T>) {
+    signal.throwIfAborted();
+    return platform?.withAuthCookies?.(signal, work) ?? work();
+  }
+
+  async function rotateRefresh(signal: AbortSignal) {
+    signal.throwIfAborted();
+    // Once sent, allow the bounded request to receive its rotated cookie.
+    // The caller's signal still cancels queued work and discards the result.
+    const result = await client.refresh(new AbortController().signal);
+    signal.throwIfAborted();
+    return result;
+  }
+
   async function authorized<T>(current: Session, request: (token: string, signal: AbortSignal) => Promise<T>): Promise<T> {
     const signal = current.abort.signal;
     signal.throwIfAborted();
@@ -127,7 +143,7 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
       if (!(error instanceof V1ApiError) || error.status !== 401) throw error;
     }
     if (original === current.token) {
-      current.refresh ??= client.refresh(signal).then(({ accessToken }) => {
+      current.refresh ??= withAuthCookies(signal, () => rotateRefresh(signal)).then(({ accessToken }) => {
         signal.throwIfAborted();
         if (tokenUser(accessToken) !== current.user.id) throw new Error('sync_account_changed');
         current.token = accessToken;
@@ -327,32 +343,32 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
   }
 
   function resumeSession(): Promise<void> {
-    if (session || authAbort) return Promise.resolve();
-    const remembered = platform?.readUser();
-    if (!remembered) return Promise.resolve();
-    return runAuth(async (signal) => {
-      try {
-        const { accessToken } = await client.refresh(signal);
-        if (tokenUser(accessToken) !== remembered.id) {
-          forgetUser();
-          throw new Error('sync_account_changed');
-        }
-        await connect(remembered, accessToken, signal);
-      } catch (error) {
-        if (signal.aborted) return;
-        if (error instanceof V1ApiError && error.status === 401) forgetUser();
-        publish({ error });
+    if (session || authAbort || !platform?.readUser()) return Promise.resolve();
+    return runAuth((signal) => withAuthCookies(signal, async () => {
+      const remembered = platform?.readUser();
+      if (!remembered) return;
+      const { accessToken } = await rotateRefresh(signal);
+      if (tokenUser(accessToken) !== remembered.id) {
+        forgetUser();
+        throw new Error('sync_account_changed');
       }
-    });
+      await connect(remembered, accessToken, signal);
+    }).catch((error: unknown) => {
+      if (signal.aborted) return;
+      if (error instanceof V1ApiError && error.status === 401) forgetUser();
+      publish({ error });
+    }));
   }
 
   function signIn(method: 'login' | 'register', email: string, password: string, caller?: AbortSignal) {
     clearSession();
     return runAuth(async (operationSignal) => {
       const signal = caller ? AbortSignal.any([operationSignal, caller]) : operationSignal;
-      signal.throwIfAborted();
-      const { user, accessToken } = await client[method](email, password, signal);
-      await connect(user, accessToken, signal);
+      await withAuthCookies(signal, async () => {
+        signal.throwIfAborted();
+        const { user, accessToken } = await client[method](email, password, signal);
+        await connect(user, accessToken, signal);
+      });
     });
   }
 
@@ -372,6 +388,9 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
       platform = events;
       const unsubscribeChanges = repo.subscribeChanges(onChange);
       const unsubscribeSnapshot = repo.subscribe(scanLinks);
+      const unsubscribeSignOut = events.subscribeSignOut?.(() => {
+        if (!events.readUser()) clearSession();
+      });
       const unsubscribeFocus = events.subscribeFocus(() => {
         if (session) void syncOnce();
         else void resumeSession();
@@ -387,6 +406,7 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
       return () => {
         unsubscribeChanges();
         unsubscribeSnapshot();
+        unsubscribeSignOut?.();
         unsubscribeFocus();
         unsubscribeOnline();
         authAbort?.abort();
@@ -399,17 +419,18 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
     register: (email: string, password: string, signal?: AbortSignal) => signIn('register', email, password, signal),
     logout() {
       const current = session;
-      forgetUser();
-      return runAuth(async (signal) => {
+      clearSession();
+      return runAuth((signal) => withAuthCookies(signal, async () => {
+        platform?.writeUser(null);
         if (!current) return;
         try {
           await client.logout(current.token, signal);
         } catch (error) {
           if (!(error instanceof V1ApiError) || error.status !== 401) throw error;
-          const { accessToken } = await client.refresh(signal);
+          const { accessToken } = await rotateRefresh(signal);
           await client.logout(accessToken, signal);
         }
-      });
+      }));
     },
     syncNow,
   };
