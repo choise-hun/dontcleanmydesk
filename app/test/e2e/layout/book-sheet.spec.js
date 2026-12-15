@@ -5,7 +5,7 @@ const { test, expect } = require('@playwright/test');
 const { checkLayout, WIDTHS } = require('../support/layout-check');
 
 const home = (process.env.WP2_BASE_URL || 'http://localhost:8081').replace(/\/$/, '');
-const covers = (page) => page.locator('#shelfList button[aria-pressed]');
+const covers = (page) => page.locator('#shelfList li > button[data-book-id]');
 const cover = (page, name) => page.getByRole('button', { name, exact: true });
 const edit = (page, name) => cover(page, `${name} 편집`);
 const rows = (page) => page.locator('#memoList > li');
@@ -47,27 +47,27 @@ test('E-09 새 노트의 표지와 최근순이 새로고침 뒤에도 유지된
   await expect(covers(page).first()).toHaveClass(/preset5/);
 });
 
-test('E-10 표지로 필터링하면 빠른 메모가 그 노트에 저장된다', async ({ page }) => {
+test('E-10 표지를 탭하면 콜라주로 이동하고 그 안의 빠른 작성이 해당 노트에 저장된다', async ({ page }) => {
   await start(page);
   await create(page, '여행');
   await save(page, '기본 노트 메모');
   await expect(covers(page).first()).toHaveText('첫 노트');
+  const tripId = await cover(page, '여행').getAttribute('data-book-id');
   await cover(page, '여행').click();
-  await expect(cover(page, '여행')).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('#homeTitle small')).toHaveText('· 여행');
-  await expect(page.locator('#memoEmpty')).toHaveText('이 노트에는 아직 메모가 없습니다.');
-  await save(page, '바다');
+  await expect(page).toHaveURL(new RegExp(`/book/${tripId}$`));
+  await expect(page.locator('#book-collage canvas')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText('첫 조각을 끼워 보세요')).toBeVisible();
+  await page.getByRole('button', { name: '메모 추가' }).click();
+  await expect(page.locator('#bookQuick')).toBeVisible();
+  await page.locator('#bookQuick textarea').fill('바다');
+  await page.locator('#bookQuick button[type="submit"]').click();
+  await expect(page.locator('#bookQuick')).toBeHidden();
+  await page.getByRole('button', { name: '홈으로' }).click();
+  await expect(page).toHaveURL(home + '/');
   await expect(covers(page).first()).toHaveText('여행');
-  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page)).toHaveCount(2);
   await expect(rows(page).first().locator('p').nth(0)).toHaveText('바다');
   await expect(rows(page).first().locator('p').nth(1)).toHaveText('여행 · 오늘');
-  await cover(page, '여행').click();
-  await expect(rows(page)).toHaveCount(2);
-  await cover(page, '여행').click();
-  await page.locator('#homeAllBooks').click();
-  await expect(cover(page, '여행')).toHaveAttribute('aria-pressed', 'false');
-  await expect(rows(page)).toHaveCount(2);
-  await cover(page, '여행').click();
   await page.reload();
   await expect(rows(page)).toHaveCount(2);
 });
@@ -92,9 +92,14 @@ for (const mode of ['move', 'delete']) {
   test(`E-12 노트 삭제 ${mode} 결과가 새로고침 뒤에도 유지된다`, async ({ page }) => {
     await start(page);
     await create(page, '여행');
-    await cover(page, '여행').click();
-    await save(page, '바다');
-    await save(page, '산');
+    for (const text of ['바다', '산']) {
+      await save(page, text);
+      await rows(page).first().getByRole('button').click();
+      await expect(page.locator('#memoEditor')).toBeVisible();
+      await page.locator('#editorBook').selectOption({ label: '여행' });
+      await page.locator('#editorBack').click();
+      await expect(page.locator('#memoEditor')).toBeHidden();
+    }
     await edit(page, '여행').click();
     await page.locator('#bookDelete').click();
     await expect(sheet(page)).toContainText('이 노트의 메모 2개를 어떻게 할까요?');
@@ -105,7 +110,6 @@ for (const mode of ['move', 'delete']) {
     await page.locator(mode === 'move' ? '#bookDeleteMove' : '#bookDeleteAll').click();
     await expect(sheet(page)).toBeHidden();
     await expect(newBook(page)).toBeFocused();
-    await expect(page.locator('#homeTitle small')).toHaveCount(0);
     await page.reload();
     await expect(covers(page)).toHaveCount(1);
     await expect(covers(page).first()).toHaveText('첫 노트');

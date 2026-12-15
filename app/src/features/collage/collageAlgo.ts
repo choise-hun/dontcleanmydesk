@@ -25,7 +25,11 @@ export const collageAlgoConfig = {
   enterMs: 600,
   exitMs: 400,
   cooldownMs: 800,
+  cornerAreaPx: 64,
   cornerPullThresholdPx: 48,
+  shakeMs: 240,
+  shakePx: 6,
+  reducedMotionMs: 150,
   tapMaxDistancePx: 8,
   tapMaxDurationMs: 250,
   saveDebounceMs: 300,
@@ -117,9 +121,12 @@ function updatePlacements(
   return [...next.values()];
 }
 
-function newItemPoint(aspectY: number, rng: Rng): Point2D {
+function newItemPoint(spread: ReturnType<typeof getSpread>, rng: Rng): Point2D {
   const { newItemMinX, newItemMaxX, newItemYSpan } = collageAlgoConfig;
-  return { x: range(rng, newItemMinX, newItemMaxX), y: range(rng, -newItemYSpan, newItemYSpan) * aspectY };
+  return {
+    x: range(rng, spread.pages === 1 ? -newItemMinX : newItemMinX, newItemMaxX),
+    y: range(rng, -newItemYSpan, newItemYSpan) * spread.height / spread.width,
+  };
 }
 
 export function placeNewItemOnTop(
@@ -130,7 +137,7 @@ export function placeNewItemOnTop(
   const spread = getSpread(size);
   const aspectY = spread.height / spread.width;
   const visible = state.placements.filter((p) => p.removedAt === null && p.itemId !== itemId);
-  const pose = point ?? newItemPoint(aspectY, rng);
+  const pose = point ?? newItemPoint(spread, rng);
   const entered = createPlacement(itemId, pose, aspectY, nextZ(state.placements), now, rng);
   const exited = visible.sort(oldestFirst).slice(0, Math.max(0, visible.length + 1 - target));
   return { ...state, placements: updatePlacements(state.placements, [entered], exited, now), updatedAt: Math.max(state.updatedAt, now) };
@@ -208,7 +215,7 @@ export function openBookCollage(
     const exited = before.slice(0, excess);
     const top = nextZ(before);
     const entered = fresh.slice(Math.max(0, excess - exited.length)).map(({ id }, index) =>
-      createPlacement(id, newItemPoint(aspectY, rng), aspectY, top + index, now, rng));
+      createPlacement(id, newItemPoint(spread, rng), aspectY, top + index, now, rng));
     next = {
       ...next, placements: updatePlacements(next.placements, entered, exited, now),
       updatedAt: Math.max(state.updatedAt, now), openedAt: Math.max(watermark, now),

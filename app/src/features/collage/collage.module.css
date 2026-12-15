@@ -33,7 +33,16 @@
   font-family: var(--font-body);
 }
 .back { top: max(8px, env(safe-area-inset-top)); left: 8px; cursor: pointer; }
-.add { bottom: max(8px, env(safe-area-inset-bottom)); right: 8px; opacity: 0.5; }
+.add { bottom: max(8px, env(safe-area-inset-bottom)); right: 8px; cursor: pointer; }
+.add:disabled { opacity: 0.5; }
+.empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  pointer-events: none;
+}
 .list { overflow: auto; padding: 56px 16px; background: var(--bg); }
 .list ol { list-style: none; padding: 0; }
 .list button {
@@ -50,3 +59,48 @@
   cursor: pointer;
 }
 .notice { position: absolute; inset: auto 16px 64px; padding: 12px; background: var(--surface); }
+.toast {
+  position: absolute;
+  inset: auto 16px 64px;
+  margin: 0;
+  padding: 12px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.toast:empty { padding: 0; }
+.quick {
+  box-sizing: border-box;
+  width: min(calc(100% - 32px), 440px);
+  padding: 16px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+.quick::backdrop { background: var(--scrim); }
+.quick form { display: grid; gap: 12px; }
+.quick h2 { margin: 0; font-size: 18px; }
+.quick textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 88px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  resize: vertical;
+}
+.quick p { margin: 0; color: var(--bad); }
+.quickActions { display: flex; justify-content: flex-end; gap: 8px; }
+.quickActions button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+.quickActions button[type="submit"] { background: var(--accent); color: var(--accent-ink); }
+.quickActions button:disabled { opacity: 0.5; }

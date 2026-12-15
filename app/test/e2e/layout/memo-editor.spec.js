@@ -380,10 +380,7 @@ test('E-24 키보드 진입·서식·태그 필터·노트 이동·첨부/URL·�
   const shelfAfterTag = await page.locator('#shelfList > li').evaluateAll((els) => els.map((e) => e.getAttribute('data-book-id')));
   expect(shelfAfterTag).toEqual(shelfBeforeTag);
 
-  // 책 필터('첫 노트') AND 태그 필터('travel') 교집합 0건 → 태그 빈 문구
-  await page.locator('#shelfList button[aria-pressed]', { hasText: '첫 노트' }).click();
-  await expect(page.locator('#memoEmpty')).toHaveText('#travel 태그가 붙은 메모가 없습니다.');
-  await page.locator('#homeAllBooks').click();
+  // 태그 필터 해제 시 전체 3건 복원
   await page.locator('#memoTags button', { hasText: '전체' }).click();
   await expect(rows(page)).toHaveCount(3);
 
@@ -406,14 +403,29 @@ test('E-24 키보드 진입·서식·태그 필터·노트 이동·첨부/URL·�
   await expect(page.locator('#memoEditor a[href="https://example.com"]')).toBeVisible();
   await page.locator('#editorBack').click();
 
-  // 5. 이동으로 트리거가 사라진 경우 #quickInput 포커스 복귀
-  await page.locator('#shelfList button[aria-pressed]', { hasText: '여행' }).click();
+  // 5. 태그 필터 중 태그 제거로 트리거가 사라진 경우 #quickInput 포커스 복귀 + 노트 이동 유지
+  await rows(page).first().locator('button').click();
+  await expect(editor(page)).toBeVisible();
+  const secondTagInput = page.locator('#editorTags input[aria-label="태그 추가"]');
+  await secondTagInput.fill('travel');
+  await secondTagInput.press('Enter');
+  await page.locator('#editorBack').click();
+  await expect(editor(page)).toBeHidden();
+
+  await page.locator('#memoTags button', { hasText: '#travel' }).click();
+  await expect(rows(page)).toHaveCount(2);
+  await rows(page).filter({ hasNotText: '제주 일정' }).locator('button').click();
+  await expect(editor(page)).toBeVisible();
+  await page.locator('#editorTags button[aria-label="travel 태그 제거"]').click();
+  await page.locator('#editorBack').click();
+  await expect(editor(page)).toBeHidden();
+  await expect(quickInput(page)).toBeFocused();
   await expect(rows(page)).toHaveCount(1);
+
   await rows(page).first().locator('button').click();
   await page.locator('#editorBook').selectOption({ label: '첫 노트' });
   await page.locator('#editorBack').click();
   await expect(editor(page)).toBeHidden();
-  await expect(quickInput(page)).toBeFocused();
 
   // 6. 새로고침 후 최종 상태 유지
   await page.reload();
@@ -1045,3 +1057,92 @@ for (const [width, colorScheme] of [...[320, ...WIDTHS].map((w) => [w, 'light'])
     expect(process.env.LAYOUT_STRICT === '1' ? [...fails, ...warns] : fails).toEqual([]);
   });
 }
+
+test('E-79 ⋮ 메뉴에서 썸네일을 바꾸면 512px 이하로 저장되고 새로고침 후 홈·콜라주에 반영된다', async ({ page }) => {
+  await start(page);
+
+  // 미저장 새 메모에서는 썸네일 바꾸기가 비활성(aria-disabled=true)이다.
+  await page.locator('#quickExpand').click();
+  await expect(editor(page)).toBeVisible();
+  await page.locator('#editorMore').click();
+  await expect(page.locator('#editorThumb')).toHaveAttribute('aria-disabled', 'true');
+  await page.locator('#editorBack').click();
+  await expect(editor(page)).toBeHidden();
+
+  await saveQuick(page, '사용자 썸네일 메모');
+  await openRow(page, 0);
+
+  // 이미지가 아닌 파일은 거부하고 기존 상태를 유지한다.
+  const thumbInput = page.locator('input[aria-label="썸네일 이미지 선택"]');
+  await thumbInput.setInputFiles({ name: 'bad.txt', mimeType: 'text/plain', buffer: Buffer.from('not-image') });
+  await expect(page.locator('#editorNotice')).toContainText('썸네일을 바꾸지 못했어요');
+  expect((await readItemsFromDb(page))[0].thumbnailSource).toBe('procedural');
+
+  // 800x600 이미지를 선택하면 512px 이하 webp/jpeg로 인코딩되어 user 소스로 저장된다.
+  const largePng = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 800;
+    canvas.height = 600;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#2d5a7b';
+    ctx.fillRect(0, 0, 800, 600);
+    ctx.fillStyle = '#e5a93c';
+    ctx.fillRect(160, 120, 480, 360);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+
+  await page.locator('#editorMore').click();
+  await expect(page.locator('#editorThumb')).toHaveAttribute('aria-disabled', 'false');
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.locator('#editorThumb').click(),
+  ]);
+  await chooser.setFiles({ name: 'custom-thumb.png', mimeType: 'image/png', buffer: Buffer.from(largePng) });
+  await expect(page.locator('#editorStatus')).toHaveText('썸네일을 바꿨어요');
+
+  const stored = await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const open = indexedDB.open('collage-notes');
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    const item = await new Promise((resolve, reject) => {
+      const req = db.transaction('items').objectStore('items').getAll();
+      req.onsuccess = () => resolve(req.result[0]);
+      req.onerror = () => reject(req.error);
+    });
+    const key = item.thumbnailLocalUri?.replace('idb-file:', '');
+    const file = await new Promise((resolve, reject) => {
+      const req = db.transaction('files').objectStore('files').get(key);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const bmp = await createImageBitmap(file.blob);
+    const info = {
+      thumbnailSource: item.thumbnailSource,
+      thumbnailLocalUri: item.thumbnailLocalUri,
+      mimeType: file.mimeType,
+      maxDim: Math.max(bmp.width, bmp.height),
+    };
+    bmp.close();
+    db.close();
+    return info;
+  });
+  expect(stored.thumbnailSource).toBe('user');
+  expect(stored.thumbnailLocalUri).toMatch(/^idb-file:thumb:/);
+  expect(['image/webp', 'image/jpeg']).toContain(stored.mimeType);
+  expect(stored.maxDim).toBeLessThanOrEqual(512);
+
+  await page.locator('#editorBack').click();
+  await expect(editor(page)).toBeHidden();
+
+  await page.reload();
+  const homeImg = rows(page).first().locator('img');
+  await expect(homeImg).toBeVisible();
+  await expect.poll(() => homeImg.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true);
+
+  await page.locator('#shelfList li > button[data-book-id]').first().click();
+  await expect(page.locator('#book-collage canvas')).toBeVisible({ timeout: 15000 });
+  await expect(page.locator('[data-collage-surface]')).toHaveAttribute('aria-busy', 'false');
+});
