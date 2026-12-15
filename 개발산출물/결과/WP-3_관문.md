@@ -1,7 +1,7 @@
 # WP-3 통합 관문 결과
 
 - 2026-12-15, Windows, Codex. PR #20 머지 커밋 `68ebcd0`의 `origin/main` 포함을 확인하고 로컬 `main`을 fast-forward했다. 기준 확인 시 `step/WP-3-4`의 작업 트리와 인덱스가 깨끗했다. 작업 중 나타난 `README.md`의 별도 변경은 보존했다.
-- **기술 검증 기준 미해결 S1·S2 각 0건.** DEF-015와 DEF-016을 수정하고 재검증했다. 검증 모델은 Codex이며, 하네스 §5에서 요구하는 다른 회사 모델의 판정은 남아 있다.
+- **최종 판정: 통과 (PASS) — 2026-12-15, Gemini 교차 모델 관문 확인 완료.** 미해결 S1·S2 각 0건. WP-3-1(Claude)·WP-3-2~4 및 결함 수정(Codex) 구현에 대해 다른 회사 모델(Gemini)이 DEF-015·DEF-016 수정과 통합 증거를 교차 검토하고 독립 표적 검사·변이 검사를 실행했다.
 
 ## 1. 하네스 §5의 일곱 항목
 
@@ -69,3 +69,18 @@ PR #17의 DNS 조회 스레드·기한, #18의 동률 placement, #19의 썸네�
 - 앱 typecheck·lint·Vitest 102개·Node 테스트 15개 및 웹 export(`BUILD_ID=88f04c63b0ab`)를 다시 통과했다. 서버 `gradlew.bat clean build`의 H2 전체 32개와 격리 PostgreSQL 동기화 7개·로컬 파일 5개도 통과했다.
 - 새 export와 로컬 Ktor/PostgreSQL에 대해 `home`, `capture`, `book-sheet`, `memo-editor`, `pwa`, `sync-settings` Playwright spec 전체 146개를 다시 통과했다. `LAYOUT_STRICT=1`의 E-60·E-61 7개도 통과했다.
 - Chromium의 로컬 HTTP 환경에서 확인했다. Web Locks가 없는 환경은 기존 탭별 쿠키 작업을 사용한다. Safari·네이티브와 운영 HTTPS 환경은 이번에도 실행하지 않았다.
+
+## 6. 교차 모델 최종 판정 (2026-12-15 / Windows / Gemini)
+
+- **선행 확인:** PR #21(`bfa63fa`)의 사용자 머지 및 `origin/main` 포함을 확인하고 로컬 `main`을 fast-forward했다. 워킹 트리의 기존 `README.md` 변경은 보존했다.
+- **DEF-015 교차 검토 (`f35e186`):** `server/src/main/kotlin/desk/room/v1/*.kt` 전체에서 `jwt.verify`·`requireV1User`·`optionalV1User` 호출부를 전수 대조했다. 모든 보호 경로(`/v1/auth/logout`, `/v1/sync/push·pull`, `/v1/uploads/presign`, `/v1/files/{remoteKey...}`)와 선택 인증(`/v1/link-preview`)이 `V1AuthService.activeAccessUser`를 거쳐 `v1_users.deleted_at IS NULL`을 검사하며, `V1SyncStore.lockAccount`도 쓰기 잠금 직전 활성 조건을 재확인한다.
+- **DEF-016 교차 검토 (`367215a`):** `app/src/pwa.web.ts`의 Web Locks(`collage-sync-auth`) 직렬화와 `storage` 이벤트 기반 탭 간 로그아웃 전파, `app/src/data/syncEngine.ts`의 `withAuthCookies`·`rotateRefresh`·락 획득 후 `readUser()` 재확인을 대조했다. `app/src/data/v1Client.ts`의 `AbortSignal.timeout(30_000)`으로 락 점유가 상한 내에 종료되고, `connect()`가 `syncOnce`를 비동기로 분리해 락 점유 구간이 최소화됨을 확인했다.
+- **독립 실행 결과:**
+  - `server/gradlew.bat test --rerun-tasks`: 전체 32개 통과, 실패·스킵 0 (H2).
+  - `app/npm run typecheck`, `npm run lint`, `npm test`: 모두 통과 (Vitest 102개, Node 가드레일 15개).
+  - **독립 변이 검사 2건:** (1) `V1Auth.kt:277`에서 `AND deleted_at IS NULL` 제거 → `V1AuthTest > DEF-015 deactivated accounts cannot use existing access tokens` 실패 확인, 원복 후 통과. (2) `V1SyncStore.kt:259` `pullSql`의 `user_id = ?` 격리 무력화 → `V1SyncTest > S-16 separates users even with identical IDs and forged owner fields` 실패 확인, 원복 후 통과.
+- **관찰 사항 (S3, 차단 없음):**
+  - `syncEngine.ts:148`·`351`의 `tokenUser(accessToken)` 계정 불일치 가드는 프로덕션에 존재하나 `syncEngine.test.ts` 단위 테스트의 직접 반증 케이스는 없다(계정 전환 차단은 `connectSync` 및 E-54로 커버됨).
+  - `V1Auth.kt:218`(불필요한 `!!`)·`V1Auth.kt:402`(반복 `Json` 생성)에 Kotlin 컴파일러 경고 2건이 있다.
+- **미실행 범위 (본 세션):** 로컬 Docker PostgreSQL 및 Chromium Playwright E2E(`E-54~E-64`)는 PR #21(Codex)의 실행 증거와 코드·diff 대조로 확인하고 본 세션에서 재기동하지 않았다. Safari·네이티브·운영 HTTPS·실제 외부 사이트 OG는 기존과 동일하게 미검증이다.
+- **최종 판정:** **통과 (PASS)** — 미해결 S1 0건, 미해결 S2 0건. WP-4 착수 가능.
