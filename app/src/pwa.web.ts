@@ -5,6 +5,7 @@ import type { V1User } from '@/data/v1Client';
 import { startMotionPreference } from '@/features/settings/reduceMotion.web';
 
 const SYNC_USER = 'collage-sync-user';
+const SYNC_AUTH_LOCK = 'collage-sync-auth';
 
 export function setupPwa() {
   if (typeof document === 'undefined') return;
@@ -51,6 +52,16 @@ export function setupPwa() {
     subscribeOnline(listener) {
       window.addEventListener('online', listener);
       return () => window.removeEventListener('online', listener);
+    },
+    subscribeSignOut(listener) {
+      const onStorage = (event: StorageEvent) => {
+        if (event.key === SYNC_USER && event.newValue === null && event.storageArea === localStorage) listener();
+      };
+      window.addEventListener('storage', onStorage);
+      return () => window.removeEventListener('storage', onStorage);
+    },
+    withAuthCookies(signal, work) {
+      return navigator.locks ? navigator.locks.request(SYNC_AUTH_LOCK, { signal }, work) : work();
     },
     readUser() {
       try {

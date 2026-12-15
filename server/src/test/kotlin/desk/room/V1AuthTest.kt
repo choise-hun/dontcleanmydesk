@@ -191,14 +191,18 @@ class V1AuthTest {
         return signing + "." + b64(mac.doFinal(signing.toByteArray()))
     }
 
-    private fun payload(iss: String = "dontcleanmydesk", aud: String = "dontcleanmydesk-client", exp: Long = clock.now / 1000 + 600, iat: Long = clock.now / 1000) =
-        """{"iss":"$iss","aud":"$aud","sub":"u1","iat":$iat,"exp":$exp}"""
-
     @Test
     fun `S-03 JWT 변조·alg none·만료·잘못된 iss aud 는 모두 401`() = app {
         val hs = """{"alg":"HS256","typ":"JWT"}"""
-        // 대조군: 올바르게 서명한 토큰은 통과(로그아웃 204)
-        assertEquals(HttpStatusCode.NoContent, post("/v1/auth/logout", "", token = forge(hs, payload())).status)
+        val active = post("/v1/auth/register", creds("jwt-control@example.test", "correct-horse")).obj()
+        assertEquals(HttpStatusCode.NoContent, post("/v1/auth/logout", "", token = active["accessToken"]!!.jsonPrimitive.content).status)
+        val userId = active["user"]!!.jsonObject["id"]!!.jsonPrimitive.content
+        fun payload(
+            iss: String = "dontcleanmydesk",
+            aud: String = "dontcleanmydesk-client",
+            exp: Long = clock.now / 1000 + 600,
+            iat: Long = clock.now / 1000,
+        ) = """{"iss":"$iss","aud":"$aud","sub":"$userId","iat":$iat,"exp":$exp}"""
 
         val bad = mapOf(
             "서명 변조" to forge(hs, payload()).dropLast(2) + "xx",
@@ -223,6 +227,29 @@ class V1AuthTest {
         val access = post("/v1/auth/register", creds("dan@example.com", "correct-horse")).obj()["accessToken"]!!.jsonPrimitive.content
         clock.now += 15 * 60 * 1000 + 1000
         assertEquals(HttpStatusCode.Unauthorized, post("/v1/auth/logout", "", token = access).status)
+    }
+
+    @Test
+    fun `DEF-015 deactivated accounts cannot use existing access tokens`() = app {
+        val account = post("/v1/auth/register", creds("inactive@example.test", "correct-horse")).obj()
+        val token = account["accessToken"]!!.jsonPrimitive.content
+        val userId = account["user"]!!.jsonObject["id"]!!.jsonPrimitive.content
+        suspend fun pull() = client.get("/v1/sync/pull") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+
+        assertEquals(HttpStatusCode.OK, pull().status)
+        deps.store.ds.connection.use { connection ->
+            connection.prepareStatement("UPDATE v1_users SET deleted_at = ? WHERE id = ?").use {
+                it.setLong(1, clock.now)
+                it.setString(2, userId)
+                assertEquals(1, it.executeUpdate())
+            }
+        }
+
+        val response = pull()
+        assertEquals(HttpStatusCode.Unauthorized, response.status)
+        assertEquals("unauthorized", errorCode(response.obj()))
     }
 
     @Test

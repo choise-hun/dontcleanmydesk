@@ -49,14 +49,17 @@ class V1UploadTest {
     private val root = Files.createTempDirectory("wp32-objects")
     private val deps = testDeps(clock, objectRoot = root)
     private val jwt = checkNotNull(deps.v1).jwt
-    private val a = UUID.randomUUID().toString()
-    private val b = UUID.randomUUID().toString()
+    private lateinit var a: String
+    private lateinit var b: String
 
     @OptIn(ExperimentalPathApi::class)
     private fun app(block: suspend ApplicationTestBuilder.() -> Unit) {
         try {
             testApplication {
                 application { module(deps) }
+                val auth = checkNotNull(deps.v1).auth
+                a = auth.register("a@example.test", "test-password").user.id
+                b = auth.register("b@example.test", "test-password").user.id
                 block()
             }
         } finally {

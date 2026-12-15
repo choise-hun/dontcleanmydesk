@@ -242,11 +242,7 @@ class V1AuthService(
                     it.executeUpdate()
                 }
                 if (revoked != 1) throw invalidRefresh()
-                val active = c.prepareStatement("SELECT 1 FROM v1_users WHERE id = ? AND deleted_at IS NULL").use {
-                    it.setString(1, userId)
-                    it.executeQuery().use { rs -> rs.next() }
-                }
-                if (!active) throw invalidRefresh()
+                if (!isActiveUser(c, userId)) throw invalidRefresh()
                 V1RefreshResponse(jwt.issue(userId), insertRefresh(c, userId, now))
             }
         }
@@ -269,6 +265,19 @@ class V1AuthService(
             }
         }
     }
+
+    internal suspend fun activeAccessUser(token: String): String? {
+        val userId = jwt.verify(token) ?: return null
+        return withContext(Dispatchers.IO) {
+            ds.connection.use { connection -> userId.takeIf { isActiveUser(connection, it) } }
+        }
+    }
+
+    private fun isActiveUser(connection: Connection, userId: String): Boolean =
+        connection.prepareStatement("SELECT 1 FROM v1_users WHERE id = ? AND deleted_at IS NULL").use {
+            it.setString(1, userId)
+            it.executeQuery().use { rows -> rows.next() }
+        }
 
     private fun insertRefresh(c: Connection, userId: String, now: Long): String {
         val raw = ByteArray(32).also(random::nextBytes).let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
@@ -356,10 +365,11 @@ private fun ApplicationCall.bearer(): String? =
     request.header(HttpHeaders.Authorization)?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }?.substring(7)?.trim()
 
 /** 유효한 access JWT 의 `sub` 만 userId 로 인정한다(요청 바디·쿼리의 userId 는 읽지 않는다, H-ARCH-02). */
-fun ApplicationCall.requireV1User(jwt: JwtCodec): String =
-    bearer()?.let(jwt::verify) ?: throw v1Error(V1ErrorCode.UNAUTHORIZED, "로그인이 필요해요.")
+internal suspend fun ApplicationCall.requireV1User(auth: V1AuthService): String =
+    optionalV1User(auth) ?: throw v1Error(V1ErrorCode.UNAUTHORIZED, "로그인이 필요해요.")
 
-fun ApplicationCall.optionalV1User(jwt: JwtCodec): String? = bearer()?.let(jwt::verify)
+internal suspend fun ApplicationCall.optionalV1User(auth: V1AuthService): String? =
+    bearer()?.let { auth.activeAccessUser(it) }
 
 private fun ApplicationCall.setRefreshCookie(value: String, config: V1Config) {
     response.cookies.append(
@@ -416,7 +426,7 @@ fun Route.v1AuthRoutes(svc: V1Services) {
             call.respond(HttpStatusCode.OK, res)
         }
         post("/logout") {
-            val userId = call.requireV1User(svc.jwt)
+            val userId = call.requireV1User(svc.auth)
             svc.auth.logout(userId, call.optionalRefreshToken())
             call.clearRefreshCookie()
             call.respond(HttpStatusCode.NoContent)
