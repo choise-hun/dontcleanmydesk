@@ -182,6 +182,65 @@ test('E-54 응답 대기 중 설정으로 돌아가면 로그인 요청을 취�
   }
 });
 
+test('E-63 오프라인에 저장한 첨부가 연결 복구 후 두 번째 기기에 원본으로 도착한다', async ({ page: first, browser }) => {
+  test.setTimeout(60_000);
+  const email = `wp3-media-${randomUUID()}@example.test`;
+  const secondContext = await browser.newContext();
+  try {
+    await openHome(first);
+    await openSettings(first);
+    await first.locator('#settingsLogin').click();
+    await first.locator('#loginModeToggle').click();
+    await loginForm(first, email);
+    await expect(first.locator('#settingsSyncNow')).toBeEnabled();
+    await first.locator('#settingsBack').click();
+
+    await first.context().setOffline(true);
+    await first.locator('#quickFile').setInputFiles({ name: 'gate.png', mimeType: 'image/png', buffer: PNG });
+    await saveMemo(first, '첨부 동기화 확인');
+    await expect(rows(first)).toContainText('첨부 동기화 확인');
+
+    const attachmentPush = first.waitForResponse((response) => {
+      if (new URL(response.url()).pathname !== '/v1/sync/push' || !response.ok()) return false;
+      return response.request().postDataJSON().attachments.some((row) => row.remoteKey);
+    });
+    await first.context().setOffline(false);
+    const pushed = await attachmentPush;
+    const { remoteKey } = pushed.request().postDataJSON().attachments.find((row) => row.remoteKey);
+
+    const second = await secondContext.newPage();
+    await second.goto(`${HOME}/login`);
+    const download = second.waitForResponse((response) => {
+      const { pathname } = new URL(response.url());
+      return response.ok() && response.request().method() === 'GET' && pathname.startsWith('/v1/files/direct/')
+        && new URL(response.request().redirectedFrom()?.url() ?? HOME).pathname === `/v1/files/${remoteKey}`;
+    });
+    await loginForm(second, email);
+    await download;
+    await second.locator('#settingsBack').click();
+    await expect(rows(second)).toContainText('첨부 동기화 확인');
+    await expect.poll(() => second.evaluate(async (key) => {
+      const requestResult = (request) => new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const db = await requestResult(indexedDB.open('collage-notes'));
+      try {
+        const tx = db.transaction(['attachments', 'files'], 'readonly');
+        const attachments = await requestResult(tx.objectStore('attachments').getAll());
+        const uri = attachments.find((row) => row.remoteKey === key)?.localUri;
+        if (!uri) return null;
+        const file = await requestResult(tx.objectStore('files').get(uri.replace(/^idb-file:/, '')));
+        return file ? [...new Uint8Array(await file.blob.arrayBuffer())] : null;
+      } finally {
+        db.close();
+      }
+    }, remoteKey)).toEqual([...PNG]);
+  } finally {
+    await secondContext.close();
+  }
+});
+
 test('E-56 영구 저장 거부 직후 안내하고 닫은 상태를 유지한다', async ({ page }) => {
   await page.addInitScript(() => { navigator.storage.persist = async () => false; });
   await openHome(page);
