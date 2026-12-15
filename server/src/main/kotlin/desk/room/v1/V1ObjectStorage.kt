@@ -232,7 +232,7 @@ internal class LocalSignedObjectStorage(
 
 internal fun Route.v1UploadRoutes(services: V1Services) {
     post("/uploads/presign") {
-        val userId = call.requireV1User(services.jwt)
+        val userId = call.requireV1User(services.auth)
         val request = call.receive<PresignRequest>()
         call.response.header(HttpHeaders.CacheControl, "private, no-store")
         call.respond(services.objects.presign(userId, request))
@@ -252,7 +252,7 @@ internal fun Route.v1UploadRoutes(services: V1Services) {
         call.respond(content)
     }
     get("/files/{remoteKey...}") {
-        val userId = call.requireV1User(services.jwt)
+        val userId = call.requireV1User(services.auth)
         val key = call.parameters.getAll("remoteKey").orEmpty().joinToString("/")
         val location = services.objects.signedDownload(userId, key)
         call.response.header(HttpHeaders.CacheControl, "private, no-store")
