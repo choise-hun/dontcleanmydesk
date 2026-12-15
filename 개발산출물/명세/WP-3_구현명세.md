@@ -116,6 +116,7 @@ CREATE INDEX IF NOT EXISTS idx_v1_refresh_user ON v1_refresh_tokens (user_id);
 #### JWT 및 보안 규칙
 - **서명 알고리즘 고정:** `HMAC-SHA256` (`HS256`, `javax.crypto.Mac` 표준 JDK 구현 — 외부 JWT 라이브러리 불필요). 헤더의 `alg`가 `"HS256"`이 아니면 즉시 `401 unauthorized`.
 - **필수 클레임 검증:** `iss == "dontcleanmydesk"`, `aud == "dontcleanmydesk-client"`, `sub == userId`, `exp > now`, `iat <= now + 60s`.
+- **활성 계정 확인(DEF-015):** Access JWT를 받는 인증 필수 경로에서 `sub`의 계정이 없거나 `deleted_at`이 설정됐으면 `401 unauthorized`를 반환한다. 인증 선택 경로의 동일 요청은 비로그인으로 처리한다.
 - **만료 시간:** Access Token 15분(`900s`), Refresh Token 30일(`2592000s`).
 - **비밀 키 주입:** 환경변수 `JWT_SECRET`(최소 32바이트). 미설정 시 개발 모드에서만 프로세스 시작 시 랜덤 32바이트 생성 + `log.warn("JWT_SECRET not set; using ephemeral dev secret")`. 로그·`toString()`·에러 응답에 비밀 키·토큰·비밀번호 원문 절대 출력 금지.
 - **비밀번호 해시:** `PBKDF2WithHmacSHA256` (솔트 16바이트 랜덤, 반복 210,000회, 출력 32바이트, 저장 형식 `pbkdf2_sha256$210000$<b64salt>$<b64hash>`), 상수 시간 비교(`MessageDigest.isEqual`).
@@ -313,66 +314,28 @@ export function decidePurge(
 
 #### 4) `NotesRepo` 추가 메서드
 ```ts
-// app/src/data/notes.ts — NotesRepo 확장
-applyLinkPreview(itemId: string, sourceUrl: string, preview: {
-  type: ItemType;
-  title: string | null;
-  description: string | null;
-  siteName: string | null;
-  imageUrl: string | null;
-  thumbnailBlob?: Blob | null;
-  thumbnailSource?: 'og' | 'oembed';
-}): Promise<boolean>;
-collectDirty(all?: boolean): Promise<{ books: Book[]; items: Item[]; attachments: Attachment[] }>;
-markSynced(applied: { books: string[]; items: string[]; attachments: string[] }, cursor: number, syncedAt: number): Promise<void>;
-applyRemoteChanges(changes: { books: Book[]; items: Item[]; attachments: Attachment[] }, cursor: number, syncedAt: number): Promise<void>;
-markAttachmentUpload(attachmentId: string, state: Attachment['uploadState'], remoteKey?: string | null): Promise<void>;
+// app/src/data/notes.ts — 동기화·내보내기 경계
+applyLinkPreview(itemId: string, sourceUrl: string, preview: LinkPreview, signal?: SyncGuard): Promise<boolean>;
+getSyncState(): Promise<{ userId: string | null; cursor: number; pending: number; syncedAt: number | null }>;
+connectSync(userId: string, signal: SyncGuard): Promise<boolean>;
+collectDirty(all?: boolean): Promise<NoteRows>;
+markSynced(applied: Required<RowDeletes>, syncedAt: number, sent: NoteRows, userId: string, signal: SyncGuard): Promise<void>;
+applyRemoteChanges(changes: NoteRows, cursor: number | null, syncedAt: number,
+  userId?: string, signal?: SyncGuard, sent?: NoteRows): Promise<void>;
+applySyncAsset(asset: SyncAsset, update: { remoteKey: string } | { blob: Blob } | { failed: true },
+  userId: string, signal: SyncGuard): Promise<void>;
 dismissStorageNotice(): Promise<void>;
-exportAllData(): Promise<{ books: Book[]; items: Item[]; attachments: Attachment[]; files: StoredFile[] }>;
+exportAllData(): Promise<NoteRows & { files: StoredFile[] }>;
 ```
 - `applyLinkPreview`: 트랜잭션에서 `item`이 활성 상태이고 `item.sourceUrl === sourceUrl`일 때만 `linkMeta`를 갱신한다. `item.typeLocked === true`이면 `type` 변경 금지. `item.thumbnailSource === 'user'`이면 썸네일 교체 금지(`H-ARCH-08`).
 - `applyRemoteChanges`: 단일 트랜잭션에서 행별 `updatedAt` 비교 후 최신 행만 반영하고, `defaultBookId`가 강등(`isDefault === false`)되었으면 활성 `isDefault === true` 노트로 `meta.defaultBookId`를 갱신한다. 커밋 뒤 `snapshot` 재계산·`emit()`.
 
-#### 5) `SyncEngine` 동시성·취소 의사코드 (핵심 골격)
-```ts
-// app/src/data/syncEngine.ts (의사코드)
-let sessionSeq = 0;
-let inFlight: Promise<void> | null = null;
-let rerunWanted = false;
-let controller: AbortController | null = null;
+#### 5) `SyncEngine` 동시성·취소
 
-async function syncOnce(reason: 'debounce' | 'focus' | 'interval' | 'manual' | 'first-login') {
-  if (!auth.user) return;
-  if (inFlight) { rerunWanted = true; return inFlight; }
-  const mySeq = sessionSeq;
-  controller = new AbortController();
-  inFlight = (async () => {
-    try {
-      const dirty = await repo.collectDirty(reason === 'first-login');
-      if (dirty.books.length + dirty.items.length + dirty.attachments.length > 0) {
-        const res = await client.syncPush(dirty, controller.signal);
-        if (mySeq !== sessionSeq) return; // 로그아웃/계정 전환 후 늦은 응답 폐기
-        await repo.markSynced(res.applied, res.cursor, now());
-        if (hasAny(res.conflicts)) await repo.applyRemoteChanges(res.conflicts, res.cursor, now());
-      }
-      let cursor = await getCursor();
-      let hasMore = true;
-      while (hasMore) {
-        const pulled = await client.syncPull(cursor, controller.signal);
-        if (mySeq !== sessionSeq) return;
-        await repo.applyRemoteChanges(pulled, pulled.nextCursor, now());
-        cursor = pulled.nextCursor;
-        hasMore = pulled.hasMore;
-      }
-      enqueuePendingUploads(mySeq);
-    } finally {
-      inFlight = null;
-      if (rerunWanted && mySeq === sessionSeq) { rerunWanted = false; void syncOnce('debounce'); }
-    }
-  })();
-  return inFlight;
-}
-```
+1. 첫 계정 연결에서 `connectSync`가 기존 행을 대기열에 등록한다. 세션별로 한 번에 한 동기화가 실행되고, 겹친 호출은 실행이 끝난 뒤 한 번 다시 처리한다.
+2. 변경을 최대 500행씩 푸시한다. 응답의 충돌 행은 `cursor=null`로 먼저 반영하고, `markSynced`는 보낸 버전과 로컬 버전이 같은 행만 대기열에서 제거한다. `push.cursor`에는 다른 기기의 미수신 변경도 앞서 포함될 수 있다.
+3. 커서는 마지막으로 반영한 pull 페이지에서 시작한다. pull 행과 `nextCursor`를 같은 트랜잭션에서 적용하고, `hasMore`가 참이면 다음 페이지를 받는다. 마지막 페이지 반영 뒤 파일 전송을 시작한다.
+4. 로그아웃과 화면 종료 시 세션 요청을 취소한다. 응답 수신 시 세션 객체가 현재 세션과 같은지 확인하고, 저장 트랜잭션에서도 취소와 계정 일치를 다시 확인한다.
 
 ### 4.3 표적 테스트 (`WP-3-3`)
 
