@@ -1,3 +1,4 @@
+import { openBookCollage } from '@/features/collage/collageAlgo';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -1450,6 +1451,20 @@ describe('WP-4-1 collage persistence', () => {
     });
     expect(db.repo.getSnapshot().collageStates[0].openedAt).toBe(NOW);
     expect((await peer.exportAllData()).collageStates).toEqual(db.read().collageStates);
+  });
+
+  it.each(['edit', 'delete'])('U-79 distinguishes a recent move (%s) from a new memo', async (mode) => {
+    const db = memoryDb({
+      books: [book('default'), book('other', { isDefault: false })],
+      items: [memo('stay', 'default'), memo('new', 'default'), memo('move', 'other')],
+      collageStates: [collage('default', [placement('stay')], { openedAt: NOW - 100 })],
+    });
+    await db.repo.init();
+    if (mode === 'delete') await db.repo.deleteBook('other', 'move');
+    else await db.repo.updateEditorItem('move', { base: { bookId: 'other' }, patch: { bookId: 'default' } });
+    const { items, collageStates } = db.repo.getSnapshot();
+    const next = openBookCollage('default', items, collageStates[0], { width: 900, height: 600 }, NOW + 1);
+    expect(next.placements.filter(p => p.removedAt === null).map(p => p.itemId)).toEqual(['stay', 'new']);
   });
 
   it('U-79 commits move and delete tombstones atomically and blocks a stale save from restoring a piece', async () => {

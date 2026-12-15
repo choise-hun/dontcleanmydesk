@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { collageConfig, getFixturePieces, getSpread, placePieces } from './collageLayout';
 
 describe('placePieces small canvas fallback', () => {
+  it('keeps a two-piece spread valid with one edge card at any width', () => {
+    const pieces = getFixturePieces('default').slice(0, 2);
+    for (const width of [320, 390, 768, 1150, 1280]) {
+      expect(placePieces({ width, height: 720 }, pieces, 13)).toHaveLength(2);
+    }
+  });
+
   it('places performance fixture on 320x568 without throwing', () => {
     const pieces = getFixturePieces('performance');
     const poses = placePieces({ width: 320, height: 568 }, pieces, collageConfig.seed);

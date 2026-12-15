@@ -1,4 +1,5 @@
 import { Bodies, Body, Composite, Detector, Engine } from 'matter-js';
+import { collageAlgoConfig } from '../../features/collage/collageAlgo';
 import { clamp } from '../../core/random';
 import { cardDims, hitTest } from '../geometry';
 import {
@@ -61,7 +62,7 @@ export function createCollagePhysics(
   const bounded = ({ x, y }: Point2D) => ({ x: clamp(x, 0, width), y: clamp(y, 0, height) });
   const byId = new Map(pieces.map((piece) => [piece.id, piece]));
   const { unit } = getDensity(size, pieces.length);
-  const cards = poses.map((pose): Card => {
+  const makeCard = (pose: PiecePose): Card => {
     const piece = byId.get(pose.id);
     if (!piece) throw new Error(`Unknown collage piece: ${pose.id}`);
     const { w, h } = cardDims(SKIN_BY_TYPE[piece.type], unit * pose.scale);
@@ -79,7 +80,8 @@ export function createCollagePhysics(
     };
     setPhase(card, 'resting');
     return card;
-  });
+  };
+  let cards = poses.map(makeCard);
   const byBody = new Map(cards.map((card) => [card.body.id, card]));
   const marginX = width * config.wallMargin;
   const marginY = height * config.wallMargin;
@@ -178,8 +180,7 @@ export function createCollagePhysics(
     contacts = nextContacts;
   }
 
-  function begin(point: Point2D, time: number) {
-    if (disposed || gesture) return null;
+  function hit(point: Point2D) {
     let top: Card | undefined;
     for (const card of cards) {
       const { body, pose, w, h } = card;
@@ -187,6 +188,12 @@ export function createCollagePhysics(
         ...body.position, rot: body.angle, w, h,
       })) top = card;
     }
+    return top;
+  }
+
+  function begin(point: Point2D, time: number) {
+    if (disposed || gesture) return null;
+    const top = hit(point);
     if (!top) return null;
     const offset = { x: top.body.position.x - point.x, y: top.body.position.y - point.y };
     gesture = { card: top, start: point, offset, target: { ...top.body.position }, samples: [{ ...point, time }] };
@@ -271,8 +278,40 @@ export function createCollagePhysics(
     return frame;
   }
 
+  function syncCards(poses: readonly PiecePose[]) {
+    if (disposed) return;
+    const next = poses.map(makeCard);
+    cancel();
+    for (const card of cards) Composite.remove(engine.world, card.body);
+    cards = next;
+    byBody.clear();
+    for (const card of cards) byBody.set(card.body.id, card);
+    Composite.add(engine.world, cards.map(card => card.body));
+    topZ = Math.max(0, ...cards.map(card => card.pose.z));
+    frame = cards.map(card => card.pose);
+    resetContacts();
+  }
+
   return {
-    begin, move, release, cancel, tick, snapshot,
+    begin, move, release, cancel, tick, snapshot, syncCards,
+    hitId: (point: Point2D) => hit(point)?.pose.id,
+    rotateCard(id: string, deltaRad: number) {
+      const card = cards.find(c => c.pose.id === id);
+      if (disposed || !card || !Number.isFinite(deltaRad)) return;
+      Body.setAngle(card.body, card.body.angle + deltaRad);
+      card.restingAt.angle = card.body.angle;
+      card.pose = { ...card.pose, rotation: card.body.angle };
+    },
+    scaleCard(id: string, nextScale: number) {
+      const card = cards.find(c => c.pose.id === id);
+      if (disposed || !card || !Number.isFinite(nextScale)) return;
+      const scale = clamp(nextScale, collageAlgoConfig.minUserScale, collageAlgoConfig.maxUserScale);
+      const ratio = scale / card.pose.scale;
+      Body.scale(card.body, ratio, ratio);
+      card.w *= ratio;
+      card.h *= ratio;
+      card.pose = { ...card.pose, scale };
+    },
     dispose() {
       if (disposed) return;
       cancel();

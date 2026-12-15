@@ -1,0 +1,52 @@
+.root {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1.5;
+  font-family: var(--font-body);
+}
+.stage, .center, .list { position: absolute; inset: 0; }
+.center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+}
+.center a { color: inherit; line-height: 44px; }
+.cover { width: min(60vw, 40vh, 320px); }
+.back, .add {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 24px;
+  line-height: 1;
+  font-family: var(--font-body);
+}
+.back { top: max(8px, env(safe-area-inset-top)); left: 8px; cursor: pointer; }
+.add { bottom: max(8px, env(safe-area-inset-bottom)); right: 8px; opacity: 0.5; }
+.list { overflow: auto; padding: 56px 16px; background: var(--bg); }
+.list ol { list-style: none; padding: 0; }
+.list button {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  text-align: left;
+  font: inherit;
+  background: transparent;
+  color: inherit;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.notice { position: absolute; inset: auto 16px 64px; padding: 12px; background: var(--surface); }

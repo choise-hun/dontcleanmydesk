@@ -49,12 +49,12 @@ function withAlpha(hex: string, alpha: number): string {
 }
 
 // L1 단색 기본 UI 바탕 (나무결·얼룩·흠집 없음)
-const BackdropLayer = memo(function BackdropLayer() {
+export const BackdropLayer = memo(function BackdropLayer() {
   return <Fill color={collageConfig.palette.backdrop} />;
 });
 
 // L2 양면 노트: 2단 접촉 그림자 + 좌·우 속지(plain 무지 / grid 노트 내부만 모눈) + 중앙 접힘 음영
-const SpreadLayer = memo(function SpreadLayer({ spread, paper }: { spread: Spread; paper: PaperMode }) {
+export const SpreadLayer = memo(function SpreadLayer({ spread, paper }: { spread: Spread; paper: PaperMode }) {
   const left = spread.cx - spread.width / 2;
   const top = spread.cy - spread.height / 2;
   const creaseWidth = Math.max(16, spread.width * 0.04);
@@ -152,12 +152,14 @@ const SpreadLayer = memo(function SpreadLayer({ spread, paper }: { spread: Sprea
 });
 
 // L3 조각 한 장 (5유형 미니멀 아카이브 스킨 + 2단 접촉 그림자)
-const PieceNode = memo(function PieceNode({
+export const PieceNode = memo(function PieceNode({
   piece,
   pose,
   spread,
   unit,
+  children,
 }: {
+  children?: React.ReactNode;
   piece: PreviewPiece;
   pose: InteractionPose;
   spread: Spread;
@@ -189,6 +191,7 @@ const PieceNode = memo(function PieceNode({
         <BlurMask blur={2} style="normal" />
       </Rect>
 
+      {children ?? <>
       {piece.type === 'image' && (
         <Group>
           <Rect x={-hw} y={-hh} width={w} height={h} color="#fcfbf9" />
@@ -254,12 +257,13 @@ const PieceNode = memo(function PieceNode({
           <Rect x={-hw + 10} y={hh - 14} width={w * 0.34} height={2.5} color="#c4622d" />
         </Group>
       )}
+      </>}
     </Group>
   );
 });
 
 // L4 노트 가장자리 미니멀 표식 (솔방울·말린 꽃 대신 노트 속지 인덱스 탭 + 얇은 북마크 클립)
-const PageMarkersLayer = memo(function PageMarkersLayer({ spread }: { spread: Spread }) {
+export const PageMarkersLayer = memo(function PageMarkersLayer({ spread }: { spread: Spread }) {
   const left = spread.cx - spread.width / 2;
   const right = spread.cx + spread.width / 2;
   const top = spread.cy - spread.height / 2;
@@ -286,7 +290,7 @@ const PageMarkersLayer = memo(function PageMarkersLayer({ spread }: { spread: Sp
 });
 
 // L5 간접 음영 (multiply) + L6 방향성 간접광 (screen) — light 변경은 여기에만 반영
-function AtmosphereLayers({ size, light, sway }: { size: CanvasSize; light: LightMode; sway: number }) {
+export function AtmosphereLayers({ size, light, sway }: { size: CanvasSize; light: LightMode; sway: number }) {
   const shift = Math.sin(sway) * 14;
 
   const lightSpec = useMemo(() => {
