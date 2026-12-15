@@ -105,6 +105,9 @@
   padding: 8px var(--gutter) max(16px, env(safe-area-inset-bottom));
   border-top: 1px solid var(--line);
 }
+.dock[data-mode='notebook'] { border-top: 0; padding: 12px; }
+.dock[data-mode='notebook'] button { min-height: 44px; }
+.dock[data-mode='notebook'] .draftList { overflow-x: auto; }
 .chips, .draftList { display: flex; gap: 8px; padding: 2px 0 10px; }
 .chip, .chips button {
   position: relative;

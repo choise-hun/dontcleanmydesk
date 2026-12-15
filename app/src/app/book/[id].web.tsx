@@ -1,192 +1,305 @@
 // @ts-expect-error Expo web CSS side effect
 import '@/styles/tokens.css';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Component, type ReactNode, useCallback, useEffect, useRef, useState, type ComponentType, type DragEvent, type FormEvent } from 'react';
+import { type DragEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { displayTitle, notes, NotesError, useNotes, type Book } from '@/data/notes';
-import { coverClass, CoverFace } from '@/features/books/BookSheet.web';
+import { displayTitle, extractLinkCards, formatMemoDate, notes, useNotes, type Book, type BookUndo, type Item } from '@/data/notes';
+import { syncEngine, useSyncStatus } from '@/data/syncEngine';
+import BookSheet from '@/features/books/BookSheet.web';
+import TypingDock, { type TypingDockHandle } from '@/features/capture/TypingDock.web';
 import { fileMessage, useCapture } from '@/features/capture/useCapture.web';
-import type { BookSceneHandle, BookSceneProps } from '@/features/collage/useBookCollage.web';
+import NotebookSpread2D, { EMPTY_NOTEBOOK, type NotebookSpreadHandle } from '@/features/collage/NotebookSpread2D.web';
 import MemoEditor from '@/features/editor/MemoEditor.web';
-import useUndoNotice from '@/ui/useUndoNotice.web';
-// @ts-expect-error Expo CSS module
-import rawStyles from '@/features/collage/collage.module.css';
+import IconButton from '@/ui/IconButton.web';
+import useUndoNotice, { handoffBookRemoval } from '@/ui/useUndoNotice.web';
+// @ts-expect-error Expo web CSS module
+import rawStyles from '@/features/collage/collage2d.module.css';
 
 const styles = rawStyles as Record<string, string>;
+const mediaLabels = { image: '이미지', video: '동영상', music: '오디오' };
 
-async function loadScene() {
-  const { LoadSkiaWeb } = await import('@shopify/react-native-skia/lib/module/web');
-  await LoadSkiaWeb({ locateFile: (file: string) => '/' + file });
-  return (await import('@/features/collage/BookCollageScene')).default;
+function Compose({ book, onClose, onSaved }: { book: Book; onClose(): void; onSaved(item: Item): void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const dock = useRef<TypingDockHandle>(null);
+  const discard = useRef<HTMLButtonElement>(null);
+  const [confirm, setConfirm] = useState(false);
+
+  useLayoutEffect(() => {
+    const sheet = dialog.current!;
+    sheet.showModal();
+    sheet.querySelector('textarea')?.focus();
+    return () => { if (sheet.open) sheet.close(); };
+  }, []);
+  useLayoutEffect(() => {
+    if (confirm) discard.current?.focus();
+  }, [confirm]);
+
+  function close() {
+    dialog.current?.close();
+    onClose();
+  }
+  function attemptClose() {
+    const status = dock.current?.closeStatus();
+    if (status === 'saving') return;
+    if (status === 'dirty') setConfirm(true);
+    else close();
+  }
+
+  return <dialog id="nbComposeDialog" ref={dialog} className={styles.compose} aria-labelledby="nbComposeTitle"
+    onCancel={event => {
+      if (event.target !== event.currentTarget) return;
+      event.preventDefault();
+      event.stopPropagation();
+      attemptClose();
+    }}>
+    <header className={styles.composeHead}>
+      <h2 id="nbComposeTitle" data-align-group="nbComposeHead:center-y">빠른 작성</h2>
+      <IconButton icon="close" label="닫기" group="nbComposeHead:center-y" onClick={attemptClose} />
+    </header>
+    {confirm && <div className={styles.discard}>
+      <p>수정 중인 내용을 버릴까요?</p>
+      <button type="button" onClick={() => {
+        setConfirm(false);
+        dialog.current?.querySelector('textarea')?.focus();
+      }}>계속 작성</button>
+      <button ref={discard} type="button" onClick={() => {
+        if (dock.current?.closeStatus() !== 'saving') close();
+      }}>버리기</button>
+    </div>}
+    <TypingDock ref={dock} mode="notebook" books={[]} defaultBookId="" selectedBookId={book.id}
+      activeBookName={book.isDefault ? '책상 위' : book.name} onSaved={(item, remainingDraft) => {
+        onSaved(item);
+        if (!remainingDraft) close();
+        else setConfirm(false);
+      }} />
+  </dialog>;
 }
 
-class SceneBoundary extends Component<{ children: ReactNode; onFailure: () => void }> {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true }; }
-  componentDidCatch() { this.props.onFailure(); }
-  render() { return this.state.failed ? null : this.props.children; }
-}
-
-function OpenBook({ book }: { book: Book }) {
+function OpenBook({ book, userId }: { book: Book; userId?: string }) {
   const router = useRouter();
-  const { books, items, attachments } = useNotes();
-  const active = items.filter(item => item.bookId === book.id);
-  const [Scene, setScene] = useState<ComponentType<BookSceneProps> | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [error, setError] = useState(false);
-  const [editor, setEditor] = useState<string | null>(null);
-  const { offerUndo, undoNotice } = useUndoNotice(styles.notice, 'bookItemUndo');
-  const capture = useCapture({ enabled: false, targetBookId: book.id });
-  const stage = useRef<HTMLDivElement>(null);
-  const sceneRef = useRef<BookSceneHandle>(null);
-  const quick = useRef<HTMLDialogElement>(null);
-  const quickBusy = useRef(false);
+  const { books, items, attachments, collageStates, defaultBookId } = useNotes();
+  const active = useMemo(() => items.filter(item => item.bookId === book.id), [book.id, items]);
+  const stored = collageStates.find(state => state.bookId === book.id) ?? null;
+  const deskCount = items.filter(item => item.bookId === defaultBookId).length;
+  const [list, setList] = useState(false);
+  const [openedAt] = useState(Date.now);
+  const [menu, setMenu] = useState(false);
+  const [sheet, setSheet] = useState(false);
+  const [compose, setCompose] = useState(false);
+  const [editor, setEditor] = useState<{ id: string; session: number; trigger: HTMLButtonElement } | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const editorSeq = useRef(0);
+  const operation = useRef(0);
+  const operationBusy = useRef(false);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const spread = useRef<NotebookSpreadHandle>(null);
   const dropQueue = useRef(Promise.resolve());
-  const [draft, setDraft] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [quickError, setQuickError] = useState('');
-  const [size, setSize] = useState<BookSceneProps['size'] | null>(null);
-  const onError = useCallback(() => setError(true), []);
-  const openQuick = useCallback(() => {
-    const dialog = quick.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
+  const capture = useCapture({ enabled: false, targetBookId: book.id });
+  const { offerUndo, undoNotice } = useUndoNotice(styles.notice, 'bookItemUndo');
+  const onCollageError = useCallback(() => setError('콜라주 변경을 저장하지 못했어요.'), []);
+  const currentUser = () => syncEngine.getStatus().user?.id === userId;
 
+  useEffect(() => () => { operation.current++; }, []);
   useEffect(() => {
-    let alive = true;
-    const observer = new ResizeObserver(([{ contentRect }]) => {
-      const { width, height } = contentRect;
-      if (width && height) setSize({ width, height });
-    });
-    observer.observe(stage.current!);
-    void loadScene().then(component => {
-      if (alive) setScene(() => component);
-    }).catch(() => { if (alive) setFailed(true); });
-    return () => {
-      alive = false;
-      observer.disconnect();
-    };
-  }, []);
+    if (!menu) return;
+    panel.current?.querySelector<HTMLElement>('[role=menuitem]')?.focus();
+    function outside(event: PointerEvent) {
+      const target = event.target as Node;
+      if (!panel.current?.contains(target) && !menuButton.current?.contains(target)) setMenu(false);
+    }
+    window.addEventListener('pointerdown', outside);
+    return () => window.removeEventListener('pointerdown', outside);
+  }, [menu]);
 
-  async function submitQuick(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const scene = sceneRef.current;
-    if (!scene || !draft.trim() || quickBusy.current) return;
-    const dialog = quick.current;
-    quickBusy.current = true;
-    setSaving(true);
-    setQuickError('');
+  function closeMenu() {
+    setMenu(false);
+    menuButton.current?.focus();
+  }
+  function openEditor(id: string, trigger: HTMLButtonElement) {
+    setEditor({ id, session: ++editorSeq.current, trigger });
+  }
+  function closeEditor() {
+    const trigger = editor?.trigger;
+    setEditor(null);
+    requestAnimationFrame(() => (trigger?.isConnected ? trigger : toggle.current)?.focus());
+  }
+
+  function finishDeletion(undo: BookUndo | undefined, path: string) {
+    if (!undo || !currentUser() || window.location.pathname !== path) return;
+    handoffBookRemoval({
+      message: `'${book.name}' 노트를 삭제했어요`, userId,
+      undo: async () => { if (currentUser()) await undo(); },
+    });
+    router.dismissTo('/');
+  }
+
+  async function manage(action: 'pull' | 'delete') {
+    if (operationBusy.current || !currentUser()) return;
+    const request = ++operation.current;
+    const path = window.location.pathname;
+    operationBusy.current = true;
+    setBusy(true);
+    setError('');
+    setMenu(false);
     try {
-      const { item } = await notes.addQuickItem({ content: draft, files: [], bookId: book.id });
-      await (sceneRef.current ?? scene).placeItem(item);
-      if (quick.current === dialog) {
-        setDraft('');
-        dialog?.close();
+      if (action === 'pull') {
+        const result = await notes.pullDeskItemsToBook(book.id);
+        if (request !== operation.current || !currentUser()) return;
+        const { movedItemIds, movedUpdatedAt } = result;
+        if (movedItemIds.length) offerUndo(`${movedItemIds.length}개의 메모를 가져왔어요`, async () => {
+          if (currentUser()) await notes.restoreItemsToDesk(movedItemIds, book.id, movedUpdatedAt);
+        });
+      } else {
+        let undo: BookUndo | undefined;
+        await notes.deleteBook(book.id, 'move', action => { undo = action; });
+        finishDeletion(undo, path);
       }
-    } catch (cause) {
-      if (quick.current === dialog) setQuickError(cause instanceof NotesError && cause.code === 'quota'
-        ? '저장 공간이 부족해요.' : '메모를 저장하지 못했어요. 다시 시도해 주세요.');
+    } catch {
+      if (request === operation.current && currentUser()) setError(action === 'pull'
+        ? '책상 위 메모를 가져오지 못했어요.' : '노트를 삭제하지 못했어요.');
     } finally {
-      quickBusy.current = false;
-      if (quick.current === dialog) setSaving(false);
+      operationBusy.current = false;
+      if (request === operation.current) {
+        setBusy(false);
+        requestAnimationFrame(() => menuButton.current?.focus());
+      }
     }
   }
 
   function drop(event: DragEvent<HTMLElement>) {
     const files = Array.from(event.dataTransfer.files);
-    if (!files.length) return;
+    if (!files.length || compose) return;
     event.preventDefault();
-    event.stopPropagation();
-    const scene = sceneRef.current;
-    if (!scene || editor || quick.current?.open || !stage.current?.contains(event.target as Node)) return;
-    const point = scene.dropPoint({ x: event.clientX, y: event.clientY });
-    if (!point) return;
+    const point = spread.current?.dropPoint(event.clientX, event.clientY);
+    if (!point || editor || sheet) return;
+    const request = operation.current;
     dropQueue.current = dropQueue.current.then(async () => {
       const failures: string[] = [];
       let saved = 0;
       for (const file of files) {
+        if (request !== operation.current || !currentUser()) return;
         try {
           const { item, attachment } = await notes.addFileItem(file, book.id);
-          const offset = files.length === 1 ? 0 : 0.03 * (1 - 2 * (saved % 5) / 4);
-          await (sceneRef.current ?? scene).placeItem(item, { x: point.x + offset, y: point.y - offset });
+          if (request !== operation.current || !currentUser()) return;
+          spread.current?.place(item, point);
           capture.enqueueMedia(item.id, [file], [attachment]);
           saved++;
         } catch (cause) {
           failures.push(fileMessage(file, cause));
         }
       }
+      if (request !== operation.current || !currentUser()) return;
       if (failures.length) capture.notify(failures[0] + (failures.length > 1 ? ` 외 ${failures.length - 1}개` : ''));
       else if (saved > 1) capture.notify(`${saved}개를 저장했어요.`);
     });
   }
 
-  return (
-    <main id="book-collage" className={styles.root} onDrop={drop} onDragOver={event => {
-      if (event.dataTransfer.types.includes('Files')) event.preventDefault();
-    }}>
-      <div className={styles.stage} ref={stage}>
-        {!failed && Scene && size &&
-          <SceneBoundary onFailure={() => setFailed(true)}>
-            <Scene size={size} bookId={book.id} items={active} open={setEditor} openQuick={openQuick}
-              onError={onError} sceneRef={sceneRef} />
-          </SceneBoundary>}
-      </div>
-      {failed ? (
-        <section className={styles.list}>
-          <p role="status">콜라주를 불러오지 못해 목록으로 보여드려요.</p>
-          <ol>{active.sort((a, b) => b.createdAt - a.createdAt).map(item =>
-            <li key={item.id}><button data-align-group="bookRows:left,width" onClick={() => {
-              void notes.recordItemSeen([item.id], { touchBookId: book.id }).catch(onError);
-              setEditor(item.id);
-            }}>{displayTitle(item)}</button></li>)}</ol>
-        </section>
-      ) : !Scene || !size ? (
-        <section className={styles.center} role="status">
-          <div className={styles.cover + ' ' + coverClass(book.coverPreset)}>
-            <CoverFace uri={book.coverLocalUri} name={book.name} />
-          </div>
-          <p>노트를 펼치는 중…</p>
-        </section>
-      ) : !active.length && <p className={styles.empty}>첫 조각을 끼워 보세요</p>}
-      <button className={styles.back} aria-label="홈으로" data-align-group="bookControls:width,height"
-        onClick={() => router.dismissTo('/')}>←</button>
-      {!failed && <button className={styles.add} aria-label="메모 추가" disabled={!Scene || !size}
-        onClick={openQuick}
-        data-align-group="bookControls:width,height">+</button>}
-      {error && <p className={styles.notice} role="alert">콜라주 변경을 반영하지 못했어요.</p>}
-      {undoNotice}
-      <p className={styles.toast} role="status">{capture.toast}</p>
-      <dialog id="bookQuick" ref={quick} className={styles.quick} aria-labelledby="bookQuickTitle"
-        onCancel={event => {
-          event.stopPropagation();
-          if (event.target !== event.currentTarget || quickBusy.current) event.preventDefault();
-        }}>
-        <form onSubmit={submitQuick}>
-          <h2 id="bookQuickTitle">빠른 작성</h2>
-          <textarea aria-label="메모 내용" autoFocus rows={4} value={draft}
-            readOnly={saving} onChange={event => setDraft(event.target.value)} />
-          {quickError && <p role="alert">{quickError}</p>}
-          <div className={styles.quickActions}>
-            <button type="button" disabled={saving} onClick={() => quick.current?.close()}>닫기</button>
-            <button type="submit" disabled={saving || !draft.trim()}>{saving ? '저장 중…' : '저장'}</button>
-          </div>
-        </form>
-      </dialog>
-      {editor && <MemoEditor sessionId={1} itemId={editor} initialBookId={book.id}
-        books={books} items={items} attachments={attachments} onClose={() => setEditor(null)}
-        onSaved={() => offerUndo('메모를 저장했어요')}
-        onDeleted={(id, revision) => offerUndo('메모를 삭제했어요', () => notes.restoreItem(id, revision))}
-        onAttachmentsInserted={(id, files, created) => capture.enqueueMedia(id, files, created)} />}
-    </main>
-  );
+  const media = new Map<string, Set<string>>();
+  if (list) for (const attachment of attachments) {
+    const labels = media.get(attachment.itemId) ?? new Set<string>();
+    labels.add(mediaLabels[attachment.kind]);
+    media.set(attachment.itemId, labels);
+  }
+
+  return <main id="notebookView" className={styles.root} onDrop={drop} onDragOver={event => {
+    if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+  }}>
+    <header className={styles.header}>
+      <IconButton icon="back" label="노트 목록으로" size="back" group="nbHead:center-y" onClick={() => router.dismissTo('/')} />
+      <h1 data-align-group="nbHead:center-y" data-layout-ignore="G3: 긴 노트 이름 한 줄 말줄임">{book.isDefault ? '책상 위' : book.name}</h1>
+      <IconButton id="nbToggleViewBtn" ref={toggle} icon={list ? 'grid' : 'list'} group="nbHead:center-y"
+        label={list ? '콜라주로 전환' : '목록 보기로 전환'} onClick={() => { setList(!list); setMenu(false); }} />
+      <IconButton id="nbMoreBtn" ref={menuButton} icon="more" label="더 보기" group="nbHead:center-y" ariaHasPopup="menu"
+        ariaControls="nbMenu" ariaExpanded={menu} disabled={busy} onClick={() => setMenu(!menu)} />
+      {menu && <div id="nbMenu" ref={panel} className={styles.menu} role="menu" onKeyDown={event => {
+        if (event.key === 'Escape') { event.preventDefault(); closeMenu(); }
+        if (event.key === 'Tab') setMenu(false);
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role=menuitem]'));
+          const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+          buttons[(index + buttons.length + (event.key === 'ArrowDown' ? 1 : -1)) % buttons.length]?.focus();
+        }
+      }}>
+        <button type="button" role="menuitem" onClick={() => { closeMenu(); setSheet(true); }}>노트 정보·속지 변경</button>
+        {!book.isDefault && deskCount > 0 && <button type="button" role="menuitem" onClick={() => void manage('pull')}>
+          책상 위 메모 가져오기 ({deskCount})
+        </button>}
+        {!book.isDefault && <>
+          <hr role="separator" />
+          <button type="button" role="menuitem" className={styles.danger} onClick={() => void manage('delete')}>노트 삭제</button>
+        </>}
+      </div>}
+    </header>
+    <div className={styles.stage}>
+      <NotebookSpread2D ref={spread} book={book} items={active} stored={stored} hidden={list} userId={userId}
+        onOpen={openEditor} onError={onCollageError} />
+      {list && <section id="nbList" className={styles.list} aria-label="전체 순서 목록">
+        {!active.length && <p className={styles.empty}>{EMPTY_NOTEBOOK}</p>}
+        <ol>{active.map(item => {
+          const label = displayTitle(item);
+          const summary = item.content.split('\n').map(line => line.trim())
+            .filter(line => line && !line.startsWith('![[') && line !== label).join(' ');
+          const badges = new Set(media.get(item.id));
+          if (item.sourceUrl || extractLinkCards(item.content).length) badges.add('링크');
+          const group = `nbListRow-${item.id}:center-y`;
+          return <li key={item.id} data-item-id={item.id}>
+            <button type="button" className={styles.row} aria-label={`${label} 열기`} aria-haspopup="dialog"
+              onClick={event => {
+                void notes.recordItemSeen([item.id], { touchBookId: book.id }).catch(onCollageError);
+                openEditor(item.id, event.currentTarget);
+              }}>
+              <span className={styles.rowContent} data-align-group={group}>
+                <strong data-layout-ignore="G3: 목록 제목 한 줄 말줄임">{label}</strong>
+                {summary && <span data-layout-ignore="G3: 목록 요약 한 줄 말줄임">{summary}</span>}
+                {!!item.tags.length && <span data-layout-ignore="G3: 목록 태그 한 줄 말줄임">{item.tags.map(tag => `#${tag}`).join(' ')}</span>}
+              </span>
+              <span className={styles.rowMeta} data-align-group={group}>
+                {[...badges].map(badge => <span key={badge}>{badge}</span>)}
+                <time dateTime={new Date(item.createdAt).toISOString()}>{formatMemoDate(item.createdAt, openedAt)}</time>
+              </span>
+            </button>
+          </li>;
+        })}</ol>
+      </section>}
+      <div className={styles.fab}><IconButton icon="plus" id="nbQuickAddBtn" ref={addButton} label="이 노트에 메모 추가"
+        ariaHasPopup="dialog" ariaControls="nbComposeDialog" onClick={() => setCompose(true)} /></div>
+    </div>
+    {undoNotice}
+    {error && <p className={styles.alert} role="alert">{error}</p>}
+    {capture.toast && <p className={styles.alert} role="status">{capture.toast}</p>}
+    {compose && <Compose book={book} onClose={() => {
+      setCompose(false);
+      requestAnimationFrame(() => addButton.current?.focus());
+    }} onSaved={item => {
+      spread.current?.place(item);
+      offerUndo('메모를 저장했어요', async () => { if (currentUser()) await notes.deleteItem(item.id); });
+    }} />}
+    {sheet && <BookSheet open book={book} books={books} showDelete={false} onClose={() => {
+      setSheet(false);
+      requestAnimationFrame(() => menuButton.current?.focus());
+    }} />}
+    {editor && <MemoEditor sessionId={editor.session} itemId={editor.id} initialBookId={book.id}
+      books={books} items={items} attachments={attachments} onClose={closeEditor}
+      onSaved={() => offerUndo('메모를 저장했어요')}
+      onDeleted={(id, revision) => offerUndo('메모를 삭제했어요', async () => {
+        if (currentUser()) await notes.restoreItem(id, revision);
+      })}
+      onAttachmentsInserted={(id, files, created) => capture.enqueueMedia(id, files, created)} />}
+  </main>;
 }
 
 export default function BookScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { status, books } = useNotes();
+  const { user } = useSyncStatus();
   useEffect(() => { void notes.init().catch(error => console.warn('Book storage unavailable', error)); }, []);
-  const book = books.find(b => b.id === id);
-  if (status === 'ready' && book) return <OpenBook book={book} key={book.id} />;
+  const book = books.find(row => row.id === id);
+  if (status === 'ready' && book) return <OpenBook book={book} userId={user?.id} key={`${user?.id ?? ''}:${book.id}`} />;
   return <main className={styles.root}>
     <section className={styles.center}>
       {status === 'ready' || status === 'error' ? <>

@@ -18,7 +18,7 @@ import AllMemosDialog from '@/features/home/AllMemosDialog.web';
 // @ts-expect-error Expo web CSS Module import (no global *.module.css d.ts in repo)
 import rawStyles from '@/features/home/home.module.css';
 import IconButton from '@/ui/IconButton.web';
-import useUndoNotice from '@/ui/useUndoNotice.web';
+import useUndoNotice, { takeBookRemoval } from '@/ui/useUndoNotice.web';
 
 const styles = rawStyles as Record<string, string>;
 // 정리는 페이지 로드당 1회다. 홈이 다시 마운트돼도 되풀이하지 않는다(WP-2C-1).
@@ -72,6 +72,14 @@ export default function HomeScreen() {
   const newBookButton = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const { offerUndo, undoNotice, fresh, resetInteraction } = useUndoNotice();
+  const undoOffer = useRef(offerUndo);
+  useEffect(() => { undoOffer.current = offerUndo; }, [offerUndo]);
+  const userId = user?.id;
+  useEffect(() => {
+    if (!onHome) return;
+    const notice = takeBookRemoval(userId);
+    if (notice) undoOffer.current(notice.message, notice.undo);
+  }, [onHome, userId]);
   useEffect(initialize, []);
   // 30일 지난 삭제분 정리. 첫 화면을 막지 않도록 다음 이벤트 루프로 미루고, 실패는 다음 실행에서 다시 시도한다.
   useEffect(() => {

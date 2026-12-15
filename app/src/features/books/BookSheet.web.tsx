@@ -76,10 +76,11 @@ function writeMessage(error: unknown, deleting: boolean) {
     : '노트를 저장하지 못했어요. 이름과 표지를 유지했어요.';
 }
 
-export default function BookSheet({ open, book, books, onClose }: {
+export default function BookSheet({ open, book, books, onClose, showDelete = true }: {
   open: boolean;
   book: Book | null;
   books: readonly Book[];
+  showDelete?: boolean;
   onClose(result: { deletedId?: string; undo?: BookUndo }): void;
 }): JSX.Element {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -318,10 +319,10 @@ export default function BookSheet({ open, book, books, onClose }: {
           </div>
           {error && <p id="bookSheetError" role="alert" className={styles.error}>{error}</p>}
           <div className={styles.actions}>
-            <div>{book && !book.isDefault && <button id="bookDelete" type="button" disabled={pending}
+            <div>{showDelete && book && !book.isDefault && <button id="bookDelete" type="button" disabled={pending}
               data-align-group="dlgFoot:center-y" onClick={() => void write('move')}>삭제</button>}</div>
             <button id="bookSave" type="submit" data-primary-cta="true" className={styles.save}
-              disabled={pending || cropping} data-align-group={book ? 'dlgFoot:center-y' : undefined}>{book ? '저장' : '만들기'}</button>
+              disabled={pending || cropping} data-align-group={showDelete && book && !book.isDefault ? 'dlgFoot:center-y' : undefined}>{book ? '저장' : '만들기'}</button>
           </div>
       </form>
     </dialog>
