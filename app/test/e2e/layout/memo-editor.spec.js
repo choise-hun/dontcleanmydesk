@@ -1149,7 +1149,7 @@ test('E-79 ⋮ 메뉴에서 썸네일을 바꾸면 512px 이하로 저장되고 
   await expect(page.locator('[data-collage-surface]')).toHaveAttribute('aria-busy', 'false');
 });
 
-test('E-26 explicitSave dirty 상태에서 beforeunload·뒤로가기 이탈을 막는다', async ({ page }) => {
+test('E-25c explicitSave dirty 상태에서 beforeunload·뒤로가기 이탈을 막는다', async ({ page }) => {
   await start(page);
   await saveQuick(page, '이탈 가드 원본 메모');
   await quickInput(page).blur();

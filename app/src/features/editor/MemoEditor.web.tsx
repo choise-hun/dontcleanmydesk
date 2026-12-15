@@ -466,12 +466,18 @@ export default function MemoEditor({
   const activeSegmentRef = useRef(0);
   const mountedSessionRef = useRef(sessionId);
   const committedIdRef = useRef<string | null>(initialItem?.id ?? null);
-  const baseRef = useRef<EditorBase>({
+  // 렌더에서 읽는 기준값(explicitDirty)은 상태로, 비동기 경로에서 읽는 값은 ref로 둔다. 둘은 commitBase로만 함께 바꾼다.
+  const [baseSnapshot, setBaseSnapshot] = useState<EditorBase>(() => ({
     title: initialItem?.title ?? null,
     content: initialItem?.content ?? '',
     tags: initialItem ? [...initialItem.tags] : [],
     bookId: initialItem?.bookId ?? initialBookId,
-  });
+  }));
+  const baseRef = useRef<EditorBase>(baseSnapshot);
+  function commitBase(next: EditorBase) {
+    baseRef.current = next;
+    setBaseSnapshot(next);
+  }
   const draftRef = useRef<EditorDraft>(draft);
   const revisionRef = useRef(!itemId && initialContent.trim() ? 1 : 0);
   const savedRevisionRef = useRef(0);
@@ -539,12 +545,12 @@ export default function MemoEditor({
     };
     // A field first edited in flight still needs to detect conflicts against the value the user saw.
     const previous = baseRef.current;
-    baseRef.current = {
+    commitBase({
       title: patch && patch.title === undefined && titleEdited ? previous.title : saved.title,
       content: patch && patch.content === undefined && contentEdited ? previous.content : saved.content,
       tags: patch && patch.tags === undefined && tagsEdited ? previous.tags : saved.tags,
       bookId: patch && patch.bookId === undefined && bookEdited ? previous.bookId : saved.bookId,
-    };
+    });
     draftRef.current = next;
     setDraft(next);
     setSourceUrl(saved.sourceUrl);
@@ -692,7 +698,7 @@ export default function MemoEditor({
   }
 
   const explicitDirty = explicitSave && !unavailable
-    && isExplicitDraftDirty(draft, baseRef.current, tagInput);
+    && isExplicitDraftDirty(draft, baseSnapshot, tagInput);
 
   const flushRef = useRef(flush);
   useLayoutEffect(() => { flushRef.current = flush; });
@@ -924,7 +930,7 @@ export default function MemoEditor({
         }
         if (mountedSessionRef.current !== sessionId) return;
         const { item, attachments: created } = saved;
-        baseRef.current = { ...baseRef.current, content: item.content };
+        commitBase({ ...baseRef.current, content: item.content });
         draftRef.current = { ...draftRef.current, content: item.content };
         setDraft(draftRef.current);
         setSourceUrl(item.sourceUrl);
@@ -1017,6 +1023,7 @@ export default function MemoEditor({
 
   const requestCloseRef = useRef(requestClose);
   const hasExplicitDirtyRef = useRef(hasExplicitDirty);
+  const ignorePopCountRef = useRef(0);
   useLayoutEffect(() => {
     requestCloseRef.current = requestClose;
     hasExplicitDirtyRef.current = hasExplicitDirty;
@@ -1034,6 +1041,10 @@ export default function MemoEditor({
       event.returnValue = '';
     }
     function onPopState() {
+      if (ignorePopCountRef.current > 0) {
+        ignorePopCountRef.current -= 1;
+        return;
+      }
       if (!hasExplicitDirtyRef.current()) return;
       const state = readHistoryStateObject() ?? {};
       if (state[MEMO_EDITOR_HISTORY_GUARD] !== sessionId) {
@@ -1047,6 +1058,7 @@ export default function MemoEditor({
       window.removeEventListener('beforeunload', onBeforeUnload);
       window.removeEventListener('popstate', onPopState);
       if (readHistoryStateObject()?.[MEMO_EDITOR_HISTORY_GUARD] === sessionId) {
+        ignorePopCountRef.current += 1;
         window.history.back();
       }
     };
@@ -1087,7 +1099,7 @@ export default function MemoEditor({
           title: latest.title, content: latest.content, tags: latest.tags, bookId: latest.bookId,
         };
         const next: EditorDraft = { ...nextBase, title: latest.title ?? '' };
-        baseRef.current = nextBase;
+        commitBase(nextBase);
         draftRef.current = next;
         savedRevisionRef.current = targetRev;
         failedRevisionRef.current = -1;
