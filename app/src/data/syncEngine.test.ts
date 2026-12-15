@@ -131,6 +131,53 @@ describe('WP-3-3 sync engine', () => {
       11, NOW, 'owner', new AbortController().signal, { books: [], items: [], attachments: [], collageStates: [merged!] });
     expect(fx.repo.getSnapshot().collageStates.find(({ bookId }) => bookId === 'default')).toBeUndefined();
     expect((await fx.repo.collectDirty()).collageStates).toEqual([]);
+    // DEF-020 (M12): an unsent local edit made after the submitted revision wins equal-revision placement ties.
+    const baseState = await fx.repo.saveCollageState('default', {
+      placements: [placement(local.id, { x: 0.1, updatedAt: NOW + 20 })], lastCycleAt: NOW,
+    });
+    const unsentEdit = await fx.repo.saveCollageState('default', {
+      placements: [placement(local.id, { x: 0.33, updatedAt: NOW + 25 })], lastCycleAt: NOW,
+    });
+    const remoteTied = {
+      ...baseState, updatedAt: unsentEdit.updatedAt,
+      placements: [placement(local.id, { x: 0.44, updatedAt: NOW + 25 })],
+    };
+    await fx.repo.applyRemoteChanges({ ...emptyRows, books: [], items: [], attachments: [], collageStates: [remoteTied] },
+      12, NOW, 'owner', new AbortController().signal, { books: [], items: [], attachments: [], collageStates: [baseState] });
+    expect(fx.repo.getSnapshot().collageStates.find(({ bookId }) => bookId === 'default')?.placements[0].x).toBe(0.33);
+    fx.stop();
+  });
+
+  it('DEF-018 does not let local seen-only viewing overwrite a newer remote edit via LWW', async () => {
+    let clock = NOW;
+    const fx = setup();
+    const original = await fx.repo.addTextItem('원래 본문');
+    await fx.login();
+    fx.push.mockClear();
+    fx.pull.mockClear();
+
+    // Device A edited content at T+10s and pushed to server.
+    const remoteEdited = { ...original, content: '고친 본문', updatedAt: clock + 10_000 };
+    // Device B (before pulling) only viewed the item at T+20s.
+    clock += 20_000;
+    vi.setSystemTime(clock);
+    await fx.repo.recordItemSeen([original.id]);
+    expect(fx.repo.getSnapshot().items[0]).toMatchObject({
+      id: original.id, content: '원래 본문', seenCount: 1, updatedAt: original.updatedAt,
+    });
+    expect((await fx.repo.collectDirty()).items).toEqual([]);
+
+    fx.pull.mockImplementationOnce(() => json({
+      ...emptyRows, items: [remoteEdited], nextCursor: 2, hasMore: false,
+    }));
+    await fx.engine.syncNow();
+
+    // Device B must not push the stale content, must accept Device A's newer edit, and must keep its local seenCount.
+    expect(fx.push).not.toHaveBeenCalled();
+    expect(fx.repo.getSnapshot().items[0]).toMatchObject({
+      id: original.id, content: '고친 본문', updatedAt: remoteEdited.updatedAt, seenCount: 1,
+    });
+    expect(fx.repo.getSnapshot().items[0].lastSeenAt).not.toBeNull();
     fx.stop();
   });
 

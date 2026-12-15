@@ -5,7 +5,7 @@ import { collage, NOW, placement } from '@/data/notes.testSupport';
 import { getDensity, getSpread, placePieces } from '@/desk/preview/collageLayout';
 
 import { collageAlgoConfig, computeWeight, dailyBookSeed, mergeCollageState, openBookCollage, pickWeightedItems,
-  spillBookCollage, toDegrees, toRadians } from './collageAlgo';
+  placeNewItemOnTop, spillBookCollage, toDegrees, toRadians } from './collageAlgo';
 
 const day = collageAlgoConfig.dayMs;
 const size = { width: 1440, height: 900 };
@@ -115,6 +115,22 @@ describe('WP-4-1 collage algorithm', () => {
     const empty = spillBookCollage(state, sample(target), size, NOW + day);
     expect(empty).toEqual({ nextState: state, entered: [], exited: [], shook: true });
     expect(empty.nextState).toBe(state);
+    // DEF-020 (M3): spillBookCollage removes invalid/ghost placements whose items are no longer active.
+    const withGhost = collage('book', [...onTable(target), placement('ghost', { z: target + 5 })]);
+    const cleaned = spillBookCollage(withGhost, sample(target + 2), size, NOW + day, () => 0.25);
+    expect(cleaned.nextState.placements.find((p) => p.itemId === 'ghost')?.removedAt).toBe(NOW + day);
+  });
+
+  it('U-76b evicts the oldest piece when placeNewItemOnTop exceeds N and increments tombstone revision (DEF-019, DEF-020)', () => {
+    const starting = onTable(target);
+    starting[2] = { ...starting[2], touchedAt: NOW - 2 * day, updatedAt: NOW + 50 };
+    const state = collage('book', starting);
+    const next = placeNewItemOnTop(state, 'quick-new', size, target, NOW + 10);
+    expect(visible(next)).toHaveLength(target);
+    expect(next.placements.find((p) => p.itemId === 'quick-new')?.z).toBe(target + 1);
+    const evicted = next.placements.find((p) => p.itemId === starting[2].itemId);
+    expect(evicted?.removedAt).toBe(NOW + 10);
+    expect(evicted?.updatedAt).toBe(NOW + 51);
   });
 
   it('U-77 merges disjoint placements, newer tombstones and equal-revision conflicts', () => {

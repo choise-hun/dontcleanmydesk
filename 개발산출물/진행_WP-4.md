@@ -30,8 +30,8 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | WP-4-1 | 콜라주 알고리즘 순수 모듈·`CollageState` IndexedDB v3·동기화 코어 | [시니어] | 명세 §0~§2, §5 | `결과/WP-4-1_알고리즘_저장_동기화.md` | `typecheck`·`lint`·Vitest(U-70~U-81)·Node 가드레일 통과, PR | 높음 / Claude | PR #23 머지 완료 (`cf57a47`) |
 | WP-4-2 | 실제 데이터 S-03(`/book/[id]`)·물리·복원·탭/회전 제스처 | [시니어] | 명세 §3, `WP-4-1` 결과 | `결과/WP-4-2_콜라주_화면_복원.md` | U-82, E-70~E-74, 4폭 정렬·홈 번들 분리 통과, PR | 높음 / Codex | PR #24 머지 완료 (`74bc9c1`) |
-| WP-4-3 | 자연 순환·쏟아내기·빠른 작성/드롭·S-01 연결·`FR-THM-06` | [시니어]+[주니어 마무리] | 명세 §4, `WP-4-2` 결과 | `결과/WP-4-3_순환_쏟아내기_썸네일.md` | E-75~E-79, 전체 앱·E2E 회귀 통과, PR | 높음 / Claude·Gemini | 구현·로컬 검증 완료, PR 머지 대기 |
-| WP-4 관문 | 대기능 적대적 리뷰(하네스 §5) | 리뷰어(다른 회사 모델) | 위 step 결과·PR | `결과/WP-4_관문.md` | S1 0건·S2 처리·교차 모델 PASS | 높음 / Codex 또는 Gemini | 대기 |
+| WP-4-3 | 자연 순환·쏟아내기·빠른 작성/드롭·S-01 연결·`FR-THM-06` | [시니어]+[주니어 마무리] | 명세 §4, `WP-4-2` 결과 | `결과/WP-4-3_순환_쏟아내기_썸네일.md` | E-75~E-79, 전체 앱·E2E 회귀 통과, PR | 높음 / Claude·Gemini | PR #25 머지 완료 (`4a91cdc`) |
+| WP-4 관문 | 대기능 적대적 리뷰(하네스 §5) | 리뷰어(다른 회사 모델) | 위 step 결과·PR | `결과/WP-4_관문.md` | S1 0건·S2 처리·교차 모델 PASS | 높음 / Codex 또는 Gemini | 1차 불통과(DEF-018~021) 수정·변이·E2E 재검증 완료, PR 검증 중 |
 
 ## 4. 실행·검증 기록
 
@@ -61,15 +61,30 @@
 - `typecheck`·`lint`·`npm test`(Vitest 10파일 122건, Node 15건), `export:web`, 로컬 정적 서버 E2E 회귀(`home`/`book-sheet`/`capture`/`memo-editor` 124건, `collage-book` `E-70`~`E-78` 9건, `collage-preview` `W1-01`~`W1-06` 16건, `pwa` 7건, `sync-settings` 로컬 13건)를 통과했다.
 - 로컬 Chrome에서 표지 진입·빠른 작성·모서리/키보드 쏟아내기·썸네일 메뉴 취소 동작을 직접 확인했고, 4개 폭(`320/390/768/1150px`) 스크린샷을 검토했다. 기존 `README.md` 미커밋 변경은 보존·제외했다. 상세 결과와 미실행 범위는 [WP-4-3 결과](결과/WP-4-3_순환_쏟아내기_썸네일.md)에 기록했다. CI 종료 대기와 머지는 사용자 담당이다.
 
+### 4.5 WP-4 관문 1차 적대적 리뷰 (2026-12-15 / Linux / Claude)
+
+- `main == origin/main == 4a91cdc`에서 검토하고 기록만 `gate/WP-4` 브랜치에 남겼다. 루트 `AGENTS.md`·`.team_docs/`는 이 환경에 없어 WP-3 관문의 §5 형식을 따랐다.
+- typecheck·lint·Vitest 122건·Node 15건·웹 export·서버 32건을 재현했다. 가드 19곳 실제 변이에서 13건 반증, 1건 동등, 5건 생존.
+- DEF-018(S1): 노출 집계가 메모 `updatedAt`을 올려 다른 기기의 새 편집을 LWW로 덮는다. 두 저장소 시나리오로 재현했다. DEF-019(S2): 소유 필터·N 상한 가드에 단언이 없다. DEF-020·021(S3).
+- Playwright E2E·Safari·실기기는 이 환경에서 실행하지 못했다. 판정은 불통과이며 상세는 [WP-4 관문 결과](결과/WP-4_관문.md)에 기록했다.
+
+### 4.6 WP-4 관문 결함 수정 및 재검증 (2026-12-15 / Windows / Gemini)
+
+- `main == origin/main == 4a91cdc`에서 `step/WP-4-gate` 브랜치를 분기하고 1차 관문 결과를 `결과/WP-4_관문.md`에 저장한 뒤 DEF-018(S1), DEF-019(S2), DEF-020(S3), DEF-021(S3)을 모두 수정·검증했다.
+- `recordItemSeen`이 `item.updatedAt`과 `syncDirty.items`를 건드리지 않도록 분리하고 `applyRemoteChanges`에서 로컬 `seenCount`·`lastSeenAt`을 `Math.max`로 보존했다(`notes.ts`).
+- `typecheck`·`lint`·`npm test`(Vitest 125건, Node 15건), `export:web`, Playwright `collage-book.spec.js`(9건), 실제 변이 7건(`M3`, `M4`, `M7`, `M9`, `M12`, `M19a`, `M19b`) 반증 및 바이트 원복을 모두 통과했다. 상세는 [WP-4 관문 결과](결과/WP-4_관문.md) §7에 기록했다.
+
 ## 5. 겪은 문제
 
 | 날짜 | 문제 | 원인 | 처리 | DEF·H-ENV 연결 |
 | --- | --- | --- | --- | --- |
 | 2026-12-15 | 이동 메모 신규 오판 및 2개일 때 배치 실패 | 목적지 기록 누락, 가장자리·내부 조각 사이 거리 | 이동 트랜잭션에서 제외 기록, 검증 가능한 두 조각 배치 추가 | U-79, E-72 |
+| 2026-12-15 | 다른 기기에서 열람만 해도 새 본문 편집이 사라짐 | `recordItemSeen`이 메모 `updatedAt`을 올리고 동기화는 엔티티 LWW | `recordItemSeen`에서 `item.updatedAt`·`syncDirty.items` 분리, `applyRemoteChanges` 집계 `max` 보존 및 회귀 테스트 추가 | DEF-018 |
+| 2026-12-15 | 주장한 가드가 지워져도 테스트 통과 | 소유 필터·N 상한·무효 배치 정리·묘비 단조 증가·`unsent` 단언 부재 | 단위 단언 보강 후 실제 변이 5건(M3·M4·M7·M9·M12) 전부 반증 확인 | DEF-019, DEF-020 |
 
 ## 6. 다음 세션 시작 지시
 
-WP-4-3 PR을 사용자가 머지한 뒤 WP-4 관문(대기능 적대적 리뷰)을 진행한다.
+WP-4 관문 1차 결과는 불통과다. 먼저 시니어가 DEF-018·DEF-019를 수정하고, 그 뒤 Codex 또는 Gemini가 재관문을 진행한다. 아래는 1차 관문 지시로 기록을 위해 남긴다.
 
 ```text
 # 적대적 리뷰어 (Codex 또는 Claude, 권장 effort 높음) - WP-4 관문
