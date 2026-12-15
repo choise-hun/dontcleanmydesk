@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { notes, type Item } from '@/data/notes';
+import { notes, type CollageState, type Item, type Placement } from '@/data/notes';
 import { collageConfig, getSpread, type CanvasSize, type Point2D } from '@/desk/preview/collageLayout';
 import { createCollagePhysics, type InteractionPose } from '@/desk/preview/collagePhysics';
 import { collageAlgoConfig as config, openBookCollage, pageSide, toDegrees, toRadians } from './collageAlgo';
@@ -12,6 +12,48 @@ export interface BookSceneProps {
   open: (id: string) => void;
   onError: () => void;
   // WP-5: filterActive?: boolean suppresses saves; intruder?: CollagePiece | null is transient.
+}
+
+export function applyPhysicsChanges(
+  state: CollageState,
+  changes: ReadonlyMap<string, InteractionPose>,
+  touched: ReadonlySet<string>,
+  savedPlacements: readonly Placement[],
+  aspect: number,
+  now: number,
+): CollageState {
+  const savedById = new Map(savedPlacements.map(p => [p.itemId, p]));
+  return {
+    ...state,
+    placements: state.placements.map(p => {
+      const pose = changes.get(p.itemId);
+      if (!pose) return p;
+      const baseTouchedAt = Math.max(p.touchedAt, savedById.get(p.itemId)?.touchedAt ?? 0);
+      return {
+        ...p,
+        x: pose.x,
+        y: pose.y,
+        z: pose.z,
+        scale: pose.scale,
+        pageSide: pageSide(pose, aspect),
+        rotation: toDegrees(pose.rotation),
+        touchedAt: touched.has(p.itemId) ? Math.max(now, baseTouchedAt) : baseTouchedAt,
+        updatedAt: Math.max(now, p.updatedAt + 1),
+      };
+    }),
+  };
+}
+
+export function reconcileSavedPlacement(state: CollageState, saved: Placement | undefined): CollageState {
+  if (!saved || saved.removedAt !== null) return state;
+  return {
+    ...state,
+    placements: state.placements.map(p =>
+      p.itemId === saved.itemId && p.removedAt === null
+        ? { ...p, touchedAt: Math.max(p.touchedAt, saved.touchedAt), updatedAt: Math.max(p.updatedAt, saved.updatedAt) }
+        : p,
+    ),
+  };
 }
 
 export function useBookCollage({ bookId, size, items, open, onError }: BookSceneProps) {
@@ -73,13 +115,8 @@ export function useBookCollage({ bookId, size, items, open, onError }: BookScene
       if (baseline !== frame || touched.size) {
         const now = Date.now();
         const changes = new Map(frame.filter((p, i) => p !== baseline[i] || touched.has(p.id)).map(p => [p.id, p]));
-        session.state = { ...session.state, placements: session.state.placements.map(p => {
-          const pose = changes.get(p.itemId);
-          if (!pose) return p;
-          return { ...p, x: pose.x, y: pose.y, z: pose.z, scale: pose.scale,
-            pageSide: pageSide(pose, spread.height / spread.width), rotation: toDegrees(pose.rotation),
-            touchedAt: touched.has(p.itemId) ? now : p.touchedAt, updatedAt: Math.max(now, p.updatedAt + 1) };
-        }) };
+        const savedPlacements = notes.getSnapshot().collageStates.find(s => s.bookId === bookId)?.placements ?? [];
+        session.state = applyPhysicsChanges(session.state, changes, touched, savedPlacements, spread.height / spread.width, now);
         baseline = frame;
         touched.clear();
         session.dirty = true;
@@ -134,7 +171,11 @@ export function useBookCollage({ bookId, size, items, open, onError }: BookScene
       } else if (e.timeStamp - time < config.tapMaxDurationMs) {
         flush();
         session.counted.add(item);
-        void notes.recordItemSeen([item], { touchBookId: bookId }).catch(() => {
+        void notes.recordItemSeen([item], { touchBookId: bookId }).then(() => {
+          const saved = notes.getSnapshot().collageStates.find(s => s.bookId === bookId)
+            ?.placements.find(p => p.itemId === item && p.removedAt === null);
+          session.state = reconcileSavedPlacement(session.state, saved);
+        }, () => {
           session.counted.delete(item);
           onError();
         });
