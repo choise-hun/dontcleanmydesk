@@ -258,13 +258,16 @@ function tuckMoves(states: CollageState[], bookId: string, moved: Item[], now: n
     placements: [...state.placements, ...markers] }] : [];
 }
 
-function removePlacement(states: CollageState[], bookId: string, itemId: string, now: number): CollageState[] {
+function removePlacements(states: CollageState[], bookId: string, items: readonly Pick<Item, 'id'>[], now: number): CollageState[] {
   const state = states.find((row) => row.bookId === bookId && active(row));
-  const current = state?.placements.find((p) => p.itemId === itemId && p.removedAt === null);
-  if (!state || !current) return [];
-  const updatedAt = Math.max(now, state.updatedAt + 1, current.updatedAt + 1);
+  if (!state || !items.length) return [];
+  const ids = new Set(items.map(item => item.id));
+  const removed = state.placements.filter(p => p.removedAt === null && ids.has(p.itemId));
+  if (!removed.length) return [];
+  const updatedAt = removed.reduce((at, p) => Math.max(at, p.updatedAt + 1), Math.max(now, state.updatedAt + 1));
+  const removedIds = new Set(removed.map(p => p.itemId));
   return [{ ...state, updatedAt, placements: state.placements.map((p) =>
-    p === current ? { ...p, removedAt: now, updatedAt } : p) }];
+    removedIds.has(p.itemId) ? { ...p, removedAt: now, updatedAt } : p) }];
 }
 
 function isCurrent(meta: TxGot['meta'], userId: string, signal: SyncGuard) {
@@ -307,6 +310,8 @@ export interface NotesRepo {
   createBook(input: BookInput): Promise<Book>;
   updateBook(id: string, input: BookInput): Promise<Book>;
   deleteBook(id: string, mode: BookDeleteMode, offerUndo?: (undo: BookUndo) => void): Promise<{ moved: number; deleted: number }>;
+  pullDeskItemsToBook(targetBookId: string): Promise<PullDeskResult>;
+  restoreItemsToDesk(movedItemIds: readonly string[], fromBookId: string, movedUpdatedAt?: ReadonlyMap<string, number>): Promise<void>;
   /** 메모와 소유 첨부를 소프트 삭제한다. revision은 이번 삭제의 deletedAt이며 restoreItem에 그대로 넘긴다. */
   deleteItem(id: string): Promise<{ item: Item; revision: number }>;
   restoreItem(id: string, revision: number): Promise<Item>;
@@ -333,6 +338,12 @@ export interface NotesRepo {
   dismissStorageNotice(): Promise<void>;
   exportAllData(): Promise<NoteRows & { files: StoredFile[] }>;
   readFile(localUri: string): Promise<Blob | null>;
+}
+
+export interface PullDeskResult {
+  movedItemIds: string[];
+  previousUpdatedAt: ReadonlyMap<string, number>;
+  movedUpdatedAt: ReadonlyMap<string, number>;
 }
 
 export function uuidv7(now: number, random: (bytes: Uint8Array<ArrayBuffer>) => void): string {
@@ -1323,7 +1334,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         const updated = resetThumb ? resetAutoThumbnail(merged) : merged;
         const attachmentWrites = [...removedRows, ...restoredRows, ...created];
         const collageStates = finalBookId !== current.bookId ? [
-          ...removePlacement(got.collageStates, current.bookId, id, now),
+          ...removePlacements(got.collageStates, current.bookId, [current], now),
           ...tuckMoves(got.collageStates, finalBookId, [updated], now),
         ] : [];
         return {
@@ -1607,7 +1618,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
           // 소유한 활성 첨부만 같은 시각으로 지운다. blob은 30일 정리가 맡는다(복구 보호).
           const owned = got.attachments.filter((at) => active(at) && at.itemId === id)
             .map((at) => ({ ...at, deletedAt: now, updatedAt: now }));
-          const collageStates = removePlacement(got.collageStates, row.bookId, id, now);
+          const collageStates = removePlacements(got.collageStates, row.bookId, [row], now);
           return { write: { items: [gone], attachments: owned, collageStates }, result: gone };
         });
       await refreshSnapshot();
@@ -1653,6 +1664,55 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
           }
           return { write: { deleteRows: rows, deleteFiles: files, meta: { syncDirty: dirty } }, result: counts };
         });
+    },
+    async pullDeskItemsToBook(targetBookId) {
+      await init();
+      const now = deps.now();
+      const { moved, previousUpdatedAt } = await transactLocal(['books', 'items', 'collageStates'], {
+        books: 'all', items: 'all', collageStates: 'all', meta: ['defaultBookId'],
+      }, ({ books, items, collageStates, meta }) => {
+        const desk = books.find(book => active(book) && book.isDefault && book.id === meta.defaultBookId);
+        const target = books.find(book => active(book) && !book.isDefault && book.id === targetBookId);
+        if (!desk || !target) throw new NotesError('book_unavailable');
+        const sources = items.filter(item => active(item) && item.bookId === desk.id);
+        const moved = sources.map(item => ({ ...item, bookId: target.id, updatedAt: Math.max(now, item.updatedAt + 1) }));
+        return {
+          write: { items: moved, collageStates: [
+            ...removePlacements(collageStates, desk.id, moved, now),
+            ...tuckMoves(collageStates, target.id, moved, now),
+          ] },
+          result: { moved, previousUpdatedAt: new Map(sources.map(item => [item.id, item.updatedAt])) },
+        };
+      });
+      if (moved.length) await refreshSnapshot();
+      return {
+        movedItemIds: moved.map(item => item.id),
+        previousUpdatedAt,
+        movedUpdatedAt: new Map(moved.map(item => [item.id, item.updatedAt])),
+      };
+    },
+    async restoreItemsToDesk(movedItemIds, fromBookId, movedUpdatedAt) {
+      if (!movedItemIds.length) return;
+      await init();
+      const now = deps.now();
+      await transactLocal(['books', 'items', 'collageStates'], {
+        books: 'all', items: [...new Set(movedItemIds)], collageStates: 'all', meta: ['defaultBookId'],
+      }, ({ books, items, collageStates, meta }) => {
+        const desk = books.find(book => active(book) && book.isDefault && book.id === meta.defaultBookId);
+        const source = books.find(book => active(book) && !book.isDefault && book.id === fromBookId);
+        if (!desk || !source) throw new NotesError('book_unavailable');
+        const restored = items.filter(item => active(item) && item.bookId === source.id
+          && (!movedUpdatedAt || movedUpdatedAt.get(item.id) === item.updatedAt))
+          .map(item => ({ ...item, bookId: desk.id, updatedAt: Math.max(now, item.updatedAt + 1) }));
+        return {
+          write: { items: restored, collageStates: [
+            ...removePlacements(collageStates, source.id, restored, now),
+            ...tuckMoves(collageStates, desk.id, restored, now),
+          ] },
+          result: null,
+        };
+      });
+      await refreshSnapshot();
     },
     async deleteBook(id, mode, offerUndo) {
       await init();

@@ -8,6 +8,24 @@ const styles = rawStyles as Record<string, string>;
 const UNDO_MS = 5000;
 const UNDO_FAIL_MS = 2000;
 
+interface BookRemovalNotice {
+  message: string;
+  userId: string | undefined;
+  undo: () => Promise<unknown>;
+}
+
+let bookRemovalNotice: BookRemovalNotice | null = null;
+
+export function handoffBookRemoval(notice: BookRemovalNotice) {
+  bookRemovalNotice = notice;
+}
+
+export function takeBookRemoval(userId: string | undefined) {
+  const notice = bookRemovalNotice;
+  bookRemovalNotice = null;
+  return notice?.userId === userId ? notice : null;
+}
+
 interface UndoState {
   key: number;
   run?: () => Promise<unknown>;

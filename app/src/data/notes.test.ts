@@ -1611,3 +1611,47 @@ describe('WP-5R-1', () => {
     await expect(restore()).rejects.toMatchObject({ code: 'book_unavailable' });
   });
 });
+
+describe('WP-5R-3', () => {
+  it('U-5R-01 pullDeskItemsToBook은 책상 위 활성 메모만 원자 이동하고 restoreItemsToDesk는 이후 변경된 메모를 덮지 않고 복귀한다', async () => {
+    const desk = book('desk', { isDefault: true });
+    const target = book('target', { isDefault: false });
+    const other = book('other', { isDefault: false });
+    const gone = book('gone', { isDefault: false, deletedAt: NOW - 10 });
+    const d1 = memo('d1', 'desk', { updatedAt: NOW - 3 });
+    const d2 = memo('d2', 'desk', { updatedAt: NOW - 2 });
+    const dDeleted = memo('d-del', 'desk', { updatedAt: NOW - 1, deletedAt: NOW - 1 });
+    const otherItem = memo('o1', 'other', { updatedAt: NOW - 4 });
+    let tick = NOW;
+    const fx = memoryDb({
+      books: [desk, target, other, gone],
+      meta: { defaultBookId: desk.id },
+      items: [d1, d2, dDeleted, otherItem],
+    });
+    const repo = createNotesRepo(fx.adapter, { ...deps, now: () => ++tick });
+    await repo.init();
+
+    await expect(repo.pullDeskItemsToBook(desk.id)).rejects.toMatchObject({ code: 'book_unavailable' });
+    await expect(repo.pullDeskItemsToBook(gone.id)).rejects.toMatchObject({ code: 'book_unavailable' });
+    await expect(repo.pullDeskItemsToBook('missing')).rejects.toMatchObject({ code: 'book_unavailable' });
+
+    fx.transact.mockClear();
+    const pulled = await repo.pullDeskItemsToBook(target.id);
+    expect(fx.transact).toHaveBeenCalledOnce();
+    expect(pulled.movedItemIds.sort()).toEqual(['d1', 'd2']);
+    expect(pulled.previousUpdatedAt.get('d1')).toBe(NOW - 3);
+    expect(pulled.previousUpdatedAt.get('d2')).toBe(NOW - 2);
+    expect(fx.read().items.find(row => row.id === 'd1')?.bookId).toBe(target.id);
+    expect(fx.read().items.find(row => row.id === 'd2')?.bookId).toBe(target.id);
+    expect(fx.read().items.find(row => row.id === 'd-del')).toEqual(dDeleted);
+    expect(fx.read().items.find(row => row.id === 'o1')).toEqual(otherItem);
+
+    // 이동 뒤 d2만 편집되어 updatedAt이 바뀌면 되돌리기 시 d1만 책상 위로 복귀하고 d2는 유지된다.
+    await repo.updateEditorItem('d2', { base: { content: 'd2' }, patch: { content: 'd2 수정' } });
+    await repo.restoreItemsToDesk(pulled.movedItemIds, target.id, pulled.movedUpdatedAt);
+    expect(fx.read().items.find(row => row.id === 'd1')?.bookId).toBe(desk.id);
+    expect(fx.read().items.find(row => row.id === 'd2')).toMatchObject({ bookId: target.id, content: 'd2 수정' });
+    expect(fx.read().items.find(row => row.id === 'd-del')).toEqual(dDeleted);
+    expect(fx.read().items.find(row => row.id === 'o1')).toEqual(otherItem);
+  });
+});

@@ -3,6 +3,10 @@ import type { CollageState, Item, Placement } from '@/data/notes';
 import { collageConfig, getDensity, getSpread, placePieces, type CanvasSize, type Point2D } from '@/desk/preview/collageLayout';
 
 export const collageAlgoConfig = {
+  notebookRotationDeg: 6,
+  notebookColumns: [-0.32, 0, 0.32],
+  notebookRows: [-0.32, -0.11, 0.11, 0.32],
+  notebookJitter: 0.055,
   dayMs: 86_400_000,
   recencyWeight: 2,
   recencyHalfLifeDays: 7,
@@ -129,6 +133,21 @@ function newItemPoint(spread: ReturnType<typeof getSpread>, rng: Rng): Point2D {
   };
 }
 
+export function notebookPoint(occupied: readonly Point2D[], size: CanvasSize, rng: Rng): Point2D {
+  const spread = getSpread(size);
+  const aspect = spread.height / spread.width;
+  const { notebookColumns, notebookRows, notebookJitter } = collageAlgoConfig;
+  const candidates = notebookRows.flatMap(row => notebookColumns.map(column => ({
+    x: column + range(rng, -notebookJitter, notebookJitter),
+    y: (row + range(rng, -notebookJitter, notebookJitter)) * aspect,
+  })));
+  const scored = candidates.map(point => ({
+    point,
+    score: Math.min(1, ...occupied.map(other => Math.hypot(point.x - other.x, (point.y - other.y) / aspect))) + rng() * notebookJitter,
+  }));
+  return scored.reduce((best, candidate) => candidate.score > best.score ? candidate : best).point;
+}
+
 export function placeNewItemOnTop(
   state: CollageState, itemId: string, size: CanvasSize, target: number, now: number,
   rng = seededRng(dailyBookSeed(state.bookId, now)), point?: Point2D,
@@ -161,10 +180,12 @@ function sink(p: Placement, aspectY: number, lastCycleAt: number, now: number): 
 export function openBookCollage(
   bookId: string, items: readonly CollageItem[], state: CollageState | null, size: CanvasSize, now: number,
   rng = seededRng(dailyBookSeed(bookId, now)),
+  targetOverride?: number,
 ): CollageState {
   if (state?.deletedAt != null) return state;
   const matching = activeItems(bookId, items);
-  const { target, visible } = getDensity(size, matching.length);
+  const target = targetOverride ?? getDensity(size, matching.length).target;
+  const visible = Math.min(target, matching.length);
   const spread = getSpread(size);
   const aspectY = spread.height / spread.width;
   const ids = new Set(matching.map((item) => item.id));
@@ -174,10 +195,17 @@ export function openBookCollage(
   if (!placements.some((p) => p.removedAt === null)) {
     const picked = orderLayerZ(pickWeightedItems(matching, visible, now, rng), now, rng);
     const pieces = picked.map(({ id, type }) => ({ id, type, title: '', caption: '', seed: hashString(id) }));
-    const entered = placePieces(size, pieces, dailyBookSeed(bookId, now)).map(({ id, x, y, rotation, z, scale }): Placement => ({
-      itemId: id, x, y, rotation: toDegrees(rotation), pageSide: pageSide({ x, y }, aspectY), z, scale,
-      placedAt: now, touchedAt: now, updatedAt: now, removedAt: null,
-    }));
+    const entered: Placement[] = [];
+    if (targetOverride !== undefined) {
+      for (const { id } of pieces) entered.push(createPlacement(id, notebookPoint(entered, size, rng), aspectY, entered.length + 1, now, rng));
+    } else {
+      for (const { id, x, y, rotation, z, scale } of placePieces(size, pieces, dailyBookSeed(bookId, now))) {
+        entered.push({
+          itemId: id, x, y, rotation: toDegrees(rotation), pageSide: pageSide({ x, y }, aspectY), z, scale,
+          placedAt: now, touchedAt: now, updatedAt: now, removedAt: null,
+        });
+      }
+    }
     if (!state || entered.length || invalid.length) {
       return {
         bookId, placements: updatePlacements(placements, entered, [], now),
@@ -227,6 +255,7 @@ export function openBookCollage(
 export function spillBookCollage(
   state: CollageState, items: readonly CollageItem[], size: CanvasSize, now: number,
   rng = seededRng(dailyBookSeed(state.bookId, now)),
+  targetOverride?: number,
 ) {
   const matching = activeItems(state.bookId, items);
   const ids = new Set(matching.map((item) => item.id));
@@ -234,16 +263,22 @@ export function spillBookCollage(
   const visibleIds = new Set(visible.map((p) => p.itemId));
   const tucked = matching.filter((item) => !visibleIds.has(item.id));
   if (!tucked.length || state.deletedAt !== null) return { nextState: state, entered: [], exited: [], shook: true };
-  const { target } = getDensity(size, matching.length);
+  const target = targetOverride ?? getDensity(size, matching.length).target;
   const count = tucked.length >= 2 && rng() >= 0.5 ? 2 : 1;
   const spread = getSpread(size);
   const aspectY = spread.height / spread.width;
   const top = nextZ(visible);
-  const entered = pickWeightedItems(tucked, Math.min(count, target), now, rng).map((item, index) => createPlacement(item.id, {
-    x: range(rng, collageAlgoConfig.spillMinX, collageAlgoConfig.spillMaxX) * (spread.pages === 1 || rng() >= 0.5 ? 1 : -1),
-    y: range(rng, -collageAlgoConfig.spillFoldSpan, collageAlgoConfig.spillFoldSpan) * aspectY,
-  }, aspectY, top + index, now, rng));
-  const exited = visible.sort(oldestFirst).slice(0, Math.max(0, visible.length + entered.length - target));
+  const chosen = pickWeightedItems(tucked, Math.min(count, target), now, rng);
+  const exited = visible.sort(oldestFirst).slice(0, Math.max(0, visible.length + chosen.length - target));
+  const occupied = visible.slice(exited.length);
+  const entered: Placement[] = [];
+  for (const item of chosen) {
+    const point = targetOverride !== undefined ? notebookPoint([...occupied, ...entered], size, rng) : {
+      x: range(rng, collageAlgoConfig.spillMinX, collageAlgoConfig.spillMaxX) * (spread.pages === 1 || rng() >= 0.5 ? 1 : -1),
+      y: range(rng, -collageAlgoConfig.spillFoldSpan, collageAlgoConfig.spillFoldSpan) * aspectY,
+    };
+    entered.push(createPlacement(item.id, point, aspectY, top + entered.length, now, rng));
+  }
   const invalid = state.placements.filter((p) => p.removedAt === null && !ids.has(p.itemId));
   const placements = updatePlacements(state.placements, entered, [...exited, ...invalid], now);
   const byItem = new Map(placements.map((p) => [p.itemId, p]));
@@ -253,6 +288,22 @@ export function spillBookCollage(
     exited: exited.map((p) => byItem.get(p.itemId) ?? p),
     shook: false,
   };
+}
+
+export function rearrangeBookCollage(
+  state: CollageState, items: readonly CollageItem[], size: CanvasSize, now: number, rng: Rng,
+): CollageState {
+  const ids = new Set(activeItems(state.bookId, items).map(item => item.id));
+  const visible = state.placements.filter(p => p.removedAt === null && ids.has(p.itemId));
+  const spread = getSpread(size);
+  const aspect = spread.height / spread.width;
+  const moved: Placement[] = [];
+  for (const placement of visible) {
+    const point = notebookPoint([...moved, placement], size, rng);
+    moved.push({ ...placement, ...point, pageSide: pageSide(point, aspect),
+      rotation: range(rng, -collageConfig.maxRotationDeg, collageConfig.maxRotationDeg), touchedAt: now, updatedAt: now });
+  }
+  return { ...state, placements: updatePlacements(state.placements, moved, [], now), updatedAt: Math.max(state.updatedAt, now) };
 }
 
 export function mergeCollageState(local: CollageState, remote: CollageState, localDirty = false): CollageState {

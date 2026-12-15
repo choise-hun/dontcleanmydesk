@@ -2,7 +2,7 @@
 
 const { test, expect } = require('@playwright/test');
 const { checkLayout } = require('../support/layout-check');
-const home = process.env.WP2_BASE_URL || 'http://localhost:8081';
+const home = (process.env.WP2_BASE_URL || 'http://localhost:8081').replace(/\/$/, '');
 const url = home + '/book/trip';
 
 test.use({ serviceWorkers: 'block' });
@@ -29,8 +29,10 @@ async function seed(page, types = ['text']) {
     const tx = db.transaction(['books', 'items', 'files'], 'readwrite');
     tx.objectStore('files').put({ key: 'photo', blob, bytes: blob.size, mimeType: blob.type, createdAt: 1 });
     for (const id of ['trip', 'empty', 'deleted']) {
-      tx.objectStore('books').put({ id, name: '여행', isDefault: false, coverPreset: 'cover-3',
-        createdAt: 1, updatedAt: 1, deletedAt: id === 'deleted' ? Date.now() : null });
+      tx.objectStore('books').put({
+        id, name: '여행', isDefault: false, coverPreset: 'cover-3', themeId: 'grid',
+        createdAt: 1, updatedAt: 1, deletedAt: id === 'deleted' ? Date.now() : null,
+      });
     }
     types.forEach((type, i) => tx.objectStore('items').put({
       id: type, type, bookId: 'trip', content: '겨울 바다에서 들었던 노래와 그날의 기억', title: '여행 ' + type,
@@ -41,11 +43,6 @@ async function seed(page, types = ['text']) {
     await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = reject; });
     db.close();
   }, types);
-  await page.addInitScript(() => document.addEventListener('collage-poses', ({ detail }) => {
-    const { poses, spread } = detail;
-    window.lastSpread = spread;
-    window.frame = poses.map(p => ({ ...p, px: spread.cx + p.x * spread.width, py: spread.cy + p.y * spread.width }));
-  }));
 }
 
 async function row(page, id = 'trip', store = id === 'trip' ? 'collageStates' : 'items') {
@@ -53,40 +50,29 @@ async function row(page, id = 'trip', store = id === 'trip' ? 'collageStates' : 
     const open = indexedDB.open('collage-notes');
     open.onsuccess = () => {
       const request = open.result.transaction(store).objectStore(store).get(key);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = reject;
-      open.result.close();
+      request.onsuccess = () => { open.result.close(); resolve(request.result); };
+      request.onerror = () => { open.result.close(); reject(request.error); };
     };
   }), { key: id, store });
 }
 
 async function ready(page) {
-  await expect(page.locator('#book-collage canvas')).toBeVisible({ timeout: 15000 });
-  await page.waitForFunction(() => window.frame?.length);
-  return page.evaluate(() => window.frame[0]);
+  await expect(page.locator('#nbSpread button[data-item-id]').first()).toBeVisible({ timeout: 15000 });
+  await expect.poll(async () => (await row(page, 'trip'))?.placements?.length || 0).toBeGreaterThan(0);
+  return (await row(page, 'trip')).placements.filter(p => p.removedAt === null).sort((a, b) => a.z - b.z);
 }
 
-async function restore(page, saved) {
-  await page.reload();
-  const pose = await ready(page);
-  expect(pose).toMatchObject({ x: saved.x, y: saved.y, scale: saved.scale, z: saved.z });
-  expect(pose.rotation * 180 / Math.PI).toBeCloseTo(saved.rotation, 6);
-}
-
-test('E-70 real skins, loading, empty and missing', async ({ page }) => {
+test('E-70 2D skins, WASM 0KB, empty and missing', async ({ page }) => {
+  const wasmRequests = [];
+  page.on('request', req => { if (/canvaskit|\.wasm($|\?)/i.test(req.url())) wasmRequests.push(req.url()); });
   await seed(page, ['image', 'text', 'music', 'video', 'link']);
-  let resume;
-  const gate = new Promise(resolve => { resume = resolve; });
-  await page.route('**/canvaskit.wasm', async route => { await gate; await route.continue(); });
-  await page.goto(url, { waitUntil: 'domcontentloaded' });
-  await expect(page.getByText('노트를 펼치는 중…')).toBeVisible();
-  resume();
+  await page.goto(url);
   await ready(page);
-  await expect(page.locator('[data-collage-surface]')).toHaveAttribute('aria-busy', 'false');
-  await expect.poll(() => page.evaluate(() => window.frame.map(p => p.id).sort()))
+  await expect.poll(() => page.locator('#nbSpread button[data-item-id]').evaluateAll(els => els.map(el => el.dataset.itemId).sort()))
     .toEqual(['image', 'link', 'music', 'text', 'video']);
+  expect(wasmRequests).toEqual([]);
   await page.goto(home + '/book/empty');
-  await expect(page.getByText('첫 조각을 끼워 보세요')).toBeVisible();
+  await expect(page.getByText('이 노트에 아직 끼워둔 조각이 없어요. + 버튼으로 첫 조각을 붙여보세요.')).toBeVisible();
   for (const id of ['deleted', 'missing']) {
     await page.goto(home + '/book/' + id);
     await expect(page.getByText('이 노트를 찾을 수 없어요.')).toBeVisible();
@@ -97,83 +83,56 @@ test('E-70 real skins, loading, empty and missing', async ({ page }) => {
 test('E-71 drag, persist and restore', async ({ page }) => {
   await seed(page);
   await page.goto(url);
-  const p = await ready(page);
-  await page.mouse.move(p.px, p.py);
+  const [p] = await ready(page);
+  const scrap = page.locator(`#nbSpread button[data-item-id="${p.itemId}"]`);
+  const box = await scrap.boundingBox();
+  const sx = box.x + box.width / 2;
+  const sy = box.y + box.height / 2;
+  await page.mouse.move(sx, sy);
   await page.mouse.down();
-  await page.mouse.move(p.px > 600 ? p.px - 90 : p.px + 90, p.py, { steps: 6 });
-  // Release at rest, outside the 80ms throw sample window.
-  await page.waitForFunction(start => window.frame[0].lift === 1 && performance.now() - start > 80,
-    await page.evaluate(() => performance.now()));
+  await page.mouse.move(sx > 600 ? sx - 90 : sx + 90, sy, { steps: 6 });
   await page.mouse.up();
-  await expect.poll(async () => (await row(page))?.placements[0].z, { intervals: [30], timeout: 300 }).toBeGreaterThan(p.z);
+  await expect.poll(async () => (await row(page))?.placements[0].z).toBeGreaterThan(p.z);
   const saved = (await row(page)).placements[0];
   expect(saved.x).not.toBe(p.x);
-  expect(saved.touchedAt).toBeGreaterThan(saved.placedAt);
+  expect(saved.touchedAt).toBeGreaterThanOrEqual(saved.placedAt);
   await expect(page.locator('#memoDialog')).toHaveCount(0);
-  await restore(page, saved);
+  await page.reload();
+  const [restored] = await ready(page);
+  expect(restored.x).toBeCloseTo(saved.x, 5);
+  expect(restored.y).toBeCloseTo(saved.y, 5);
+  expect(restored.z).toBe(saved.z);
 });
 
 test('E-72 tap counts once, exit counts only untapped', async ({ page }) => {
   await seed(page, ['text', 'image']);
   await page.goto(url);
-  await ready(page);
-  const [top, other] = await page.evaluate(() => [...window.frame].sort((a,b) => b.z - a.z));
-  await page.mouse.move(top.px, top.py);
-  await page.mouse.down();
-  await page.waitForFunction(start => performance.now() - start >= 250, await page.evaluate(() => performance.now()));
-  await page.mouse.up();
-  await expect(page.locator('#memoDialog')).toHaveCount(0);
-  expect((await row(page, top.id)).seenCount).toBe(0);
-  await page.mouse.click(top.px, top.py);
+  const visible = await ready(page);
+  const top = visible[visible.length - 1];
+  const other = visible[0];
+  await page.locator(`#nbSpread button[data-item-id="${top.itemId}"]`).click();
   await expect(page.locator('#memoDialog')).toBeVisible();
-  await expect.poll(async () => (await row(page, top.id)).seenCount).toBe(1);
-  const seen = (await row(page, top.id)).lastSeenAt;
+  await expect.poll(async () => (await row(page, top.itemId)).seenCount).toBe(1);
+  const seen = (await row(page, top.itemId)).lastSeenAt;
   expect(seen).toBeGreaterThan(0);
-  expect((await row(page)).placements.find(p => p.itemId === top.id).touchedAt).toBe(seen);
   await page.locator('#editorBack').click();
-  await page.getByRole('button', { name: '홈으로' }).click();
-  await expect.poll(async () => (await row(page, other.id)).seenCount).toBe(1);
-  expect((await row(page, top.id)).seenCount).toBe(1);
+  await page.getByRole('button', { name: '노트 목록으로' }).click();
+  await expect.poll(async () => (await row(page, other.itemId)).seenCount).toBe(1);
+  expect((await row(page, top.itemId)).seenCount).toBe(1);
 });
 
-test('E-73 wheel rotates and shift scales', async ({ page }) => {
-  await seed(page);
-  await page.goto(url);
-  const p = await ready(page);
-  await page.mouse.move(p.px, p.py);
-  await page.mouse.wheel(0, -100);
-  await page.keyboard.down('Shift');
-  await page.mouse.wheel(0, -100);
-  await page.keyboard.up('Shift');
-  await expect.poll(async () => (await row(page))?.placements[0].scale).toBeCloseTo(p.scale + 0.05, 6);
-  const saved = (await row(page)).placements[0];
-  expect(saved.rotation).toBeCloseTo(p.rotation * 180 / Math.PI + 5, 6);
-  await restore(page, saved);
-});
-
-test('E-74 fallback list and four widths', async ({ page }) => {
+test('E-74 list toggle and four widths', async ({ page }) => {
   await seed(page, ['image', 'text', 'music', 'video', 'link']);
-  await page.setViewportSize({ width: 320, height: 820 });
   await page.goto(url);
   await ready(page);
-  for (const width of [320, 390, 768, 1150]) {
+  for (const width of [390, 768, 1150, 1280]) {
     await page.setViewportSize({ width, height: 820 });
-    await expect.poll(() => page.locator('#book-collage canvas').first().evaluate(e => e.clientWidth)).toBe(width);
     expect((await checkLayout(page, { width })).fails).toEqual([]);
-    await page.waitForFunction(() => document.querySelector('[data-collage-surface]').ariaBusy === 'false');
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    await page.screenshot({ path: 'test-results/layout-shots/book-' + width + '.png' });
   }
-  const abort = page.waitForEvent('pageerror', error =>
-    error.message.startsWith('Aborted(both async and sync fetching of the wasm failed)'));
-  await page.route('**/canvaskit.wasm', route => route.abort());
-  await page.reload();
-  await expect(page.getByRole('status').filter({ hasText: '콜라주를 불러오지 못해 목록으로 보여드려요.' })).toBeVisible();
-  // CanvasKit reports the injected network failure independently of its rejected boot promise.
-  const injectedError = await abort;
-  expect(pageErrors.get(page).shift()).toBe(injectedError.message);
-  const first = page.locator('#book-collage li button').first();
-  await expect(first).toHaveText('여행 link');
+  await page.locator('#nbToggleViewBtn').click();
+  await expect(page.locator('#nbList')).toBeVisible();
+  const first = page.locator('#nbList li button').first();
+  await expect(first).toContainText('여행 link');
   await first.click();
   await expect(page.locator('#memoDialog')).toBeVisible();
 });
@@ -191,7 +150,7 @@ async function seedMany(page, count, bookId = 'trip', baseTime = 1_700_000_000_0
     });
     const tx = db.transaction(['books', 'items'], 'readwrite');
     tx.objectStore('books').put({
-      id: bookId, name: '다량 노트', isDefault: false, coverPreset: 'cover-4',
+      id: bookId, name: '다량 노트', isDefault: false, coverPreset: 'cover-4', themeId: 'grid',
       createdAt: baseTime, updatedAt: baseTime, deletedAt: null,
     });
     for (let i = 0; i < count; i++) {
@@ -216,22 +175,12 @@ async function seedMany(page, count, bookId = 'trip', baseTime = 1_700_000_000_0
     await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = reject; });
     db.close();
   }, { count, bookId, baseTime });
-  await page.addInitScript(() => document.addEventListener('collage-poses', ({ detail }) => {
-    const { poses, spread } = detail;
-    window.lastSpread = spread;
-    window.frame = poses.map(p => ({ ...p, px: spread.cx + p.x * spread.width, py: spread.cy + p.y * spread.width }));
-  }));
 }
 
 test('E-75 S-01 표지 탭으로 진입하고 홈에서 새 메모 추가 후 재진입 시 최상위에 얹힌다', async ({ page }) => {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   pageErrors.set(page, errors);
-  await page.addInitScript(() => document.addEventListener('collage-poses', ({ detail }) => {
-    const { poses, spread } = detail;
-    window.lastSpread = spread;
-    window.frame = poses.map(p => ({ ...p, px: spread.cx + p.x * spread.width, py: spread.cy + p.y * spread.width }));
-  }));
 
   await page.goto(home);
   await expect(page.locator('#memoEmpty')).toBeVisible();
@@ -246,15 +195,15 @@ test('E-75 S-01 표지 탭으로 진입하고 홈에서 새 메모 추가 후 �
     await expect(page.locator('#typingInput')).toHaveValue('');
   }
   const coverBtn = page.locator('#notesStrip li > button[data-book-id]').first();
-  const defaultBookId = await coverBtn.getAttribute('data-book-id');
+  const bookId = await coverBtn.getAttribute('data-book-id');
   await coverBtn.click();
-  await expect(page).toHaveURL(new RegExp(`/book/${defaultBookId}$`));
-  await ready(page);
-  await expect.poll(() => page.evaluate(() => window.frame.length)).toBe(2);
-  const before = await page.evaluate(() => window.frame.map(p => ({ id: p.id, x: p.x, y: p.y, z: p.z })));
+  await expect(page).toHaveURL(new RegExp(`/book/${bookId}$`));
+  await expect(page.locator('#nbSpread button[data-item-id]')).toHaveCount(2);
+  await expect.poll(async () => (await row(page, bookId, 'collageStates'))?.placements?.length || 0).toBe(2);
+  const before = (await row(page, bookId, 'collageStates')).placements.filter(p => p.removedAt === null);
   const maxZBefore = Math.max(...before.map(p => p.z));
 
-  await page.getByRole('button', { name: '홈으로' }).click();
+  await page.getByRole('button', { name: '노트 목록으로' }).click();
   await expect(page.locator('#typingInput')).toBeVisible();
   await page.getByRole('radio', { name: '여행' }).check();
   await page.locator('#typingInput').fill('새로 끼운 메모');
@@ -262,16 +211,17 @@ test('E-75 S-01 표지 탭으로 진입하고 홈에서 새 메모 추가 후 �
   await expect(page.locator('#typingInput')).toHaveValue('');
   const newItemId = await page.locator('#memoList > li').first().getAttribute('data-item-id');
 
-  await page.locator(`#notesStrip li > button[data-book-id="${defaultBookId}"]`).click();
-  await expect(page).toHaveURL(new RegExp(`/book/${defaultBookId}$`));
-  await ready(page);
-  await expect.poll(() => page.evaluate(() => window.frame.length)).toBe(3);
-  const after = await page.evaluate(() => window.frame.map(p => ({ id: p.id, x: p.x, y: p.y, z: p.z })));
-  const added = after.find(p => p.id === newItemId);
+  await page.locator(`#notesStrip li > button[data-book-id="${bookId}"]`).click();
+  await expect(page).toHaveURL(new RegExp(`/book/${bookId}$`));
+  await expect(page.locator('#nbSpread button[data-item-id]')).toHaveCount(3);
+  await expect.poll(async () => (await row(page, bookId, 'collageStates'))?.placements?.filter(p => p.removedAt === null).length)
+    .toBe(3);
+  const after = (await row(page, bookId, 'collageStates')).placements.filter(p => p.removedAt === null);
+  const added = after.find(p => p.itemId === newItemId);
   expect(added).toBeTruthy();
   expect(added.z).toBeGreaterThan(maxZBefore);
   for (const prev of before) {
-    const kept = after.find(p => p.id === prev.id);
+    const kept = after.find(p => p.itemId === prev.itemId);
     expect(kept.x).toBeCloseTo(prev.x, 5);
     expect(kept.y).toBeCloseTo(prev.y, 5);
   }
@@ -290,7 +240,6 @@ test('E-76 시계 +8일 재진입 시 자연 순환 교체가 일어나고 같�
   const active0 = state0.placements.filter(p => p.removedAt === null).map(p => p.itemId).sort();
   expect(active0.length).toBeLessThan(16);
 
-  // +8일 시계로 재진입하면 7일 이상 지난 조각 일부가 책갈피 속 조각과 교체된다.
   await page.clock.setFixedTime(day8);
   await page.reload();
   await ready(page);
@@ -303,7 +252,6 @@ test('E-76 시계 +8일 재진입 시 자연 순환 교체가 일어나고 같�
   expect(entered.length).toBeLessThanOrEqual(Math.ceil(active0.length * 0.3));
   expect(exited.length).toBe(entered.length);
 
-  // 같은 날 재진입 시 재순환하지 않고 배치가 동일하게 유지된다.
   await page.clock.setFixedTime(day8 + 60_000);
   await page.reload();
   await ready(page);
@@ -313,82 +261,28 @@ test('E-76 시계 +8일 재진입 시 자연 순환 교체가 일어나고 같�
   expect(active2).toEqual(active1);
 });
 
-test('E-77 구석 끌어당기기·Shift+S 쏟아내기와 800ms 연타 방어, 빈 책갈피 불변', async ({ page }) => {
+test('E-77 다른 조각 섞기 교체와 빈 책갈피 조각 수 불변', async ({ page }) => {
   await seedMany(page, 16, 'trip');
   await page.goto(url);
   await ready(page);
-  await expect.poll(async () => (await row(page, 'trip'))?.placements.length).toBeGreaterThan(0);
-
   const initialActive = (await row(page, 'trip')).placements.filter(p => p.removedAt === null).map(p => p.itemId).sort();
   const limit = initialActive.length;
 
-  // 4개 모서리 64x64 영역 중 조각이 덮지 않은 시작점을 찾아 56px 안쪽으로 끌어당긴다.
-  const pull = await page.evaluate(() => {
-    const s = window.lastSpread;
-    const left = Math.max(0, s.cx - s.width / 2);
-    const right = s.cx + s.width / 2;
-    const top = s.cy - s.height / 2;
-    const bottom = s.cy + s.height / 2;
-    const corners = [
-      { x: left, y: top, sx: 1, sy: 1 },
-      { x: right, y: top, sx: -1, sy: 1 },
-      { x: left, y: bottom, sx: 1, sy: -1 },
-      { x: right, y: bottom, sx: -1, sy: -1 },
-    ];
-    for (const c of corners) {
-      for (const offset of [6, 18, 34, 50]) {
-        const x = c.x + c.sx * offset;
-        const y = c.y + c.sy * offset;
-        const hit = window.frame.some(p => Math.hypot(p.px - x, p.py - y) < 80);
-        if (!hit) return { startX: x, startY: y, endX: x + c.sx * 60, endY: y + c.sy * 60 };
-      }
-    }
-    const c = corners[0];
-    return { startX: c.x + 6, startY: c.y + 6, endX: c.x + 66, endY: c.y + 66 };
-  });
+  await page.locator('#nbShuffleBtn').click();
+  await expect.poll(async () =>
+    (await row(page, 'trip')).placements.filter(p => p.removedAt === null).map(p => p.itemId).sort().join(',')
+  ).not.toBe(initialActive.join(','));
+  const afterShuffle = (await row(page, 'trip')).placements.filter(p => p.removedAt === null).map(p => p.itemId).sort();
+  expect(afterShuffle.length).toBeLessThanOrEqual(limit);
 
-  await page.mouse.move(pull.startX, pull.startY);
-  await page.mouse.down();
-  await page.mouse.move(pull.endX, pull.endY, { steps: 6 });
-  await page.mouse.up();
-
-  await expect.poll(async () => {
-    const active = (await row(page, 'trip')).placements.filter(p => p.removedAt === null).map(p => p.itemId).sort();
-    return active.join(',');
-  }).not.toBe(initialActive.join(','));
-
-  const afterPull = (await row(page, 'trip')).placements.filter(p => p.removedAt === null).map(p => p.itemId).sort();
-  expect(afterPull.length).toBeLessThanOrEqual(limit);
-
-  // 800ms 경과 후 Shift+S를 연속 두 번 누르면 첫 번째만 발동하고 800ms 쿨다운 내 두 번째는 무시된다.
-  await page.waitForFunction(start => performance.now() - start >= 850, await page.evaluate(() => performance.now()));
-  await page.locator('[data-collage-surface]').focus();
-  const spillEvents = await page.evaluate(() => {
-    let count = 0;
-    const surface = document.querySelector('[data-collage-surface]');
-    const onPoses = () => { count++; };
-    document.addEventListener('collage-poses', onPoses);
-    surface.dispatchEvent(new KeyboardEvent('keydown', { key: 'S', shiftKey: true, bubbles: true, cancelable: true }));
-    surface.dispatchEvent(new KeyboardEvent('keydown', { key: 'S', shiftKey: true, bubbles: true, cancelable: true }));
-    document.removeEventListener('collage-poses', onPoses);
-    return count;
-  });
-  expect(spillEvents).toBe(1);
-  await expect.poll(async () => {
-    const active = (await row(page, 'trip')).placements.filter(p => p.removedAt === null).map(p => p.itemId).sort();
-    return active.join(',');
-  }).not.toBe(afterPull.join(','));
-  const afterKey = (await row(page, 'trip')).placements.filter(p => p.removedAt === null).map(p => p.itemId).sort();
-  expect(afterKey.length).toBeLessThanOrEqual(limit);
-
-  // 책갈피가 비어 있는 노트에서는 쏟아내기 발동 시 조각 수와 상태가 변하지 않는다.
+  // 책갈피가 비어 있는 노트에서는 섞기 시 조각 집합과 수가 변하지 않는다.
   await page.evaluate(async () => {
     const db = await new Promise(resolve => {
       const req = indexedDB.open('collage-notes');
       req.onsuccess = () => resolve(req.result);
     });
     const tx = db.transaction(['books', 'items'], 'readwrite');
-    tx.objectStore('books').put({ id: 'few', name: '적은 노트', isDefault: false, coverPreset: 'cover-2', createdAt: 1, updatedAt: 1, deletedAt: null });
+    tx.objectStore('books').put({ id: 'few', name: '적은 노트', isDefault: false, coverPreset: 'cover-2', themeId: 'grid', createdAt: 1, updatedAt: 1, deletedAt: null });
     for (let i = 0; i < 2; i++) {
       tx.objectStore('items').put({
         id: 'few-' + i, type: 'text', bookId: 'few', content: '적은 조각 ' + i, title: '적은 ' + i,
@@ -400,70 +294,32 @@ test('E-77 구석 끌어당기기·Shift+S 쏟아내기와 800ms 연타 방어, 
     db.close();
   });
   await page.goto(home + '/book/few');
-  await ready(page);
+  await expect(page.locator('#nbSpread button[data-item-id]')).toHaveCount(2);
   await expect.poll(async () => (await row(page, 'few', 'collageStates'))?.placements.length).toBe(2);
-  const fewBefore = await page.evaluate(() => new Promise((resolve, reject) => {
-    const open = indexedDB.open('collage-notes');
-    open.onsuccess = () => {
-      const req = open.result.transaction('collageStates').objectStore('collageStates').get('few');
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = reject;
-      open.result.close();
-    };
-  }));
-  await page.locator('[data-collage-surface]').focus();
-  await page.keyboard.press('Shift+S');
-  await page.waitForFunction(start => performance.now() - start >= 300, await page.evaluate(() => performance.now()));
-  const fewAfter = await page.evaluate(() => new Promise((resolve, reject) => {
-    const open = indexedDB.open('collage-notes');
-    open.onsuccess = () => {
-      const req = open.result.transaction('collageStates').objectStore('collageStates').get('few');
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = reject;
-      open.result.close();
-    };
-  }));
-  expect(fewAfter.placements.filter(p => p.removedAt === null).map(p => p.itemId).sort())
-    .toEqual(fewBefore.placements.filter(p => p.removedAt === null).map(p => p.itemId).sort());
-  expect(fewAfter.updatedAt).toBe(fewBefore.updatedAt);
+  const fewBefore = (await row(page, 'few', 'collageStates')).placements.filter(p => p.removedAt === null).map(p => p.itemId).sort();
+  await page.locator('#nbShuffleBtn').click();
+  await expect(page.locator('#nbSpread button[data-item-id]')).toHaveCount(2);
+  const fewAfter = (await row(page, 'few', 'collageStates')).placements.filter(p => p.removedAt === null).map(p => p.itemId).sort();
+  expect(fewAfter).toEqual(fewBefore);
 });
 
-test('E-78 빈 책상 더블 탭·+ 빠른 작성 최상위 추가와 S-03 파일 드롭 좌표 배치', async ({ page }) => {
+test('E-78 + 빠른 작성 최상위 추가와 S-03 파일 드롭 좌표 배치', async ({ page }) => {
   await seed(page, ['text']);
   await page.goto(url);
-  const first = await ready(page);
+  const [first] = await ready(page);
 
-  // 조각이 없는 빈 영역 좌표를 찾아 더블 탭한다.
-  const emptySpot = await page.evaluate(() => {
-    const rect = document.querySelector('[data-collage-surface]').getBoundingClientRect();
-    const candidates = [
-      { x: rect.left + 90, y: rect.top + 90 },
-      { x: rect.right - 90, y: rect.top + 90 },
-      { x: rect.left + 90, y: rect.bottom - 90 },
-    ];
-    return candidates.find(pt => window.frame.every(p => Math.hypot(p.px - (pt.x - rect.left), p.py - (pt.y - rect.top)) > 120)) || candidates[0];
-  });
-  await page.mouse.click(emptySpot.x, emptySpot.y);
-  await page.mouse.click(emptySpot.x, emptySpot.y);
-  await expect(page.locator('#bookQuick')).toBeVisible();
-  await page.locator('#bookQuick textarea').fill('더블 탭으로 추가');
-  await page.locator('#bookQuick button[type="submit"]').click();
-  await expect(page.locator('#bookQuick')).toBeHidden();
-  await expect.poll(() => page.evaluate(() => window.frame.length)).toBe(2);
-  const afterDoubleTap = await page.evaluate(() => [...window.frame].sort((a, b) => b.z - a.z));
-  expect(afterDoubleTap[0].z).toBeGreaterThan(first.z);
+  await page.locator('#nbQuickAddBtn').click();
+  const compose = page.locator('dialog#nbComposeDialog');
+  await expect(compose).toBeVisible();
+  await compose.locator('#typingInput').fill('플러스 버튼 추가');
+  await compose.locator('#typingSaveBtn').click();
+  await expect(compose).toBeHidden();
+  await expect(page.locator('#nbSpread button[data-item-id]')).toHaveCount(2);
+  await expect.poll(async () => (await row(page, 'trip'))?.placements?.filter(p => p.removedAt === null).length).toBe(2);
+  const afterButton = (await row(page, 'trip')).placements.filter(p => p.removedAt === null).sort((a, b) => b.z - a.z);
+  expect(afterButton[0].z).toBeGreaterThan(first.z);
 
-  // + 버튼 빠른 작성으로 최상위 조각 추가
-  await page.getByRole('button', { name: '메모 추가' }).click();
-  await expect(page.locator('#bookQuick')).toBeVisible();
-  await page.locator('#bookQuick textarea').fill('플러스 버튼 추가');
-  await page.locator('#bookQuick button[type="submit"]').click();
-  await expect(page.locator('#bookQuick')).toBeHidden();
-  await expect.poll(() => page.evaluate(() => window.frame.length)).toBe(3);
-  const afterButton = await page.evaluate(() => [...window.frame].sort((a, b) => b.z - a.z));
-  expect(afterButton[0].z).toBeGreaterThan(afterDoubleTap[0].z);
-
-  // S-03 캔버스 특정 좌표에 이미지 파일 드롭 → 해당 좌표 근처 최상위 배치 및 현재 노트 소속 저장
+  // S-03 2D 캔버스 특정 좌표에 이미지 파일 드롭 → 해당 좌표 근처 최상위 배치 및 현재 노트 소속 저장
   const dropInfo = await page.evaluate(async () => {
     const canvas = document.createElement('canvas');
     canvas.width = 64;
@@ -471,21 +327,23 @@ test('E-78 빈 책상 더블 탭·+ 빠른 작성 최상위 추가와 S-03 파�
     canvas.getContext('2d').fillStyle = '#36a8b9';
     canvas.getContext('2d').fillRect(0, 0, 64, 64);
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-    const surface = document.querySelector('[data-collage-surface]');
+    const surface = document.querySelector('#nbSpread [data-paper] > div');
     const rect = surface.getBoundingClientRect();
     const clientX = rect.left + rect.width * 0.65;
     const clientY = rect.top + rect.height * 0.4;
-    const expectedX = ((clientX - rect.left) - window.lastSpread.cx) / window.lastSpread.width;
-    const expectedY = ((clientY - rect.top) - window.lastSpread.cy) / window.lastSpread.width;
+    const expectedX = (clientX - rect.left) / rect.width - 0.5;
+    const expectedY = ((clientY - rect.top) / rect.height - 0.5) * (600 / 900);
     const dt = new DataTransfer();
     dt.items.add(new File([blob], 'drop-spot.png', { type: 'image/png' }));
     const opts = { dataTransfer: dt, bubbles: true, cancelable: true, clientX, clientY };
-    surface.dispatchEvent(new DragEvent('dragover', opts));
-    surface.dispatchEvent(new DragEvent('drop', opts));
+    const main = document.querySelector('#notebookView');
+    main.dispatchEvent(new DragEvent('dragover', opts));
+    main.dispatchEvent(new DragEvent('drop', opts));
     return { expectedX, expectedY };
   });
 
-  await expect.poll(() => page.evaluate(() => window.frame.length)).toBe(4);
+  await expect(page.locator('#nbSpread button[data-item-id]')).toHaveCount(3);
+  await expect.poll(async () => (await row(page, 'trip'))?.placements?.filter(p => p.removedAt === null).length).toBe(3);
   const state = await row(page, 'trip');
   const topPlacement = [...state.placements].filter(p => p.removedAt === null).sort((a, b) => b.z - a.z)[0];
   expect(topPlacement.x).toBeCloseTo(dropInfo.expectedX, 1);

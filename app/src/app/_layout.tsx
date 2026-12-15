@@ -20,7 +20,9 @@ export default function RootLayout() {
   const pathname = usePathname();
   const routeName = pathname === '/' ? 'index' : pathname.slice(1);
   const isLegacy = isLegacyRoute(routeName);
-  const theme = Platform.OS === 'web' && WEB_SETTINGS_ROUTES.has(routeName) ? WEB_SETTINGS_THEME : DefaultTheme;
+  const theme = Platform.OS === 'web' && (WEB_SETTINGS_ROUTES.has(routeName) || routeName.startsWith('book/'))
+    ? WEB_SETTINGS_THEME
+    : DefaultTheme;
   const [legacyWanted, setLegacyWanted] = useState(isLegacy);
   const [ready, setReady] = useState(store.ready);
   if (isLegacy && !legacyWanted) setLegacyWanted(true);

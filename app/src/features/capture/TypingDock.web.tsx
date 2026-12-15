@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type FormEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 
 import { checkFile } from '@/data/capture';
 import { type Book, type Item, isValidLinkUrl, notes, NotesError, QUICK_FILE_LIMIT } from '@/data/notes';
@@ -13,7 +13,7 @@ const styles = rawStyles as Record<string, string>;
 interface DraftFile { key: number; file: File }
 
 // 초안 첨부 칩: 사진은 미리보기, 영상·음악은 글자 하나로 구분한다(WP-2B-1 D-C3).
-function DraftChip({ draft, onRemove }: { draft: DraftFile; onRemove: () => void }) {
+function DraftChip({ draft, onRemove, disabled }: { draft: DraftFile; onRemove: () => void; disabled?: boolean }) {
   const { file } = draft;
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
@@ -37,7 +37,7 @@ function DraftChip({ draft, onRemove }: { draft: DraftFile; onRemove: () => void
         {url ? <img src={url} alt="" /> : file.type.startsWith('video/') ? 'V' : 'M'}
       </span>
       <span className={styles.draftName} data-layout-ignore="G3: 첨부 이름은 한 줄 말줄임">{name}</span>
-      <IconButton icon="close" label={`${name} 제거`} onClick={onRemove} />
+      <IconButton icon="close" label={`${name} 제거`} onClick={onRemove} disabled={disabled} />
     </li>
   );
 }
@@ -60,6 +60,7 @@ function appendShared(current: string, shared: string): string {
 }
 
 export interface TypingDockProps {
+  ref?: Ref<TypingDockHandle>;
   disabled?: boolean;
   captureEnabled?: boolean;
   focusOnReady?: boolean;
@@ -70,10 +71,14 @@ export interface TypingDockProps {
   onSelectBookId?: (bookId: string) => void;
   activeBookName?: string;          // notebook 모드 placeholder 표기용
   initialSharedText?: string;       // PWA 공유 수신 텍스트
-  onSaved: (createdItem: Item) => void;
+  onSaved: (createdItem: Item, remainingDraft: boolean) => void;
 }
 
-export default function TypingDock({mode, books, defaultBookId, selectedBookId, onSelectBookId,
+export interface TypingDockHandle {
+  closeStatus(): 'saving' | 'dirty' | 'clean';
+}
+
+export default function TypingDock({ref, mode, books, defaultBookId, selectedBookId, onSelectBookId,
   activeBookName, initialSharedText: shared = '', onSaved, disabled, captureEnabled = true, focusOnReady}: TypingDockProps) {
   const [previousShare, setPreviousShare] = useState(shared);
   const [draft, setDraft] = useState(shared);
@@ -86,6 +91,7 @@ export default function TypingDock({mode, books, defaultBookId, selectedBookId, 
   const [saveError, setSaveError] = useState('');
   const savingRef = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
+  const draftRef = useRef(draft);
   const fileInput = useRef<HTMLInputElement>(null);
   const [drafts, setDrafts] = useState<DraftFile[]>([]);
   const draftsRef = useRef(drafts);
@@ -99,6 +105,13 @@ export default function TypingDock({mode, books, defaultBookId, selectedBookId, 
   const urlField = useRef<HTMLInputElement>(null);
   const linkCount = useRef(0);
   useLayoutEffect(() => { linkCount.current = links.length; },[links]);
+  useLayoutEffect(() => { draftRef.current = draft; }, [draft]);
+  useImperativeHandle(ref, () => ({
+    closeStatus() {
+      if (savingRef.current) return 'saving';
+      return draftRef.current || draftsRef.current.length || links.length || address ? 'dirty' : 'clean';
+    },
+  }), [links, address]);
   useEffect(() => { if (focusOnReady) input.current?.focus(); },[focusOnReady]);
   useEffect(() => {
     if (!menu) return;
@@ -174,7 +187,7 @@ export default function TypingDock({mode, books, defaultBookId, selectedBookId, 
       setLinks([]);
       setAddress(current => current === address ? null : current);
       setSaveError('');
-      onSaved(item);
+      onSaved(item, draftRef.current !== draft || draftsRef.current.some(row => !drafts.includes(row)));
     } catch (error) {
       setSaveError(saveMessage(error));
     } finally {
@@ -191,7 +204,7 @@ export default function TypingDock({mode, books, defaultBookId, selectedBookId, 
     }
   }
 
-  return <form id="typingForm" className={styles.dock} aria-busy={saving} onSubmit={submit}>
+  return <form id="typingForm" className={styles.dock} data-mode={mode} aria-busy={saving} onSubmit={submit}>
     {mode === 'home' && <div className={styles.chips} role="radiogroup" aria-label="저장 위치">
       {[{id: defaultBookId, name: '책상 위', coverPreset: null}, ...books].map(book =>
         <label key={book.id} className={styles.chip}>
@@ -205,7 +218,10 @@ export default function TypingDock({mode, books, defaultBookId, selectedBookId, 
       <textarea id="typingInput" ref={input} className={styles.input} aria-label="빠른 메모"
         placeholder={activeBookName ? `${activeBookName}에 적기` : '아이디어를 적거나 붙여넣기'}
         autoComplete="off" enterKeyHint="enter" aria-describedby="quickError" disabled={disabled}
-        value={draft} onChange={event => setDraft(event.target.value)}
+        value={draft} onChange={event => {
+          draftRef.current = event.target.value;
+          setDraft(event.target.value);
+        }}
         onKeyDown={event => {
           if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return;
           event.preventDefault();
@@ -214,7 +230,7 @@ export default function TypingDock({mode, books, defaultBookId, selectedBookId, 
         }} />
       {(drafts.length > 0 || links.length > 0) &&
         <ul id="quickAttachments" className={styles.draftList} aria-label="첨부">
-          {drafts.map(row => <DraftChip key={row.key} draft={row}
+          {drafts.map(row => <DraftChip key={row.key} draft={row} disabled={mode === 'notebook' && saving}
             onRemove={() => setDrafts(current => current.filter(other => other !== row))} />)}
           {links.map((url,i) => <li className={styles.draftChip} key={i}>
             <span className={styles.draftName} data-layout-ignore="G3: 긴 주소 한 줄 말줄임">{url}</span>
@@ -228,7 +244,8 @@ export default function TypingDock({mode, books, defaultBookId, selectedBookId, 
             if (e.key === 'Enter') { e.preventDefault(); addLink(); }
           }} />
         <button type="button" disabled={saving} onClick={addLink}>추가</button>
-        <IconButton icon="close" label="링크 입력 닫기" onClick={() => { setAddress(null); setSaveError(''); }} />
+        <IconButton icon="close" label="링크 입력 닫기" disabled={mode === 'notebook' && saving}
+          onClick={() => { setAddress(null); setSaveError(''); }} />
       </div>}
       {saveError && <p id="quickError" role="alert" className={styles.error}>{saveError}</p>}
       <div className={styles.foot}>
