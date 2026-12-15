@@ -6,7 +6,7 @@ import {
 } from '@/data/notes';
 import { checkFile } from '@/data/capture';
 import { fileMessage } from '@/features/capture/useCapture.web';
-import { useFileUrl } from '@/platform/media.web';
+import { encodeUserThumbnail, useFileUrl } from '@/platform/media.web';
 // @ts-expect-error Expo web CSS Module import (no global *.module.css d.ts in repo)
 import rawStyles from './editor.module.css';
 
@@ -398,6 +398,7 @@ export default function MemoEditor({
   const [canDiscard, setCanDiscard] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [settingThumb, setSettingThumb] = useState(false);
   const [deleteFailed, setDeleteFailed] = useState(false);
   const [attaching, setAttaching] = useState(false);
   const [notice, setNotice] = useState('');
@@ -417,6 +418,8 @@ export default function MemoEditor({
   const deletingRef = useRef(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const thumbInputRef = useRef<HTMLInputElement>(null);
+  const settingThumbRef = useRef(false);
   const blockMenuIdRef = useRef<number | null>(null);
   const linkOpenRef = useRef(false);
   const linkInputRef = useRef<HTMLInputElement>(null);
@@ -844,6 +847,28 @@ export default function MemoEditor({
     }
   }
 
+  async function changeThumbnail(file: File) {
+    const id = committedIdRef.current;
+    if (!id || settingThumbRef.current || deletingRef.current) return;
+    settingThumbRef.current = true;
+    setSettingThumb(true);
+    setNotice('');
+    const isCurrent = () => mountedSessionRef.current === sessionId && committedIdRef.current === id;
+    try {
+      const blob = await encodeUserThumbnail(file);
+      if (!isCurrent() || deletingRef.current) return;
+      const saved = await notes.setUserThumbnail(id, blob);
+      if (!isCurrent() || deletingRef.current) return;
+      thumbRef.current = saved.thumbnailLocalUri;
+      setStatusText('썸네일을 바꿨어요');
+    } catch {
+      if (isCurrent() && !deletingRef.current) setNotice('썸네일을 바꾸지 못했어요. 20MB 이하의 이미지 파일을 선택해 주세요.');
+    } finally {
+      settingThumbRef.current = false;
+      if (isCurrent()) setSettingThumb(false);
+    }
+  }
+
   async function deleteMemo() {
     const id = committedIdRef.current;
     if (!id || deletingRef.current) return;
@@ -1062,6 +1087,8 @@ export default function MemoEditor({
   return (
     <dialog id="memoEditor" ref={dialogRef} className={styles.dialog} aria-label="메모 편집기"
       onCancel={(event) => {
+        event.stopPropagation();
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         // 메뉴의 Esc는 에디터 닫기보다 먼저 처리한다.
         if (blockMenuIdRef.current !== null) closeBlockMenu(true);
@@ -1104,7 +1131,21 @@ export default function MemoEditor({
           )}
           {menuOpen && (
             <div id="editorMenu" ref={menuRef} role="menu" aria-label="메모 더 보기" className={styles.menu}
-              onKeyDown={(event) => { if (event.key === 'Tab') closeMenu(false); }}>
+              onKeyDown={(event) => {
+                if (event.key === 'Tab') closeMenu(false);
+                if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+                event.preventDefault();
+                const first = event.currentTarget.querySelector<HTMLElement>('#editorThumb');
+                const last = event.currentTarget.querySelector<HTMLElement>('#editorDelete');
+                (event.key === 'Home' || (event.key !== 'End' && event.target === last) ? first : last)?.focus();
+              }}>
+              <button id="editorThumb" type="button" role="menuitem" className={styles.menuItem}
+                aria-disabled={committedId === null || settingThumb || deleting} aria-busy={settingThumb}
+                onClick={() => {
+                  if (!committedId || settingThumbRef.current || deletingRef.current) return;
+                  closeMenu(true);
+                  thumbInputRef.current?.click();
+                }}>썸네일 바꾸기</button>
               <button id="editorDelete" type="button" role="menuitem" className={styles.menuItem}
                 aria-disabled={committedId === null || deleting} aria-busy={deleting}
                 aria-describedby={committedId === null ? 'editorDeleteHint' : undefined}
@@ -1116,6 +1157,11 @@ export default function MemoEditor({
               )}
             </div>
           )}
+          <input ref={thumbInputRef} type="file" accept="image/*" aria-label="썸네일 이미지 선택" hidden onChange={event => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = '';
+            if (file) void changeThumbnail(file);
+          }} />
         </header>
 
         {unavailable ? (

@@ -209,10 +209,8 @@ for (const width of [320, ...WIDTHS]) {
           await page.locator('#bookSave').click();
           await expect(page.locator('#bookSheet')).toBeHidden();
         }
-        const covers = page.locator('#shelfList button[aria-pressed]');
+        const covers = page.locator('#shelfList li > button[data-book-id]');
         await expect(covers).toHaveCount(5);
-        await page.getByRole('button', { name: longName, exact: true }).click();
-        await expect(page.locator('#homeTitle small')).toHaveText(`· ${longName}`);
         for (const cover of await covers.all()) {
           const { width: w, height: h } = await cover.boundingBox();
           expect(Math.abs(h - w * 4 / 3)).toBeLessThanOrEqual(1);

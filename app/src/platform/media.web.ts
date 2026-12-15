@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 
 import { parseId3Cover } from '@/core/id3';
 import type { AttachmentKind } from '@/data/capture';
-import { type MediaInfo, notes } from '@/data/notes';
+import { COVER_IMAGE_MAX_BYTES, type MediaInfo, notes } from '@/data/notes';
 
 const LONG_EDGE = 512;
 const QUALITY = 0.82;
@@ -54,12 +54,32 @@ async function encode(image: CanvasImageSource, width: number, height: number, s
 }
 
 async function bitmapThumb(blob: Blob, ms: number, source: Source) {
-  const bitmap = await withTimeout(createImageBitmap(blob), ms);
+  let timedOut = false;
+  const pending = createImageBitmap(blob).then(bitmap => {
+    if (timedOut) bitmap.close();
+    return bitmap;
+  });
+  const bitmap = await withTimeout(pending, ms).catch(error => {
+    timedOut = true;
+    throw error;
+  });
   try {
     return { width: bitmap.width, height: bitmap.height, thumbnail: await withTimeout(encode(bitmap, bitmap.width, bitmap.height, source), ms) };
   } finally {
     bitmap.close();
   }
+}
+
+/** 사용자 썸네일은 스킨 없이 인코딩하고 선택에 실패하면 기존 썸네일을 유지한다. */
+export async function encodeUserThumbnail(file: Blob): Promise<Blob> {
+  if (!file.type.startsWith('image/') || file.size === 0 || file.size > COVER_IMAGE_MAX_BYTES) {
+    throw new Error('invalid_thumbnail_image');
+  }
+  const { thumbnail } = await bitmapThumb(file, 8000, 'resize');
+  if (!thumbnail || !['image/webp', 'image/jpeg'].includes(thumbnail.blob.type)) {
+    throw new Error('thumbnail_encoding_failed');
+  }
+  return thumbnail.blob;
 }
 
 function release(element: HTMLMediaElement, url: string) {

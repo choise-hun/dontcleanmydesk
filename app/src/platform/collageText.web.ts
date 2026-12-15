@@ -39,7 +39,8 @@ export async function collageFace(item: Item, w: number, h: number, uri: string 
     ctx.fillText(text, 8, y);
   };
 
-  if (item.type === 'text') {
+  const bitmap = await thumbnail(item.type === 'text' && item.thumbnailSource !== 'user' ? null : uri);
+  if (item.type === 'text' && !bitmap) {
     fill(colors.paperBorder, w * 0.3, 0, w * 0.4, 6);
     let y = 12;
     if (item.title) {
@@ -64,7 +65,6 @@ export async function collageFace(item: Item, w: number, h: number, uri: string 
     const width = w - 2 * x;
     const height = h - (video ? 12 : link ? 40 : 28);
     fill(item.color, x, 6, width, height);
-    const bitmap = await thumbnail(uri);
     if (bitmap) {
       const scale = Math.max(width / bitmap.width, height / bitmap.height);
       ctx.drawImage(bitmap, (bitmap.width - width / scale) / 2, (bitmap.height - height / scale) / 2,

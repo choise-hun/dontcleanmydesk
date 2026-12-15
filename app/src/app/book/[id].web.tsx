@@ -1,12 +1,12 @@
 // @ts-expect-error Expo web CSS side effect
 import '@/styles/tokens.css';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Component, type ReactNode, useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
+import { Component, type ReactNode, useCallback, useEffect, useRef, useState, type ComponentType, type DragEvent, type FormEvent } from 'react';
 
-import { displayTitle, notes, useNotes, type Book } from '@/data/notes';
+import { displayTitle, notes, NotesError, useNotes, type Book } from '@/data/notes';
 import { coverClass, CoverFace } from '@/features/books/BookSheet.web';
-import { useCapture } from '@/features/capture/useCapture.web';
-import type { BookSceneProps } from '@/features/collage/useBookCollage.web';
+import { fileMessage, useCapture } from '@/features/capture/useCapture.web';
+import type { BookSceneHandle, BookSceneProps } from '@/features/collage/useBookCollage.web';
 import MemoEditor from '@/features/editor/MemoEditor.web';
 // @ts-expect-error Expo CSS module
 import rawStyles from '@/features/collage/collage.module.css';
@@ -36,8 +36,19 @@ function OpenBook({ book }: { book: Book }) {
   const [editor, setEditor] = useState<string | null>(null);
   const capture = useCapture({ enabled: false, targetBookId: book.id });
   const stage = useRef<HTMLDivElement>(null);
+  const sceneRef = useRef<BookSceneHandle>(null);
+  const quick = useRef<HTMLDialogElement>(null);
+  const quickBusy = useRef(false);
+  const dropQueue = useRef(Promise.resolve());
+  const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [quickError, setQuickError] = useState('');
   const [size, setSize] = useState<BookSceneProps['size'] | null>(null);
   const onError = useCallback(() => setError(true), []);
+  const openQuick = useCallback(() => {
+    const dialog = quick.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -55,12 +66,67 @@ function OpenBook({ book }: { book: Book }) {
     };
   }, []);
 
+  async function submitQuick(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const scene = sceneRef.current;
+    if (!scene || !draft.trim() || quickBusy.current) return;
+    const dialog = quick.current;
+    quickBusy.current = true;
+    setSaving(true);
+    setQuickError('');
+    try {
+      const { item } = await notes.addQuickItem({ content: draft, files: [], bookId: book.id });
+      await (sceneRef.current ?? scene).placeItem(item);
+      if (quick.current === dialog) {
+        setDraft('');
+        dialog?.close();
+      }
+    } catch (cause) {
+      if (quick.current === dialog) setQuickError(cause instanceof NotesError && cause.code === 'quota'
+        ? '저장 공간이 부족해요.' : '메모를 저장하지 못했어요. 다시 시도해 주세요.');
+    } finally {
+      quickBusy.current = false;
+      if (quick.current === dialog) setSaving(false);
+    }
+  }
+
+  function drop(event: DragEvent<HTMLElement>) {
+    const files = Array.from(event.dataTransfer.files);
+    if (!files.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const scene = sceneRef.current;
+    if (!scene || editor || quick.current?.open || !stage.current?.contains(event.target as Node)) return;
+    const point = scene.dropPoint({ x: event.clientX, y: event.clientY });
+    if (!point) return;
+    dropQueue.current = dropQueue.current.then(async () => {
+      const failures: string[] = [];
+      let saved = 0;
+      for (const file of files) {
+        try {
+          const { item, attachment } = await notes.addFileItem(file, book.id);
+          const offset = files.length === 1 ? 0 : 0.03 * (1 - 2 * (saved % 5) / 4);
+          await (sceneRef.current ?? scene).placeItem(item, { x: point.x + offset, y: point.y - offset });
+          capture.enqueueMedia(item.id, [file], [attachment]);
+          saved++;
+        } catch (cause) {
+          failures.push(fileMessage(file, cause));
+        }
+      }
+      if (failures.length) capture.notify(failures[0] + (failures.length > 1 ? ` 외 ${failures.length - 1}개` : ''));
+      else if (saved > 1) capture.notify(`${saved}개를 저장했어요.`);
+    });
+  }
+
   return (
-    <main id="book-collage" className={styles.root}>
+    <main id="book-collage" className={styles.root} onDrop={drop} onDragOver={event => {
+      if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+    }}>
       <div className={styles.stage} ref={stage}>
         {!failed && Scene && size &&
           <SceneBoundary onFailure={() => setFailed(true)}>
-            <Scene size={size} bookId={book.id} items={active} open={setEditor} onError={onError} />
+            <Scene size={size} bookId={book.id} items={active} open={setEditor} openQuick={openQuick}
+              onError={onError} sceneRef={sceneRef} />
           </SceneBoundary>}
       </div>
       {failed ? (
@@ -79,12 +145,30 @@ function OpenBook({ book }: { book: Book }) {
           </div>
           <p>노트를 펼치는 중…</p>
         </section>
-      ) : !active.length && <p className={styles.center}>첫 조각을 끼워 보세요</p>}
+      ) : !active.length && <p className={styles.empty}>첫 조각을 끼워 보세요</p>}
       <button className={styles.back} aria-label="홈으로" data-align-group="bookControls:width,height"
-        onClick={() => router.replace('/')}>←</button>
-      {!failed && <button className={styles.add} aria-label="메모 추가" disabled
+        onClick={() => router.dismissTo('/')}>←</button>
+      {!failed && <button className={styles.add} aria-label="메모 추가" disabled={!Scene || !size}
+        onClick={openQuick}
         data-align-group="bookControls:width,height">+</button>}
       {error && <p className={styles.notice} role="alert">콜라주 변경을 반영하지 못했어요.</p>}
+      <p className={styles.toast} role="status">{capture.toast}</p>
+      <dialog id="bookQuick" ref={quick} className={styles.quick} aria-labelledby="bookQuickTitle"
+        onCancel={event => {
+          event.stopPropagation();
+          if (event.target !== event.currentTarget || quickBusy.current) event.preventDefault();
+        }}>
+        <form onSubmit={submitQuick}>
+          <h2 id="bookQuickTitle">빠른 작성</h2>
+          <textarea aria-label="메모 내용" autoFocus rows={4} value={draft}
+            readOnly={saving} onChange={event => setDraft(event.target.value)} />
+          {quickError && <p role="alert">{quickError}</p>}
+          <div className={styles.quickActions}>
+            <button type="button" disabled={saving} onClick={() => quick.current?.close()}>닫기</button>
+            <button type="submit" disabled={saving || !draft.trim()}>{saving ? '저장 중…' : '저장'}</button>
+          </div>
+        </form>
+      </dialog>
       {editor && <MemoEditor sessionId={1} itemId={editor} initialBookId={book.id}
         books={books} items={items} attachments={attachments} onClose={() => setEditor(null)}
         onAttachmentsInserted={(id, files, created) => capture.enqueueMedia(id, files, created)} />}

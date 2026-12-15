@@ -1,7 +1,7 @@
 // @ts-expect-error Expo web CSS side-effect import (no global *.css d.ts in repo)
 import '@/styles/tokens.css';
 
-import { Link, useLocalSearchParams, useRouter } from 'expo-router';
+import { Link, useLocalSearchParams, usePathname, useRouter } from 'expo-router';
 import { type FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { checkFile, proceduralFace } from '@/data/capture';
@@ -98,6 +98,7 @@ function initialize() {
 
 export default function HomeScreen() {
   const router = useRouter();
+  const onHome = usePathname() === '/';
   const { url, title, text } = useLocalSearchParams<{ url?: string; title?: string; text?: string }>();
   const shared = url || [title, text].filter(Boolean).join('\n');
   const [previousShare, setPreviousShare] = useState(shared);
@@ -111,22 +112,18 @@ export default function HomeScreen() {
   const { user } = useSyncStatus();
   const showStorageNotice = !user && !storageNoticeDismissed && (persistDenied || items.length >= 20);
   const [dismissError, setDismissError] = useState(false);
-  const [filterBookId, setFilterBookId] = useState<string | null>(null);
   const [filterTag, setFilterTag] = useState<string | null>(null);
   const [sheet, setSheet] = useState<{ book: Book | null; trigger: HTMLButtonElement } | null>(null);
   const [editor, setEditor] = useState<{
     sessionId: number; itemId: string | null; bookId: string; initialContent?: string; trigger: HTMLButtonElement;
   } | null>(null);
   const editorSessionSeq = useRef(0);
-  const activeBook = books.find((book) => book.id === filterBookId);
-  const effectiveFilter = activeBook?.id;
   const shelf = useMemo(() => shelfBooks(books, items), [books, items]);
   const tagCounts = useMemo(() => rankTags(items), [items]);
   const effectiveTag = filterTag && tagCounts.some(({ tag }) => tag === filterTag) ? filterTag : null;
   const shown = useMemo(
-    () => items.filter((item) => (!effectiveFilter || item.bookId === effectiveFilter)
-      && (!effectiveTag || item.tags.includes(effectiveTag))),
-    [items, effectiveFilter, effectiveTag],
+    () => effectiveTag ? items.filter(item => item.tags.includes(effectiveTag)) : items,
+    [items, effectiveTag],
   );
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
@@ -169,7 +166,7 @@ export default function HomeScreen() {
     if (rejected) notifyRef.current(rejected);
   }, []);
   const capture = useCapture({
-    enabled: status !== 'error' && !sheet && !editor, targetBookId: effectiveFilter, onDraftFiles: addDraftFiles,
+    enabled: onHome && status !== 'error' && !sheet && !editor, targetBookId: undefined, onDraftFiles: addDraftFiles,
   });
   useLayoutEffect(() => { notifyRef.current = capture.notify; }, [capture.notify]);
 
@@ -241,7 +238,7 @@ export default function HomeScreen() {
   async function saveSuggested(url: string) {
     clip.dismiss();
     try {
-      await notes.addTextItem(url, effectiveFilter);
+      await notes.addTextItem(url);
       setNow(Date.now());
     } catch (error) {
       setSaveError(saveMessage(error));
@@ -291,10 +288,10 @@ export default function HomeScreen() {
     try {
       if (saved.length) {
         const files = saved.map(({ file }) => file);
-        const { item, attachments } = await notes.addQuickItem({ content: text, files, bookId: effectiveFilter });
+        const { item, attachments } = await notes.addQuickItem({ content: text, files });
         capture.enqueueMedia(item.id, files, attachments);
       } else {
-        await notes.addTextItem(text, effectiveFilter);
+        await notes.addTextItem(text);
       }
       // 저장 중에 이어 친 글자·추가한 첨부는 다음 초안으로 남긴다.
       setDraft((current) => current === text ? '' : current);
@@ -319,7 +316,7 @@ export default function HomeScreen() {
     setSheet({ book, trigger });
   }
   function openEditor(itemId: string | null, trigger: HTMLButtonElement, initialContent?: string) {
-    const targetBookId = effectiveFilter ?? defaultBookId ?? books[0]?.id;
+    const targetBookId = defaultBookId ?? books[0]?.id;
     if (!targetBookId) return;
     setMenuOpen(false);
     setSheet(null);
@@ -330,12 +327,7 @@ export default function HomeScreen() {
   return <div className={styles.scroll}>
     <main id="home" className={styles.root}>
       <header id="homeHeader" className={styles.header} data-align-group="head:center-y">
-        <h1 id="homeTitle" data-align-group="head:center-y">
-          <button id="homeAllBooks" type="button" aria-label="내 노트 전체 보기" className={styles.allBooks}
-            onClick={() => setFilterBookId(null)}>
-            내 노트{activeBook && <small data-layout-ignore="G3: 필터 이름은 한 줄 말줄임">· {activeBook.name}</small>}
-          </button>
-        </h1>
+        <h1 id="homeTitle" data-align-group="head:center-y">내 노트</h1>
         <button id="homeNewBook" ref={newBookButton} type="button" aria-label="새 노트" className={styles.newBook}
           data-align-group="head:center-y" disabled={status !== 'ready'}
           onClick={(event) => openSheet(null, event.currentTarget)}>
@@ -371,9 +363,9 @@ export default function HomeScreen() {
           <ul id="shelfList" className={styles.shelf} aria-label="최근 수정한 노트">
             {shelf.map((book) => (
               <li key={book.id} data-book-id={book.id} className={styles.bookTile} data-align-group="shelf:top,bottom">
-                <button type="button" data-book-id={book.id} aria-pressed={effectiveFilter === book.id}
+                <button type="button" data-book-id={book.id}
                   className={`${styles.coverButton} ${coverClass(book.coverPreset)}`}
-                  onClick={() => setFilterBookId(effectiveFilter === book.id ? null : book.id)}>
+                  onClick={() => router.navigate({ pathname: '/book/[id]', params: { id: book.id } })}>
                   <CoverFace uri={book.coverLocalUri} name={book.name} />
                 </button>
                 <button type="button" aria-label={`${book.name} 편집`} className={styles.coverEdit}
@@ -506,7 +498,7 @@ export default function HomeScreen() {
             <p id="memoEmpty" className={styles.empty} data-align-group="pane:left,right">
               {effectiveTag
                 ? `#${effectiveTag} 태그가 붙은 메모가 없습니다.`
-                : activeBook ? '이 노트에는 아직 메모가 없습니다.' : '아직 메모가 없어요. 위 입력창에 첫 아이디어를 적어 보세요.'}
+                : '아직 메모가 없어요. 위 입력창에 첫 아이디어를 적어 보세요.'}
             </p>
           ) : (
             <ul id="memoList" aria-label="메모 목록" className={styles.list} data-align-group="pane:left,right">
@@ -557,7 +549,6 @@ export default function HomeScreen() {
         {sheet && <BookSheet open book={sheet.book} books={books}
           itemCount={sheet.book ? items.filter((item) => item.bookId === sheet.book?.id).length : 0}
           onClose={({ deletedId }) => {
-            if (deletedId) setFilterBookId(null);
             setSheet(null);
             (deletedId || !sheet.trigger.isConnected ? newBookButton.current : sheet.trigger)?.focus();
           }} />}

@@ -328,21 +328,26 @@ test('E-20 드롭·상한 거부 토스트 및 필터 노트 소속 저장', asy
   await expect(toast(page)).toContainText('이미지는 20MB까지 저장할 수 있어요.');
   await expect(toast(page)).toContainText('외 1개');
 
-  // 새 노트 생성 후 필터 중 드롭하면 그 노트에 저장된다
+  // 새 노트 생성 후 표지 탭으로 진입해 콜라주에 드롭하면 그 노트에 저장된다
   await page.locator('#homeNewBook').click();
   await page.locator('#bookName').fill('수집 노트');
   await page.locator('#bookSave').click();
   await expect(page.locator('#bookSheet')).toBeHidden();
   await page.getByRole('button', { name: '수집 노트', exact: true }).click();
-  await expect(page.locator('#homeTitle small')).toHaveText('· 수집 노트');
+  await expect(page.locator('#book-collage canvas')).toBeVisible({ timeout: 15000 });
 
   await page.evaluate((bytes) => {
     const dt = new DataTransfer();
-    dt.items.add(new File([new Uint8Array(bytes)], 'filtered.png', { type: 'image/png' }));
-    document.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, bubbles: true, cancelable: true }));
-    document.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    dt.items.add(new File([new Uint8Array(bytes)], 'dropped-in-book.png', { type: 'image/png' }));
+    const canvas = document.querySelector('#book-collage canvas');
+    const rect = canvas.getBoundingClientRect();
+    const opts = { dataTransfer: dt, bubbles: true, cancelable: true, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 };
+    canvas.dispatchEvent(new DragEvent('dragover', opts));
+    canvas.dispatchEvent(new DragEvent('drop', opts));
   }, pngBytes);
-  await expect(rows(page)).toHaveCount(1);
+  await expect(page.getByText('첫 조각을 끼워 보세요')).toBeHidden();
+  await page.getByRole('button', { name: '홈으로' }).click();
+  await expect(rows(page)).toHaveCount(3);
   await expect(rows(page).first()).toContainText('수집 노트 · 오늘');
 });
 

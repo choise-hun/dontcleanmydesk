@@ -94,24 +94,6 @@
 
 .newBook:disabled { opacity: 0.65; cursor: default; }
 
-.root .allBooks {
-  display: flex;
-  gap: 6px;
-  max-width: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-card);
-  background: transparent;
-  white-space: nowrap;
-}
-
-.allBooks small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--muted);
-  font-size: 14px;
-}
-
 .shelf {
   display: flex;
   gap: 8px;
@@ -130,19 +112,6 @@
   width: 100%;
   padding: 0;
   border: 0;
-}
-
-.coverButton[aria-pressed="true"] {
-  outline: 3px solid var(--point);
-  outline-offset: -3px;
-  transform: translateY(-3px);
-  box-shadow: 0 2px 3px var(--shadow-contact), 0 8px 14px var(--shadow-direction);
-}
-
-.root .coverButton[aria-pressed="true"]:focus-visible {
-  outline: 3px solid var(--point);
-  outline-offset: -3px;
-  box-shadow: 0 0 0 2px var(--ink), 0 8px 14px var(--shadow-direction);
 }
 
 .root .coverEdit {
