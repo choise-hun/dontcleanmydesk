@@ -19,7 +19,7 @@ export function encodeRows({ books, items, attachments, collageStates }: NoteRow
     books: books.map(({ coverLocalUri: _, ...row }) => row),
     items: items.map(({ thumbnailLocalUri: _, ...row }) => row),
     attachments: attachments.map(({ localUri: _, ...row }) => row),
-    collageStates,
+    collageStates: collageStates.map(({ openedAt: _, ...row }) => row),
   };
 }
 

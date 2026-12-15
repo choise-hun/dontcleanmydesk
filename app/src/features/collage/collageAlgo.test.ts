@@ -71,6 +71,10 @@ describe('WP-4-1 collage algorithm', () => {
     expect(result.placements.find((p) => p.itemId === starting[4].itemId)?.removedAt).toBe(NOW + 10);
     expect(result.placements.filter((p) => ['moved', 'wrong'].includes(p.itemId))).toEqual([]);
     expect(result.placements[3]).toEqual(starting[3]);
+    const touchedOnly = { ...state, openedAt: NOW, updatedAt: NOW + 50 };
+    const afterSeen = openBookCollage('book', [...sample(target), item('fresh-after-seen', NOW + 10)], touchedOnly, size, NOW + 60);
+    expect(afterSeen.placements.find((p) => p.itemId === 'fresh-after-seen')?.z).toBe(target + 1);
+    expect(afterSeen.openedAt).toBe(NOW + 60);
   });
 
   it('U-74 sinks once per UTC day with a cumulative 15% cap', () => {
@@ -124,5 +128,9 @@ describe('WP-4-1 collage algorithm', () => {
     expect(merged.placements[2].removedAt).toBe(NOW + 1);
     expect(merged.lastCycleAt).toBe(NOW + day);
     expect(mergeCollageState(local, remote, true).placements[1].x).toBe(0.25);
+    const localActive = collage('book', [placement('a')], { updatedAt: NOW + 5, deletedAt: null });
+    const remoteDeleted = collage('book', [placement('a')], { updatedAt: NOW + 5, deletedAt: NOW + 5 });
+    expect(mergeCollageState(localActive, remoteDeleted, false).deletedAt).toBe(NOW + 5);
+    expect(mergeCollageState(localActive, remoteDeleted, true).deletedAt).toBeNull();
   });
 });

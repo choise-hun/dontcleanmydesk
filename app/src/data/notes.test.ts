@@ -1448,6 +1448,7 @@ describe('WP-4-1 collage persistence', () => {
     expect(db.repo.getSnapshot().collageStates[0].placements[0]).toMatchObject({
       ...pose, touchedAt: NOW + 10, updatedAt: NOW + 10,
     });
+    expect(db.repo.getSnapshot().collageStates[0].openedAt).toBe(NOW);
     expect((await peer.exportAllData()).collageStates).toEqual(db.read().collageStates);
   });
 

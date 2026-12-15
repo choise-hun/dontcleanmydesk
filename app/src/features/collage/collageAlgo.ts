@@ -174,14 +174,16 @@ export function openBookCollage(
     if (!state || entered.length || invalid.length) {
       return {
         bookId, placements: updatePlacements(placements, entered, [], now),
-        lastCycleAt: Math.max(state?.lastCycleAt ?? 0, now), updatedAt: Math.max(state?.updatedAt ?? 0, now), deletedAt: null,
+        lastCycleAt: Math.max(state?.lastCycleAt ?? 0, now), updatedAt: Math.max(state?.updatedAt ?? 0, now),
+        openedAt: Math.max(state?.openedAt ?? 0, now), deletedAt: null,
       };
     }
   }
-  if (!state) return { bookId, placements, lastCycleAt: now, updatedAt: now, deletedAt: null };
+  if (!state) return { bookId, placements, lastCycleAt: now, updatedAt: now, openedAt: now, deletedAt: null };
   let lastCycleAt = state.lastCycleAt;
+  const watermark = state.openedAt ?? state.updatedAt;
   const recorded = new Set(placements.map((p) => p.itemId));
-  const fresh = matching.filter((item) => !recorded.has(item.id) && item.createdAt > state.updatedAt)
+  const fresh = matching.filter((item) => !recorded.has(item.id) && item.createdAt > watermark)
     .sort((a, b) => a.createdAt - b.createdAt || byId(a.id, b.id));
   if (utcDay(now) > utcDay(lastCycleAt)) {
     const freshIds = new Set(fresh.map((item) => item.id));
@@ -199,7 +201,7 @@ export function openBookCollage(
     lastCycleAt = now;
   }
   let next = placements === state.placements && lastCycleAt === state.lastCycleAt ? state
-    : { ...state, placements, lastCycleAt, updatedAt: Math.max(state.updatedAt, now) };
+    : { ...state, placements, lastCycleAt, updatedAt: Math.max(state.updatedAt, now), openedAt: watermark };
   if (fresh.length) {
     const before = next.placements.filter((p) => p.removedAt === null).sort(oldestFirst);
     const excess = Math.max(0, before.length + fresh.length - target);
@@ -208,7 +210,8 @@ export function openBookCollage(
     const entered = fresh.slice(Math.max(0, excess - exited.length)).map(({ id }, index) =>
       createPlacement(id, newItemPoint(aspectY, rng), aspectY, top + index, now, rng));
     next = {
-      ...next, placements: updatePlacements(next.placements, entered, exited, now), updatedAt: Math.max(state.updatedAt, now),
+      ...next, placements: updatePlacements(next.placements, entered, exited, now),
+      updatedAt: Math.max(state.updatedAt, now), openedAt: Math.max(watermark, now),
     };
   }
   return next;
@@ -253,11 +256,15 @@ export function mergeCollageState(local: CollageState, remote: CollageState, loc
       placements.set(p.itemId, p);
     }
   }
+  const openedAt = local.openedAt !== undefined || remote.openedAt !== undefined
+    ? Math.max(local.openedAt ?? 0, remote.openedAt ?? 0) : undefined;
   return {
     bookId: local.bookId,
     placements: [...placements.values()],
     lastCycleAt: Math.max(local.lastCycleAt, remote.lastCycleAt),
     updatedAt: Math.max(local.updatedAt, remote.updatedAt),
-    deletedAt: remote.updatedAt > local.updatedAt ? remote.deletedAt : local.deletedAt,
+    ...(openedAt !== undefined ? { openedAt } : {}),
+    deletedAt: remote.updatedAt > local.updatedAt || (remote.updatedAt === local.updatedAt && !localDirty)
+      ? remote.deletedAt : local.deletedAt,
   };
 }

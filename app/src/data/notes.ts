@@ -134,6 +134,7 @@ export interface CollageState {
   placements: Placement[];
   lastCycleAt: number;
   updatedAt: number;
+  openedAt?: number;
   deletedAt: number | null;
 }
 
@@ -294,7 +295,7 @@ export interface NotesRepo {
   /** 저장된 메모 본문의 `at`(문자 오프셋) 위치에 파일 블록을 넣는다. baseContent는 에디터가 마지막으로 저장한 본문이다(WP-2C-2). */
   insertAttachments(id: string, input: InsertAttachmentsInput): Promise<{ item: Item; attachments: Attachment[] }>;
   applyMedia(itemId: string, attachmentId: string, info: MediaInfo): Promise<boolean>;
-  saveCollageState(bookId: string, input: { placements: Placement[]; lastCycleAt: number }): Promise<CollageState>;
+  saveCollageState(bookId: string, input: { placements: Placement[]; lastCycleAt: number; openedAt?: number }): Promise<CollageState>;
   recordItemSeen(itemIds: readonly string[], options?: { touchBookId?: string }): Promise<void>;
   setUserThumbnail(itemId: string, blob: Blob): Promise<Item>;
   subscribeChanges(listener: () => void): () => void;
@@ -1000,7 +1001,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       await init();
       return db.exportAll();
     },
-    async saveCollageState(bookId, { placements, lastCycleAt }) {
+    async saveCollageState(bookId, { placements, lastCycleAt, openedAt }) {
       await init();
       if (new Set(placements.map((p) => p.itemId)).size !== placements.length) {
         throw new NotesError('invalid', 'duplicate_placement');
@@ -1014,7 +1015,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         const before = collageStates[0];
         const updatedAt = Math.max(now, (before?.updatedAt ?? -1) + 1);
         const incoming: CollageState = {
-          bookId, lastCycleAt, updatedAt, deletedAt: null,
+          bookId, lastCycleAt, updatedAt, openedAt: openedAt ?? before?.openedAt ?? now, deletedAt: null,
           placements: placements.filter((p) => p.removedAt !== null || owned.has(p.itemId)),
         };
         const next = before ? mergeCollageState(before, incoming, true) : incoming;

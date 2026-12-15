@@ -106,7 +106,7 @@ describe('WP-3-3 sync engine', () => {
     const batches = fx.push.mock.calls.map(([rows]) => rows);
     expect(batches.map((rows) => rows.books.length + rows.items.length + rows.attachments.length + rows.collageStates.length))
       .toEqual([500, 3]);
-    expect(batches.flatMap((rows) => rows.collageStates)).toContainEqual(state);
+    expect(batches.flatMap((rows) => rows.collageStates)).toContainEqual((({ openedAt: _, ...wire }) => wire)(state));
     const merged = fx.repo.getSnapshot().collageStates.find(({ bookId }) => bookId === 'default');
     expect(merged?.placements).toEqual([
       placement(local.id, { x: 0.35, updatedAt: NOW + 1 }),
@@ -117,7 +117,7 @@ describe('WP-3-3 sync engine', () => {
     expect((await fx.repo.collectDirty()).collageStates).toEqual([merged]);
     expect((await fx.repo.getSyncState()).cursor).toBe(5);
     await fx.engine.syncNow();
-    expect(fx.push.mock.calls.at(-1)?.[0].collageStates).toEqual([merged]);
+    expect(fx.push.mock.calls.at(-1)?.[0].collageStates).toEqual([(({ openedAt: _, ...wire }) => wire)(merged!)]);
     expect((await fx.repo.collectDirty()).collageStates).toEqual([]);
     const otherUser = new AbortController().signal;
     expect(await fx.repo.connectSync('other-user', otherUser)).toBe(false);
@@ -125,6 +125,12 @@ describe('WP-3-3 sync engine', () => {
       collageStates: [collage('default', [], { deletedAt: NOW + 5, updatedAt: NOW + 5 })] },
     10, NOW, 'other-user', otherUser);
     expect(fx.repo.getSnapshot().collageStates.find(({ bookId }) => bookId === 'default')).toEqual(merged);
+    await fx.repo.connectSync('owner', new AbortController().signal);
+    const tiedRemote = { ...merged!, deletedAt: NOW + 9 };
+    await fx.repo.applyRemoteChanges({ ...emptyRows, books: [], items: [], attachments: [], collageStates: [tiedRemote] },
+      11, NOW, 'owner', new AbortController().signal, { books: [], items: [], attachments: [], collageStates: [merged!] });
+    expect(fx.repo.getSnapshot().collageStates.find(({ bookId }) => bookId === 'default')).toBeUndefined();
+    expect((await fx.repo.collectDirty()).collageStates).toEqual([]);
     fx.stop();
   });
 
