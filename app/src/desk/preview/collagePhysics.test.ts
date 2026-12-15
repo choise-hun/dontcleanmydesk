@@ -112,3 +112,22 @@ describe('W1-05 collage physics', () => {
     expect(physics.begin(center(1), 400)).toBeNull();
   });
 });
+
+it('U-82 transforms the rotated body, hit bounds and snapshot together', () => {
+  const { physics, engine, bodies: [body] } = setup([{ x: 400, y: 300 }]);
+  const width = body.bounds.max.x - body.bounds.min.x;
+  physics.rotateCard('0', Math.PI / 2);
+  physics.scaleCard('0', 1.5);
+  expect(body.angle).toBeCloseTo(Math.PI / 2);
+  expect(body.bounds.max.y - body.bounds.min.y).toBeCloseTo(width * 1.5);
+  expect(physics.snapshot()[0]).toMatchObject({ rotation: body.angle, scale: 1.5 });
+  expect(physics.begin({ x: 400, y: 300 + width * 0.65 }, 0)).toBe('0');
+  physics.syncCards([{ ...physics.snapshot()[0], rotation: 0, scale: 1, x: 0, y: 0 }]);
+  expect(Composite.allBodies(engine.world).filter(b => !b.isStatic)).toMatchObject([{ angle: 0 }]);
+  expect(physics.snapshot()[0]).toMatchObject({ scale: 1, rotation: 0, lift: 0 });
+  physics.scaleCard('0', 3);
+  expect(physics.snapshot()[0].scale).toBe(1.8);
+  physics.scaleCard('0', 0.1);
+  expect(physics.snapshot()[0].scale).toBe(0.6);
+  physics.dispose();
+});

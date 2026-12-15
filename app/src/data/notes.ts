@@ -237,6 +237,21 @@ function sameCollage(a: CollageState, b: CollageState) {
     });
 }
 
+// An item created after the last opening would otherwise be mistaken for a new capture.
+function tuckMoves(states: CollageState[], bookId: string, moved: Item[], now: number): CollageState[] {
+  const state = states.find(row => row.bookId === bookId && active(row));
+  if (!state) return [];
+  const openedAt = state.openedAt ?? state.updatedAt;
+  const recorded = new Set(state.placements.map(p => p.itemId));
+  const markers = moved.filter(item => item.createdAt > openedAt && !recorded.has(item.id))
+    .map((item): Placement => ({
+      itemId: item.id, pageSide: 'desk', x: 0, y: 0, rotation: 0, scale: 1, z: 0,
+      placedAt: now, touchedAt: now, updatedAt: now, removedAt: now,
+    }));
+  return markers.length ? [{ ...state, openedAt, updatedAt: Math.max(state.updatedAt + 1, now),
+    placements: [...state.placements, ...markers] }] : [];
+}
+
 function removePlacement(states: CollageState[], bookId: string, itemId: string, now: number): CollageState[] {
   const state = states.find((row) => row.bookId === bookId && active(row));
   const current = state?.placements.find((p) => p.itemId === itemId && p.removedAt === null);
@@ -1246,7 +1261,10 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         };
         const updated = resetThumb ? resetAutoThumbnail(merged) : merged;
         const attachmentWrites = [...removedRows, ...restoredRows];
-        const collageStates = finalBookId !== current.bookId ? removePlacement(got.collageStates, current.bookId, id, now) : [];
+        const collageStates = finalBookId !== current.bookId ? [
+          ...removePlacement(got.collageStates, current.bookId, id, now),
+          ...tuckMoves(got.collageStates, finalBookId, [updated], now),
+        ] : [];
         return {
           write: { items: [updated], attachments: attachmentWrites.length > 0 ? attachmentWrites : undefined, collageStates },
           result: { item: updated, changed: true, removed: removedRows.map((at) => at.id), restored: restoredRows },
@@ -1574,7 +1592,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       const now = deps.now();
       const items = await transactLocal(
         mode === 'delete' ? ['books', 'items', 'attachments', 'collageStates', 'meta'] : ['books', 'items', 'collageStates', 'meta'],
-        { books: 'all', items: 'all', attachments: mode === 'delete' ? 'all' : undefined, collageStates: [id], meta: ['defaultBookId'] },
+        { books: 'all', items: 'all', attachments: mode === 'delete' ? 'all' : undefined, collageStates: 'all', meta: ['defaultBookId'] },
         ({ books, items, attachments, collageStates, meta }) => {
           const target = books.find((book) => book.id === id);
           if (!target || target.deletedAt != null) throw new NotesError('book_unavailable');
@@ -1590,10 +1608,11 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
           const gone = new Set(mode === 'delete' ? changed.map((item) => item.id) : []);
           const cascaded = attachments.filter((at) => active(at) && gone.has(at.itemId))
             .map((at) => ({ ...at, deletedAt: now, updatedAt: now }));
-          const deletedCollages = collageStates.filter(active).map((row) =>
+          const deletedCollages = collageStates.filter(row => row.bookId === id && active(row)).map((row) =>
             ({ ...row, deletedAt: now, updatedAt: Math.max(now, row.updatedAt + 1) }));
           return {
-            write: { books: [book], items: changed, attachments: cascaded, collageStates: deletedCollages },
+            write: { books: [book], items: changed, attachments: cascaded, collageStates: mode === 'move'
+              ? [...deletedCollages, ...tuckMoves(collageStates, fallback.id, changed, now)] : deletedCollages },
             result: changed,
           };
         },

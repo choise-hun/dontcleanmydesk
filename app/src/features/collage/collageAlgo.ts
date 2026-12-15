@@ -84,7 +84,7 @@ function activeItems(bookId: string, items: readonly CollageItem[]) {
   return items.filter((item) => item.bookId === bookId && item.deletedAt === null);
 }
 
-function pageSide({ x, y }: Point2D, aspectY: number): Placement['pageSide'] {
+export function pageSide({ x, y }: Point2D, aspectY: number): Placement['pageSide'] {
   const limit = collageAlgoConfig.deskThreshold;
   return Math.abs(x) >= limit || Math.abs(y) >= limit * aspectY ? 'desk' : x < 0 ? 'left' : 'right';
 }

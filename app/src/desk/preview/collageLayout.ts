@@ -417,6 +417,11 @@ function buildSafeCandidate(
       const xSpan = isSingle ? 0.36 : 0.72;
       x = xCenter + ((col + 0.5) / cols - 0.5) * xSpan;
       y = ((row + 0.5) / rows - 0.5) * aspectY * 0.72;
+      // With one interior card the only possible overlap is with the first edge card.
+      if (pieces.length === 2) {
+        x = (isSingle ? 1 : -1) * (0.5 - normUnit * 0.6);
+        y = (isSingle ? 1 : -1) * (0.18 * aspectY - normUnit * 0.35);
+      }
       if (i === 1 && interiorCount >= 2) {
         x = clamp(poses[0].x + normUnit * 0.6, isSingle ? -0.02 : -0.4, isSingle ? 0.42 : 0.4);
         y = clamp(poses[0].y + normUnit * 0.35, -aspectY * 0.4, aspectY * 0.4);

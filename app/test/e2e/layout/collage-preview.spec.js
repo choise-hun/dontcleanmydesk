@@ -305,7 +305,7 @@ test.describe('WP-1-1 /collage-preview 레이아웃·상태·변형', () => {
     const homeRequests = [];
     const previewRequests = [];
     const homeScripts = [];
-    let sceneScript;
+    const previewScripts = [];
     let phase = 'home';
 
     await observePoses(page);
@@ -318,7 +318,10 @@ test.describe('WP-1-1 /collage-preview 레이아웃·상태·변형', () => {
       if (phase === 'home' && /\/_expo\/static\/js\/.*\.js$/.test(url)) {
         homeScripts.push({ url, body: response.text() });
       }
-      if (phase === 'preview' && /\/CollageScene-.*\.js$/.test(url)) sceneScript = response.text();
+      // Metro shares the Skia/Matter chunk between the preview and /book/[id].
+      if (phase === 'preview' && /\/_expo\/static\/js\/.*\.js$/.test(url)) {
+        previewScripts.push({ url, body: response.text() });
+      }
     });
 
     await page.goto(`${BASE_URL}/`, { waitUntil: 'networkidle' });
@@ -337,7 +340,11 @@ test.describe('WP-1-1 /collage-preview 레이아웃·상태·변형', () => {
     await page.goto(PREVIEW_URL, { waitUntil: 'load' });
     await waitForPreviewReady(page);
     expect(previewRequests.some((u) => /canvaskit\.wasm/i.test(u))).toBe(true);
-    expect(await sceneScript).toMatch(/matter-js/);
+    const scene = await Promise.all(previewScripts.map(async ({ url, body }) => ({ url, code: await body })));
+    const physics = scene.filter(({ code }) => /matter-js/.test(code)).map(({ url }) => url);
+    expect(physics.length).toBeGreaterThan(0);
+    expect(physics.some(url => homeRequests.includes(url))).toBe(false);
+    expect(scene.some(({ code }) => /MakeWebGLCanvasSurface/.test(code))).toBe(true);
     await context.close();
 
     const measured = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' });
@@ -359,7 +366,7 @@ test.describe('WP-1-1 /collage-preview 레이아웃·상태·변형', () => {
     expect(warm).toBeGreaterThan(0);
     expect.soft(warm, '캐시 재진입 4G 한도(NFR-03)').toBeLessThanOrEqual(1000);
     console.log(JSON.stringify({ home: scripts.map(({ name }) => name), homeGzipBytes, skia, preview: previewRequests
-      .filter((url) => /CollageScene-|canvaskit\.wasm/.test(url)).map((url) => new URL(url).pathname),
+      .filter((url) => physics.includes(url) || /canvaskit\.wasm/.test(url)).map((url) => new URL(url).pathname),
     coldMs: Math.round(cold), warmMs: Math.round(warm), coldGoalMet: cold <= 3000, warmGoalMet: warm <= 1000 }));
     await measured.close();
   });
