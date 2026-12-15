@@ -34,16 +34,18 @@ interface PlatformEvents {
 }
 
 function* pushBatches(rows: NoteRows) {
-  const { books, items, attachments } = rows;
-  let b = 0, i = 0, a = 0;
-  while (b < books.length || i < items.length || a < attachments.length) {
+  const { books, items, attachments, collageStates } = rows;
+  let b = 0, i = 0, a = 0, c = 0;
+  while (b < books.length || i < items.length || a < attachments.length || c < collageStates.length) {
     const bookBatch = books.slice(b, b + SYNC_PAGE_SIZE);
     const itemBatch = items.slice(i, i + SYNC_PAGE_SIZE - bookBatch.length);
     const attachmentBatch = attachments.slice(a, a + SYNC_PAGE_SIZE - bookBatch.length - itemBatch.length);
+    const collageBatch = collageStates.slice(c, c + SYNC_PAGE_SIZE - bookBatch.length - itemBatch.length - attachmentBatch.length);
     b += bookBatch.length;
     i += itemBatch.length;
     a += attachmentBatch.length;
-    yield { books: bookBatch, items: itemBatch, attachments: attachmentBatch };
+    c += collageBatch.length;
+    yield { books: bookBatch, items: itemBatch, attachments: attachmentBatch, collageStates: collageBatch };
   }
 }
 
@@ -229,7 +231,7 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
         const result = await authorized(current, (token, signal) => client.syncPush(batch, token, signal));
         if (!active(current)) return;
         const conflicts = decodeRows(result.conflicts);
-        if (conflicts.books.length || conflicts.items.length || conflicts.attachments.length) {
+        if (conflicts.books.length || conflicts.items.length || conflicts.attachments.length || conflicts.collageStates.length) {
           await repo.applyRemoteChanges(conflicts, null, now(), userId, signal, batch);
         }
         await repo.markSynced(result.applied, now(), batch, userId, signal);

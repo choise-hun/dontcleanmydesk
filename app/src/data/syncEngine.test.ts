@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { book, memoryDb, NOW } from './notes.testSupport';
+import { book, collage, memoryDb, NOW, placement } from './notes.testSupport';
 import { createSyncEngine } from './syncEngine';
 import { createV1Client, type V1User, type WireRows } from './v1Client';
 
@@ -20,7 +20,7 @@ function setup(initialUser: V1User | null = null, onFirstRefresh?: () => Respons
   const push = vi.fn<(rows: WireRows, signal: AbortSignal) => Response | Promise<Response>>((rows) => json({
     applied: {
       books: rows.books.map(({ id }) => id), items: rows.items.map(({ id }) => id),
-      attachments: rows.attachments.map(({ id }) => id), collageStates: [],
+      attachments: rows.attachments.map(({ id }) => id), collageStates: rows.collageStates.map(({ bookId }) => bookId),
     },
     conflicts: emptyRows,
     cursor: 999,
@@ -73,6 +73,65 @@ describe('WP-3-3 sync engine', () => {
   afterEach(() => {
     vi.clearAllTimers();
     vi.useRealTimers();
+  });
+
+  it('U-81 batches collage rows and preserves placements across a push conflict and pull', async () => {
+    const fx = setup();
+    const local = await fx.repo.addTextItem('local collage item');
+    const state = await fx.repo.saveCollageState('default', { placements: [placement(local.id)], lastCycleAt: NOW });
+    await fx.adapter.transact(['collageStates'], {}, () => ({
+      write: { collageStates: Array.from({ length: 500 }, (_, index) => collage('other-' + index, [])) },
+      result: undefined,
+    }));
+    const remote = collage('default', [placement(local.id, { x: 0.4 }),
+      placement('remote-piece', { updatedAt: NOW + 2, removedAt: NOW + 2 })], { updatedAt: NOW + 2 });
+    fx.push.mockImplementationOnce(async (rows) => {
+      await fx.repo.saveCollageState('default', {
+        lastCycleAt: NOW, placements: [placement(local.id, { x: 0.35, updatedAt: NOW + 1 })],
+      });
+      return json({
+        applied: {
+          books: rows.books.map(({ id }) => id), items: rows.items.map(({ id }) => id),
+          attachments: [], collageStates: rows.collageStates.filter(({ bookId }) => bookId !== 'default').map(({ bookId }) => bookId),
+        },
+        conflicts: { ...emptyRows, collageStates: [remote] }, cursor: 700,
+      });
+    });
+    fx.pull.mockImplementationOnce(() => json({
+      ...emptyRows, nextCursor: 5, hasMore: false, collageStates: [{
+        ...remote, deletedAt: undefined, placements: [...remote.placements, { ...placement('pulled'), removedAt: undefined }],
+      }],
+    }));
+    await fx.login();
+    const batches = fx.push.mock.calls.map(([rows]) => rows);
+    expect(batches.map((rows) => rows.books.length + rows.items.length + rows.attachments.length + rows.collageStates.length))
+      .toEqual([500, 3]);
+    expect(batches.flatMap((rows) => rows.collageStates)).toContainEqual((({ openedAt: _, ...wire }) => wire)(state));
+    const merged = fx.repo.getSnapshot().collageStates.find(({ bookId }) => bookId === 'default');
+    expect(merged?.placements).toEqual([
+      placement(local.id, { x: 0.35, updatedAt: NOW + 1 }),
+      remote.placements[1],
+      placement('pulled'),
+    ]);
+    expect(merged?.deletedAt).toBeNull();
+    expect((await fx.repo.collectDirty()).collageStates).toEqual([merged]);
+    expect((await fx.repo.getSyncState()).cursor).toBe(5);
+    await fx.engine.syncNow();
+    expect(fx.push.mock.calls.at(-1)?.[0].collageStates).toEqual([(({ openedAt: _, ...wire }) => wire)(merged!)]);
+    expect((await fx.repo.collectDirty()).collageStates).toEqual([]);
+    const otherUser = new AbortController().signal;
+    expect(await fx.repo.connectSync('other-user', otherUser)).toBe(false);
+    await fx.repo.applyRemoteChanges({ ...emptyRows, books: [], items: [], attachments: [],
+      collageStates: [collage('default', [], { deletedAt: NOW + 5, updatedAt: NOW + 5 })] },
+    10, NOW, 'other-user', otherUser);
+    expect(fx.repo.getSnapshot().collageStates.find(({ bookId }) => bookId === 'default')).toEqual(merged);
+    await fx.repo.connectSync('owner', new AbortController().signal);
+    const tiedRemote = { ...merged!, deletedAt: NOW + 9 };
+    await fx.repo.applyRemoteChanges({ ...emptyRows, books: [], items: [], attachments: [], collageStates: [tiedRemote] },
+      11, NOW, 'owner', new AbortController().signal, { books: [], items: [], attachments: [], collageStates: [merged!] });
+    expect(fx.repo.getSnapshot().collageStates.find(({ bookId }) => bookId === 'default')).toBeUndefined();
+    expect((await fx.repo.collectDirty()).collageStates).toEqual([]);
+    fx.stop();
   });
 
   it('U-55 debounces changes for five seconds and pulls on focus and every 60 seconds', async () => {

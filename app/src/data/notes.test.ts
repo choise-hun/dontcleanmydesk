@@ -6,7 +6,7 @@ import {
 } from './notes';
 import type { Attachment, Item, StoredFile } from './notes';
 
-import { book, deps, memoryDb, NOW } from './notes.testSupport';
+import { book, collage, deps, memoryDb, NOW, placement } from './notes.testSupport';
 
 describe('WP-2-1 notes', () => {
   it('U-01 빈 DB에 기본 노트와 meta를 만들고 진행 중 init을 합친다', async () => {
@@ -56,7 +56,7 @@ describe('WP-2-1 notes', () => {
     const db = memoryDb({ books, meta: { defaultBookId: dead.id } });
     await db.repo.init();
     expect(db.repo.getSnapshot().defaultBookId).toBe(first.id);
-    expect(db.read()).toEqual({ books, meta: { defaultBookId: first.id }, items: [], attachments: [] });
+    expect(db.read()).toEqual({ books, meta: { defaultBookId: first.id }, items: [], attachments: [], collageStates: [] });
   });
 
   it('U-05 정리한 본문과 D11 기본값을 UUID v7로 저장한다', async () => {
@@ -163,12 +163,13 @@ describe('WP-2-2 notes', () => {
     const { repo, read, transact, a, b, first, second, deleted, other } = await deletionFixture();
     const moved = [first, second].map((item) => ({ ...item, bookId: a.id, updatedAt: NOW }));
     await expect(repo.deleteBook(b.id, 'move')).resolves.toEqual({ moved: 2, deleted: 0 });
-    expect(transact.mock.calls).toEqual([[['books', 'items', 'meta']]]);
+    expect(transact.mock.calls).toEqual([[['books', 'items', 'collageStates', 'meta']]]);
     expect(read()).toEqual({
       books: [a, { ...b, deletedAt: NOW, updatedAt: NOW }],
       items: [deleted, other, ...moved],
       attachments: [],
-      meta: { defaultBookId: a.id, syncDirty: { books: ['b'], items: ['b1', 'b2'], attachments: [] }, syncLocalAt: 0 },
+      collageStates: [],
+      meta: { defaultBookId: a.id, syncDirty: { books: ['b'], items: ['b1', 'b2'], attachments: [], collageStates: [] }, syncLocalAt: 0 },
     });
     expect(repo.getSnapshot().books).toEqual([a]);
     expect(repo.getSnapshot().items).toEqual([moved[1], moved[0], other]);
@@ -529,7 +530,7 @@ describe('WP-2-3 notes', () => {
     expect(db.repo.getSnapshot().attachments).toEqual([activeAtt]);
     expect(db.loadAll).toHaveBeenCalledOnce();
     const loaded = await db.loadAll.mock.results[0].value;
-    expect(Object.keys(loaded).sort()).toEqual(['attachments', 'books', 'items', 'meta']);
+    expect(Object.keys(loaded).sort()).toEqual(['attachments', 'books', 'collageStates', 'items', 'meta']);
     expect(db.readFileCalls).not.toHaveBeenCalled();
 
     await expect(db.repo.readFile('idb-file:k')).resolves.toBe(blob1);
@@ -1301,10 +1302,10 @@ describe('WP-3-3 local sync', () => {
     expect(await db.repo.purgeExpired()).toEqual({ books: 0, items: 0, attachments: 0, files: 0 });
     expect(db.files().has(key)).toBe(true);
     const sent = await db.repo.collectDirty();
-    await db.repo.markSynced({ books: ['deleted'], items: ['m'], attachments: [] }, NOW, sent, 'user', signal);
+    await db.repo.markSynced({ books: ['deleted'], items: ['m'], attachments: [], collageStates: [] }, NOW, sent, 'user', signal);
     expect(await db.repo.purgeExpired()).toEqual({ books: 1, items: 1, attachments: 0, files: 0 });
     expect(db.files().has(key)).toBe(true);
-    await db.repo.markSynced({ books: [], items: [], attachments: ['a'] }, NOW, sent, 'user', signal);
+    await db.repo.markSynced({ books: [], items: [], attachments: ['a'], collageStates: [] }, NOW, sent, 'user', signal);
     expect(await db.repo.purgeExpired()).toEqual({ books: 0, items: 0, attachments: 1, files: 1 });
     expect(db.files().has(key)).toBe(false);
   });
@@ -1321,6 +1322,7 @@ describe('WP-3-3 local sync', () => {
       items: [memo('stale', 'local', { updatedAt: NOW - 1, title: 'stale' }),
         memo('new', 'winning', { updatedAt: NOW + 1, title: 'new' })],
       attachments: [],
+      collageStates: [],
     }, 12, NOW, 'user', signal);
     const { defaultBookId, books, items } = db.repo.getSnapshot();
     expect(defaultBookId).toBe('winning');
@@ -1359,7 +1361,7 @@ describe('WP-3-3 local sync', () => {
     await db.repo.connectSync('user', controller.signal);
     const before = db.read();
     db.beforeDecide.mockImplementationOnce(() => controller.abort());
-    await db.repo.applyRemoteChanges({ books: [], items: [memo('late', 'default')], attachments: [] },
+    await db.repo.applyRemoteChanges({ books: [], items: [memo('late', 'default')], attachments: [], collageStates: [] },
       20, NOW, 'user', controller.signal);
     expect(db.read()).toEqual(before);
   });
@@ -1391,7 +1393,7 @@ describe('WP-3-3 local sync', () => {
     await db.repo.connectSync('user', signal);
     await db.repo.applyRemoteChanges({
       books: [book('default', { coverLocalUri: null, coverRemoteKey: null, updatedAt: NOW + 10 })],
-      items: [], attachments: [],
+      items: [], attachments: [], collageStates: [],
     }, 15, NOW + 10, 'user', signal);
     expect(db.repo.getSnapshot().books[0]).toMatchObject({
       id: 'default', coverLocalUri: null, coverRemoteKey: null,
@@ -1424,5 +1426,99 @@ describe('WP-3-3 local sync', () => {
     releaseStale(staleSnapshot);
     await pendingReload;
     expect(db.repo.getSnapshot().items.map((item) => item.id)).toContain(localItem.id);
+  });
+});
+describe('WP-4-1 collage persistence', () => {
+  it('U-78 restores placement from storage and saves seen counters and touch together', async () => {
+    const item = memo('placed', 'default');
+    const db = memoryDb({ books: [book('default')], items: [item],
+      meta: { syncDirty: { books: [], items: [], attachments: [] } } });
+    const pose = placement(item.id, { touchedAt: NOW - 1 });
+    const saved = await db.repo.saveCollageState('default', { placements: [pose], lastCycleAt: NOW });
+    const peer = createNotesRepo(db.adapter, { ...deps, now: () => NOW + 10 });
+    await peer.init();
+    expect(peer.getSnapshot().collageStates).toEqual([saved]);
+    db.failNextWrite();
+    await expect(peer.recordItemSeen([item.id], { touchBookId: 'default' })).rejects.toMatchObject({ code: 'quota' });
+    expect(db.read().collageStates).toEqual([saved]);
+    expect(db.read().items[0].seenCount).toBe(item.seenCount);
+    await peer.recordItemSeen([item.id, item.id], { touchBookId: 'default' });
+    await db.repo.reload();
+    expect(db.repo.getSnapshot().items[0]).toMatchObject({ seenCount: item.seenCount + 1, lastSeenAt: NOW + 10 });
+    expect(db.repo.getSnapshot().collageStates[0].placements[0]).toMatchObject({
+      ...pose, touchedAt: NOW + 10, updatedAt: NOW + 10,
+    });
+    expect(db.repo.getSnapshot().collageStates[0].openedAt).toBe(NOW);
+    expect((await peer.exportAllData()).collageStates).toEqual(db.read().collageStates);
+  });
+
+  it('U-79 commits move and delete tombstones atomically and blocks a stale save from restoring a piece', async () => {
+    const db = memoryDb({
+      books: [book('default'), book('other', { isDefault: false })],
+      items: [memo('move', 'other'), memo('delete', 'other')],
+      collageStates: [collage('other', [placement('move'), placement('delete')]), collage('default', [])],
+    });
+    const edit = { base: { bookId: 'other' }, patch: { bookId: 'default' } };
+    await db.repo.init();
+    db.failNextWrite();
+    await expect(db.repo.updateEditorItem('move', edit)).rejects.toMatchObject({ code: 'quota' });
+    expect(db.read().items.find(({ id }) => id === 'move')?.bookId).toBe('other');
+    expect(db.read().collageStates.find(({ bookId }) => bookId === 'other')?.placements[0].removedAt).toBeNull();
+    await db.repo.updateEditorItem('move', edit);
+    expect(db.read().items.find(({ id }) => id === 'move')?.bookId).toBe('default');
+    expect(db.repo.getSnapshot().collageStates.find(({ bookId }) => bookId === 'default')?.placements).toEqual([]);
+    await db.repo.deleteItem('delete');
+    await db.repo.saveCollageState('other', { placements: [placement('move'), placement('delete')], lastCycleAt: NOW });
+    expect(db.repo.getSnapshot().collageStates.find(({ bookId }) => bookId === 'other')?.placements.map((p) => p.removedAt))
+      .toEqual([NOW, NOW]);
+    await db.repo.deleteBook('other', 'move');
+    expect(db.read().collageStates.find(({ bookId }) => bookId === 'other')?.deletedAt).toBe(NOW);
+    expect(db.repo.getSnapshot().collageStates.map(({ bookId }) => bookId)).toEqual(['default']);
+    await expect(db.repo.saveCollageState('other', { placements: [], lastCycleAt: NOW }))
+      .rejects.toMatchObject({ code: 'book_unavailable' });
+  });
+
+  it('U-79 retains a dirty collage tombstone until the server acknowledges it', async () => {
+    const gone = NOW - RETENTION_MS;
+    const tombstone = collage('gone', [], { deletedAt: gone, updatedAt: gone });
+    const db = memoryDb({ books: [book('default'), book('gone', { isDefault: false, deletedAt: gone })],
+      collageStates: [tombstone] });
+    const signal = new AbortController().signal;
+    await db.repo.connectSync('owner', signal);
+    const sent = await db.repo.collectDirty();
+    await db.repo.markSynced({ books: ['gone'], items: [], attachments: [], collageStates: [] }, NOW, sent, 'owner', signal);
+    await db.repo.purgeExpired();
+    expect(db.read().collageStates).toEqual([tombstone]);
+    await db.repo.markSynced({ books: [], items: [], attachments: [], collageStates: ['gone'] }, NOW, sent, 'owner', signal);
+    await db.repo.purgeExpired();
+    expect(db.read().collageStates).toEqual([]);
+  });
+
+  it('U-80 replaces the previous user blob and preserves user thumbnails through automatic updates', async () => {
+    const url = 'https://example.com/page';
+    const link = memo('link', 'default', { content: url, sourceUrl: url, type: 'link' });
+    const db = memoryDb({ books: [book('default')], items: [link] });
+    const { item, attachment } = await db.repo.addFileItem(new Blob(['image'], { type: 'image/png' }));
+    const red = new Blob(['red'], { type: 'image/png' });
+    const blue = new Blob(['blue'], { type: 'image/png' });
+    const old = await db.repo.setUserThumbnail(item.id, red);
+    const next = await db.repo.setUserThumbnail(item.id, blue);
+    const linkWithThumbnail = await db.repo.setUserThumbnail(link.id, red);
+    expect(next.thumbnailSource).toBe('user');
+    expect(next.thumbnailRemoteKey).toBeNull();
+    expect(next.thumbnailLocalUri).not.toBe(old.thumbnailLocalUri);
+    expect(await db.repo.readFile(old.thumbnailLocalUri ?? '')).toBeNull();
+    await expect(db.repo.setUserThumbnail(item.id, new Blob(['bad'], { type: 'text/plain' })))
+      .rejects.toMatchObject({ code: 'invalid' });
+    await db.repo.applyMedia(item.id, attachment.id, {
+      width: 100, height: 120, durationMs: null, thumbnail: { blob: red, source: 'resize' },
+    });
+    expect(await db.repo.applyLinkPreview(link.id, url, {
+      type: 'link', title: 'Preview', description: null, siteName: null, imageUrl: null, thumbnailBlob: blue,
+    })).toBe(true);
+    const loaded = db.repo.getSnapshot().items;
+    expect(loaded.find(({ id }) => id === item.id)?.thumbnailLocalUri).toBe(next.thumbnailLocalUri);
+    expect(loaded.find(({ id }) => id === link.id)?.thumbnailLocalUri).toBe(linkWithThumbnail.thumbnailLocalUri);
+    expect(await (await db.repo.readFile(next.thumbnailLocalUri ?? ''))?.text()).toBe('blue');
   });
 });
