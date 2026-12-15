@@ -458,11 +458,11 @@ for (const [width, colorScheme] of [...[320, ...WIDTHS].map((w) => [w, 'light'])
       expect(Math.min(w, h)).toBeGreaterThanOrEqual(44);
     }
 
-    const paperOverflow = await page.locator('#memoDialog [class*="paper"]').evaluate((el) => getComputedStyle(el).overflowY);
-    expect(paperOverflow).toBe('auto');
+    const bodyOverflow = await page.locator('#memoDialog [class*="dialogBody"]').evaluate((el) => getComputedStyle(el).overflowY);
+    expect(bodyOverflow).toBe('auto');
     await page.getByRole('button', { name: '미리보기' }).click();
-    const paperScrollable = await page.locator('#memoDialog [class*="paper"]').evaluate((el) => el.scrollHeight > el.clientHeight);
-    expect(paperScrollable).toBe(true);
+    const bodyScrollable = await page.locator('#memoDialog [class*="dialogBody"]').evaluate((el) => el.scrollHeight > el.clientHeight);
+    expect(bodyScrollable).toBe(true);
     await page.getByRole('button', { name: '미리보기' }).click();
 
     const { fails, warns } = await checkLayout(page, { width });
@@ -1147,4 +1147,37 @@ test('E-79 ⋮ 메뉴에서 썸네일을 바꾸면 512px 이하로 저장되고 
   await page.locator('#shelfList li > button[data-book-id]').first().click();
   await expect(page.locator('#book-collage canvas')).toBeVisible({ timeout: 15000 });
   await expect(page.locator('[data-collage-surface]')).toHaveAttribute('aria-busy', 'false');
+});
+
+test('E-26 explicitSave dirty 상태에서 beforeunload·뒤로가기 이탈을 막는다', async ({ page }) => {
+  await start(page);
+  await saveQuick(page, '이탈 가드 원본 메모');
+  await quickInput(page).blur();
+
+  await rows(page).first().locator('button').click();
+  await expect(editor(page)).toBeVisible();
+
+  const cleanPrevented = await page.evaluate(() => {
+    const ev = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  });
+  expect(cleanPrevented).toBe(false);
+
+  await page.locator('#editorTitle').fill('수정된 제목');
+
+  const dirtyPrevented = await page.evaluate(() => {
+    const ev = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  });
+  expect(dirtyPrevented).toBe(true);
+
+  await page.goBack();
+  await expect(editor(page)).toBeVisible();
+  await expect(page.locator('#memoDiscardWarn')).toBeVisible();
+
+  await page.locator('#memoDiscardWarn').getByRole('button', { name: '버리기' }).click();
+  await expect(editor(page)).toBeHidden();
+  await expect(rows(page).first()).toContainText('이탈 가드 원본 메모');
 });

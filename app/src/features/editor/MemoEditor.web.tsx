@@ -359,8 +359,27 @@ function errorMessage(error: unknown): { message: string; conflict?: boolean; mi
   return { message: '저장하지 못했어요. 다시 시도하거나 편집을 폐기할 수 있어요.' };
 }
 
+const MEMO_EDITOR_HISTORY_GUARD = '__memoEditorDirtyGuard';
+
+function readHistoryStateObject(): Record<string, unknown> | null {
+  const state = window.history.state;
+  return state && typeof state === 'object' ? state as Record<string, unknown> : null;
+}
+
 function sameTagList(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+function isExplicitDraftDirty(
+  current: EditorDraft,
+  base: EditorBase,
+  pendingTagInput: string,
+): boolean {
+  return (current.title.trim() || null) !== base.title
+    || current.content !== base.content
+    || current.bookId !== base.bookId
+    || !sameTagList(current.tags, base.tags)
+    || Boolean(pendingTagInput.trim());
 }
 
 export default function MemoEditor({
@@ -659,6 +678,21 @@ export default function MemoEditor({
     queueRef.current = run.catch(() => false);
     return run;
   }
+
+  const tagInputRef = useRef(tagInput);
+  const unavailableRef = useRef(unavailable);
+  useLayoutEffect(() => {
+    tagInputRef.current = tagInput;
+    unavailableRef.current = unavailable;
+  });
+
+  function hasExplicitDirty(): boolean {
+    if (!explicitSave || unavailableRef.current) return false;
+    return isExplicitDraftDirty(draftRef.current, baseRef.current, tagInputRef.current);
+  }
+
+  const explicitDirty = explicitSave && !unavailable
+    && isExplicitDraftDirty(draft, baseRef.current, tagInput);
 
   const flushRef = useRef(flush);
   useLayoutEffect(() => { flushRef.current = flush; });
@@ -966,10 +1000,7 @@ export default function MemoEditor({
       return;
     }
     if (explicitSave) {
-      const { title, content, tags, bookId } = draftRef.current;
-      const base = baseRef.current;
-      if ((title.trim() || null) !== base.title || content !== base.content || bookId !== base.bookId
-        || !sameTagList(tags, base.tags) || tagInput.trim()) {
+      if (hasExplicitDirty()) {
         setDiscard(true);
         requestAnimationFrame(() => discardButton.current?.focus());
       } else onClose();
@@ -983,6 +1014,43 @@ export default function MemoEditor({
     }
     onClose();
   }
+
+  const requestCloseRef = useRef(requestClose);
+  const hasExplicitDirtyRef = useRef(hasExplicitDirty);
+  useLayoutEffect(() => {
+    requestCloseRef.current = requestClose;
+    hasExplicitDirtyRef.current = hasExplicitDirty;
+  });
+
+  useEffect(() => {
+    if (!explicitDirty) return undefined;
+    const currentState = readHistoryStateObject() ?? {};
+    if (currentState[MEMO_EDITOR_HISTORY_GUARD] !== sessionId) {
+      window.history.pushState({ ...currentState, [MEMO_EDITOR_HISTORY_GUARD]: sessionId }, '', window.location.href);
+    }
+    function onBeforeUnload(event: BeforeUnloadEvent) {
+      if (!hasExplicitDirtyRef.current()) return;
+      event.preventDefault();
+      event.returnValue = '';
+    }
+    function onPopState() {
+      if (!hasExplicitDirtyRef.current()) return;
+      const state = readHistoryStateObject() ?? {};
+      if (state[MEMO_EDITOR_HISTORY_GUARD] !== sessionId) {
+        window.history.pushState({ ...state, [MEMO_EDITOR_HISTORY_GUARD]: sessionId }, '', window.location.href);
+      }
+      void requestCloseRef.current();
+    }
+    window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('popstate', onPopState);
+      if (readHistoryStateObject()?.[MEMO_EDITOR_HISTORY_GUARD] === sessionId) {
+        window.history.back();
+      }
+    };
+  }, [explicitDirty, sessionId]);
 
   async function saveAndClose() {
     if (savingRef.current || deletingRef.current || attachingRef.current || settingThumbRef.current || composingRef.current) return;
