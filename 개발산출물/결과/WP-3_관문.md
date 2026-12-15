@@ -1,7 +1,7 @@
 # WP-3 통합 관문 결과
 
 - 2026-12-15, Windows, Codex. PR #20 머지 커밋 `68ebcd0`의 `origin/main` 포함을 확인하고 로컬 `main`을 fast-forward했다. 기준 확인 시 `step/WP-3-4`의 작업 트리와 인덱스가 깨끗했다. 작업 중 나타난 `README.md`의 별도 변경은 보존했다.
-- **조건부.** 이번 재현 범위의 미해결 S1은 0건이다. DEF-016(S2)은 WP-4 구현 전에 처리한다. Codex는 WP-3-2~4 구현 기록과 같은 모델 계열이다. 하네스 §5의 최종 교차 모델 판정은 Claude 또는 Gemini가 맡는다.
+- **기술 검증 기준 미해결 S1·S2 각 0건.** DEF-015와 DEF-016을 수정하고 재검증했다. 검증 모델은 Codex이며, 하네스 §5에서 요구하는 다른 회사 모델의 판정은 남아 있다.
 
 ## 1. 하네스 §5의 일곱 항목
 
@@ -55,7 +55,17 @@
 | ID | 등급 | 처리 |
 | --- | --- | --- |
 | DEF-015 | S1 | 비활성 계정의 기존 Access JWT가 서버 보호 경로에서 유효했다. `f35e186`으로 공통 인증과 push 잠금을 수정하고 H2·PostgreSQL·브라우저 경로를 재검증했다. |
-| DEF-016 | S2 | 같은 프로필의 두 탭이 저장된 세션을 동시에 복원할 때, 로컬 Chromium에서 정상 갱신 요청 두 건의 응답이 200·401로 갈라지고 401 탭이 로그아웃 화면으로 돌아갔다. 두 탭 공유 쿠키의 서버 회전은 한 번만 성공하고 앱의 갱신 공유는 한 세션 객체 내부에 있다. **WP-4 구현 착수 전** 교차 마감 담당이 두 탭 복원·명시 로그아웃·취소 회귀와 함께 처리한다. |
+| DEF-016 | S2 | 같은 프로필의 두 탭이 저장된 세션을 동시에 복원할 때, 로컬 Chromium에서 정상 갱신 요청 두 건의 응답이 200·401로 갈라지고 401 탭이 로그아웃 화면으로 돌아갔다. `367215a`에서 같은 출처의 인증 쿠키 작업을 Web Locks로 직렬화하고 로그아웃을 다른 탭에 전달했다. E-64로 수정 전 실패와 수정 후 성공을 확인했다. |
 | DEF-017 | S3 | 명세의 옛 push 커서 의사코드와 진행 파일의 머지 상태를 갱신했다. |
 
 PR #17의 DNS 조회 스레드·기한, #18의 동률 placement, #19의 썸네일·표지·시작 시 재시도, #20의 이미 열린 홈 탭 갱신 인라인 리뷰를 조회했다. 수정 커밋은 각각 `4fb2e8f`, `4d9e264`, `82a2d0e`, `db8eabe`이며 대응 경로를 현행 코드와 회귀로 대조했다. [PR #17](https://github.com/choise-hun/dontcleanmydesk/pull/17) [PR #18](https://github.com/choise-hun/dontcleanmydesk/pull/18) [PR #19](https://github.com/choise-hun/dontcleanmydesk/pull/19) [PR #20](https://github.com/choise-hun/dontcleanmydesk/pull/20)
+
+## 5. DEF-016 수정과 독립 재실행 (2026-12-15 / Windows / Codex)
+
+- `122578d`에서 시작해 `origin/main=68ebcd0`과 PR #20 머지 포함을 재확인했다. 작업 트리에 있던 `README.md` 변경은 유지했다.
+- 인증 쿠키 작업은 [웹 연결](../../app/src/pwa.web.ts)에서 잠금을 얻고 [동기화 엔진](../../app/src/data/syncEngine.ts)이 세션 상태를 관리한다. 이미 전송한 refresh의 응답을 기다려 회전 쿠키를 받은 뒤 다음 인증 작업이 진행된다. 대기 중 취소는 잠금 요청을 중단하고 실행 중 취소는 세션 결과 적용을 차단한다. 새로고침 뒤에도 로그아웃 상태가 유지되고 로컬 노트는 보존된다.
+- E-64를 수정 전 export에서 실행해 `[200, 401]`로 실패하는 것을 확인했다. 수정 후 두 탭 갱신 `[200, 200]`, 진행 중 갱신 뒤 로그아웃 `204`, 두 탭의 로그인 진입 표시와 refresh 쿠키 삭제가 통과했다. E-64와 E-54 로그인 화면 이탈 취소를 각각 3회 반복했다.
+- DEF-015를 소스에서 다시 확인했다. 동기화 push/pull과 업로드 발급·파일 조회의 공통 인증은 JWT 검증 뒤 활성 계정을 조회한다. push 쓰기 직전에도 활성 계정 조건으로 잠근다. 비활성 계정의 기존 Access JWT가 `401 unauthorized`가 되는 서버 회귀를 H2 전체 빌드에서 다시 실행했다.
+- 앱 typecheck·lint·Vitest 102개·Node 테스트 15개 및 웹 export(`BUILD_ID=88f04c63b0ab`)를 다시 통과했다. 서버 `gradlew.bat clean build`의 H2 전체 32개와 격리 PostgreSQL 동기화 7개·로컬 파일 5개도 통과했다.
+- 새 export와 로컬 Ktor/PostgreSQL에 대해 `home`, `capture`, `book-sheet`, `memo-editor`, `pwa`, `sync-settings` Playwright spec 전체 146개를 다시 통과했다. `LAYOUT_STRICT=1`의 E-60·E-61 7개도 통과했다.
+- Chromium의 로컬 HTTP 환경에서 확인했다. Web Locks가 없는 환경은 기존 탭별 쿠키 작업을 사용한다. Safari·네이티브와 운영 HTTPS 환경은 이번에도 실행하지 않았다.
