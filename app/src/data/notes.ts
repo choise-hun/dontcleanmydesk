@@ -893,6 +893,10 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         }));
         const items = mergeRows(got.items, incoming.items, sent?.items ?? [], itemsDirty, (row, before) => ({
           ...row,
+          seenCount: Math.max(before?.seenCount ?? 0, row.seenCount),
+          lastSeenAt: before?.lastSeenAt != null && row.lastSeenAt != null
+            ? Math.max(before.lastSeenAt, row.lastSeenAt)
+            : (before?.lastSeenAt ?? row.lastSeenAt),
           thumbnailLocalUri: before && samePendingOrRemote(before.thumbnailRemoteKey, row.thumbnailRemoteKey, before.updatedAt, row.updatedAt)
             && before.thumbnailSource === row.thumbnailSource && before.sourceUrl === row.sourceUrl ? before.thumbnailLocalUri : null,
         }));
@@ -1043,26 +1047,46 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       if (!itemIds.length) return;
       await init();
       const now = deps.now();
-      const stores: StoreName[] = touchBookId ? ['items', 'collageStates'] : ['items'];
-      const changed = await transactLocal(stores, {
-        items: [...new Set(itemIds)], collageStates: touchBookId ? [touchBookId] : undefined,
-      }, ({ items, collageStates }) => {
+      const stores: StoreName[] = touchBookId ? ['items', 'collageStates', 'meta'] : ['items'];
+      const outcome = await db.transact(stores, {
+        items: [...new Set(itemIds)],
+        collageStates: touchBookId ? [touchBookId] : undefined,
+        meta: touchBookId ? ['syncDirty', 'syncUserId', 'syncLocalAt'] : undefined,
+      }, ({ items, collageStates, meta }) => {
         const seen = items.filter(active).map((item) => ({
-          ...item, seenCount: item.seenCount + 1, lastSeenAt: Math.max(now, item.lastSeenAt ?? 0), updatedAt: now,
+          ...item, seenCount: item.seenCount + 1, lastSeenAt: Math.max(now, item.lastSeenAt ?? 0),
         }));
         const touched = new Set(seen.filter((item) => item.bookId === touchBookId).map((item) => item.id));
         const state = collageStates.find(active);
-        const write: TxWrite = { items: seen };
+        const write: TxWrite = seen.length ? { items: seen } : {};
+        let touchedCollage = false;
         if (state?.placements.some((p) => touched.has(p.itemId) && p.removedAt === null)) {
+          let localAt = Number(meta.syncLocalAt ?? 0);
+          let nextUpdatedAt = Math.max(now, state.updatedAt + 1);
+          if (meta.syncUserId) {
+            nextUpdatedAt = Math.max(nextUpdatedAt, localAt + 1);
+            localAt = nextUpdatedAt;
+          }
+          const dirty = readDirty(meta);
+          dirty.collageStates = [...new Set([...dirty.collageStates, state.bookId])];
           write.collageStates = [{
-            ...state, updatedAt: Math.max(now, state.updatedAt + 1),
+            ...state, updatedAt: nextUpdatedAt,
             placements: state.placements.map((p) => touched.has(p.itemId) && p.removedAt === null
               ? { ...p, touchedAt: Math.max(now, p.touchedAt), updatedAt: Math.max(now, p.updatedAt + 1) } : p),
           }];
+          write.meta = { syncDirty: dirty, syncLocalAt: localAt };
+          touchedCollage = true;
         }
-        return { write, result: seen.length > 0 };
+        return { write, result: { changed: seen.length > 0, touchedCollage } };
       });
-      if (changed) await refreshSnapshot();
+      if (outcome.changed) {
+        localWriteSeq++;
+        void askPersist();
+        if (outcome.touchedCollage) {
+          for (const listener of changes) listener();
+        }
+        await refreshSnapshot();
+      }
     },
     async setUserThumbnail(itemId, blob) {
       if (!blob.type.startsWith('image/') || !blob.size || blob.size > COVER_IMAGE_MAX_BYTES) {

@@ -1445,12 +1445,34 @@ describe('WP-4-1 collage persistence', () => {
     expect(db.read().items[0].seenCount).toBe(item.seenCount);
     await peer.recordItemSeen([item.id, item.id], { touchBookId: 'default' });
     await db.repo.reload();
-    expect(db.repo.getSnapshot().items[0]).toMatchObject({ seenCount: item.seenCount + 1, lastSeenAt: NOW + 10 });
+    expect(db.repo.getSnapshot().items[0]).toMatchObject({
+      seenCount: item.seenCount + 1, lastSeenAt: NOW + 10, updatedAt: item.updatedAt,
+    });
+    expect((await peer.collectDirty()).items).toEqual([]);
+    expect((await peer.collectDirty()).collageStates.map(({ bookId }) => bookId)).toEqual(['default']);
     expect(db.repo.getSnapshot().collageStates[0].placements[0]).toMatchObject({
       ...pose, touchedAt: NOW + 10, updatedAt: NOW + 10,
     });
     expect(db.repo.getSnapshot().collageStates[0].openedAt).toBe(NOW);
     expect((await peer.exportAllData()).collageStates).toEqual(db.read().collageStates);
+  });
+
+  it('U-78b drops placements for items not owned by the target book on saveCollageState (DEF-019)', async () => {
+    const db = memoryDb({
+      books: [book('default'), book('other', { isDefault: false })],
+      items: [
+        memo('own', 'default'),
+        memo('foreign', 'other'),
+        memo('deleted', 'default', { deletedAt: NOW - 1 }),
+      ],
+    });
+    await db.repo.init();
+    const saved = await db.repo.saveCollageState('default', {
+      placements: [placement('own'), placement('foreign'), placement('deleted'), placement('missing')],
+      lastCycleAt: NOW,
+    });
+    expect(saved.placements.map((p) => p.itemId)).toEqual(['own']);
+    expect(db.read().collageStates[0].placements.map((p) => p.itemId)).toEqual(['own']);
   });
 
   it.each(['edit', 'delete'])('U-79 distinguishes a recent move (%s) from a new memo', async (mode) => {
