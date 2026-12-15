@@ -90,7 +90,7 @@ test('E-54 가입·로그인·새로고침과 두 기기 양방향 동기화, �
     await expect(b.locator('#shelf')).toContainText('양방향 노트');
     await b.getByRole('button', { name: 'A에서 처음 작성 열기' }).click();
     await b.locator('#editorTitle').fill('B에서 수정한 제목');
-    await b.locator('#editorBack').click();
+    await b.locator('#editorSave').click();
     await expect(rows(b)).toContainText('B에서 수정한 제목');
     await openSettings(b);
     await syncNow(b);

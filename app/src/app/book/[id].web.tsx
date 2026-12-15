@@ -8,6 +8,7 @@ import { coverClass, CoverFace } from '@/features/books/BookSheet.web';
 import { fileMessage, useCapture } from '@/features/capture/useCapture.web';
 import type { BookSceneHandle, BookSceneProps } from '@/features/collage/useBookCollage.web';
 import MemoEditor from '@/features/editor/MemoEditor.web';
+import useUndoNotice from '@/ui/useUndoNotice.web';
 // @ts-expect-error Expo CSS module
 import rawStyles from '@/features/collage/collage.module.css';
 
@@ -34,6 +35,7 @@ function OpenBook({ book }: { book: Book }) {
   const [failed, setFailed] = useState(false);
   const [error, setError] = useState(false);
   const [editor, setEditor] = useState<string | null>(null);
+  const { offerUndo, undoNotice } = useUndoNotice(styles.notice, 'bookItemUndo');
   const capture = useCapture({ enabled: false, targetBookId: book.id });
   const stage = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<BookSceneHandle>(null);
@@ -152,6 +154,7 @@ function OpenBook({ book }: { book: Book }) {
         onClick={openQuick}
         data-align-group="bookControls:width,height">+</button>}
       {error && <p className={styles.notice} role="alert">콜라주 변경을 반영하지 못했어요.</p>}
+      {undoNotice}
       <p className={styles.toast} role="status">{capture.toast}</p>
       <dialog id="bookQuick" ref={quick} className={styles.quick} aria-labelledby="bookQuickTitle"
         onCancel={event => {
@@ -171,6 +174,8 @@ function OpenBook({ book }: { book: Book }) {
       </dialog>
       {editor && <MemoEditor sessionId={1} itemId={editor} initialBookId={book.id}
         books={books} items={items} attachments={attachments} onClose={() => setEditor(null)}
+        onSaved={() => offerUndo('메모를 저장했어요')}
+        onDeleted={(id, revision) => offerUndo('메모를 삭제했어요', () => notes.restoreItem(id, revision))}
         onAttachmentsInserted={(id, files, created) => capture.enqueueMedia(id, files, created)} />}
     </main>
   );

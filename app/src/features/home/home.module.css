@@ -178,6 +178,35 @@
 .undo:empty, .toast:empty { display: none; }
 .undo, .toast { flex: none; padding: 0 var(--gutter); background: var(--cream); font-size: 13px; overflow-wrap: anywhere; }
 .undoAction { flex: none; }
+
+.allDialog {
+  width: min(560px, calc(100% - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-block);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-lift);
+  overflow: hidden;
+}
+.allDialog::backdrop { background: var(--scrim); }
+.allDialog[data-covered=true] { visibility: hidden; }
+.allDialog[data-covered=true]::backdrop { background: transparent; }
+.allShell { display: flex; flex-direction: column; max-height: calc(100dvh - 34px); }
+.allHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 4px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.allHeader h2 { flex: 1; font-family: var(--font-mono); font-size: 12px; font-weight: 700; line-height: 1.5; }
+.allBody { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 12px 12px; }
+.allFilters { display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 4px; }
+.allFilters button { min-height: 44px; padding-inline: 12px; }
+.allFilters button[aria-pressed=true] { background: var(--select-bg); }
 .toast { padding: 10px; width: fit-content; max-width: min(448px, 100%); margin-inline: auto; }
 .dropOverlay { position: fixed; inset: 0; background: var(--panel-frosted); display: grid; place-items: center; pointer-events: none; z-index: 4; }
 .clipSuggest, .storageNotice { padding: 8px; background: var(--surface); }

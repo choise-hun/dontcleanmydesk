@@ -108,7 +108,11 @@ export type BookDeleteMode = 'move' | 'delete';
 export interface EditorCreateInput { title: string | null; content: string; bookId?: string; tags?: readonly string[] }
 export interface EditorPatch { title?: string | null; content?: string; tags?: string[]; bookId?: string }
 export interface InsertAttachmentsInput { baseContent: string; at: number; files: readonly (Blob & { name?: string })[] }
-export interface EditorUpdateInput { base: EditorPatch; patch: EditorPatch }
+export interface EditorUpdateInput {
+  base: EditorPatch;
+  patch: EditorPatch;
+  draftFiles?: ReadonlyMap<string, File>;
+}
 
 export class NotesError extends Error {
   constructor(readonly code: NotesErrorCode, message: string = code, readonly cause?: unknown) {
@@ -1155,17 +1159,43 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       }
       return latest;
     },
-    async updateEditorItem(id, { base, patch }) {
+    async updateEditorItem(id, { base, patch, draftFiles }) {
       const hasTitle = Object.prototype.hasOwnProperty.call(patch, 'title');
       const hasContent = Object.prototype.hasOwnProperty.call(patch, 'content');
       const hasTags = Object.prototype.hasOwnProperty.call(patch, 'tags');
       const hasBookId = Object.prototype.hasOwnProperty.call(patch, 'bookId');
       const nextTitle = hasTitle ? normalizeItemTitle(patch.title) : undefined;
-      const nextContent = hasContent ? normalizeItemContent(patch.content ?? '') : undefined;
+      let nextContent = hasContent ? normalizeItemContent(patch.content ?? '') : undefined;
       const nextTags = hasTags ? normalizeTags(patch.tags ?? []) : undefined;
       const nextBookId = hasBookId ? patch.bookId : undefined;
       if (hasBookId && !nextBookId) throw new NotesError('book_unavailable');
       await init();
+      const now = deps.now();
+      const stored: StoredFile[] = [];
+      const created: Attachment[] = [];
+      if (nextContent !== undefined && draftFiles?.size) {
+        const tokens = new Set(extractAttachmentTokens(nextContent));
+        const replacements = new Map<string, string>();
+        for (const [token, file] of draftFiles) {
+          if (!tokens.has(token)) continue;
+          const check = checkFile(file);
+          if (!check.ok) throw new NotesError('invalid', check.reason);
+          const key = uuidv7(now, deps.random);
+          const attachmentId = uuidv7(now, deps.random);
+          const mimeType = file.type.toLowerCase();
+          stored.push({ key, blob: file, mimeType, bytes: file.size, createdAt: now });
+          created.push({
+            id: attachmentId, itemId: id, kind: check.kind, mimeType, localUri: FILE_URI_PREFIX + key,
+            remoteKey: null, bytes: file.size, width: null, height: null, durationMs: null, uploadState: 'local',
+            createdAt: now, updatedAt: now, deletedAt: null,
+          });
+          replacements.set(token, attachmentId);
+        }
+        nextContent = nextContent.replace(/!\[\[([^\]]*)\]\]/g, (block, token: string) => {
+          const replacement = replacements.get(token);
+          return replacement ? `![[${replacement}]]` : block;
+        });
+      }
       const baseTokens = hasContent && typeof base.content === 'string'
         ? extractAttachmentTokens(normalizeItemContent(base.content)) : [];
       const nextTokens = hasContent && nextContent !== undefined ? extractAttachmentTokens(nextContent) : [];
@@ -1173,13 +1203,14 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       const needAttachments = hasContent && (baseTokens.length > 0 || nextTokens.length > 0);
       const stores: StoreName[] = needAttachments ? ['books', 'items', 'attachments'] : ['books', 'items'];
       if (hasBookId) stores.push('collageStates');
+      if (created.length) stores.push('files');
       const read: TxRead = {
         collageStates: hasBookId ? 'all' : undefined,
         books: hasBookId && nextBookId ? [nextBookId] : 'all',
         items: [id],
         attachments: needAttachments ? 'all' : undefined,
       };
-      const now = deps.now();
+      const newIds = new Set(created.map((row) => row.id));
       const outcome = await transactLocal<{ item: Item; changed: boolean; removed: string[]; restored: Attachment[] }>(stores, read, (got) => {
         const current = got.items[0];
         if (!current || !active(current)) throw new NotesError('invalid', 'item_unavailable');
@@ -1215,8 +1246,9 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
           if (nextSet.size !== nextTokens.length) throw new NotesError('invalid', 'attachment_token_invalid');
           const currentSet = new Set(currentTokens);
           for (const token of nextTokens) {
+            if (newIds.has(token)) continue;
             const at = owned.find((row) => row.id === token);
-            // 새 파일은 insertAttachments로만 들어온다. 남의·처음 보는 토큰은 거부한다.
+            // 저장하는 초안 파일 외에는 이 메모의 기존 토큰만 허용한다.
             if (!at || (active(at) && !currentSet.has(token))) throw new NotesError('invalid', 'attachment_token_invalid');
             if (!active(at)) restoredRows.push({ ...at, deletedAt: null, updatedAt: now });
           }
@@ -1225,7 +1257,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
           removedRows = owned
             .filter((at) => active(at) && currentSet.has(at.id) && !nextSet.has(at.id))
             .map((at) => ({ ...at, deletedAt: now, updatedAt: now }));
-          const nextRows = owned.map((at) => restoredRows.find((row) => row.id === at.id) ?? at);
+          const nextRows = [...owned.map((at) => restoredRows.find((row) => row.id === at.id) ?? at), ...created];
           const fileBefore = firstBlockAttachment(current.content, got.attachments, current.id);
           const fileAfter = firstBlockAttachment(nextContent, nextRows, current.id);
           const blockBefore = firstBlock(current.content, got.attachments, current.id);
@@ -1289,14 +1321,15 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
           updatedAt: now,
         };
         const updated = resetThumb ? resetAutoThumbnail(merged) : merged;
-        const attachmentWrites = [...removedRows, ...restoredRows];
+        const attachmentWrites = [...removedRows, ...restoredRows, ...created];
         const collageStates = finalBookId !== current.bookId ? [
           ...removePlacement(got.collageStates, current.bookId, id, now),
           ...tuckMoves(got.collageStates, finalBookId, [updated], now),
         ] : [];
         return {
-          write: { items: [updated], attachments: attachmentWrites.length > 0 ? attachmentWrites : undefined, collageStates },
-          result: { item: updated, changed: true, removed: removedRows.map((at) => at.id), restored: restoredRows },
+          write: { items: [updated], attachments: attachmentWrites.length > 0 ? attachmentWrites : undefined,
+            files: stored.length ? stored : undefined, collageStates },
+          result: { item: updated, changed: true, removed: removedRows.map((at) => at.id), restored: [...restoredRows, ...created] },
         };
       });
       if (!outcome.changed) return outcome.item;
