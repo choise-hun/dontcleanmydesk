@@ -172,7 +172,10 @@ export default function NotebookSpread2D({ ref, book, items, stored, hidden, use
           setOptimistic(null);
         }
       } catch {
-        if (request === seq.current) onError();
+        if (request === seq.current) {
+          pending.current ??= change;
+          onError();
+        }
       }
     });
   }, [bookId, onError, userId]);
@@ -267,9 +270,14 @@ export default function NotebookSpread2D({ ref, book, items, stored, hidden, use
             placement={placement} onMove={move} onOpen={(id, trigger) => {
               flush();
               counted.current.add(id);
-              void notes.recordItemSeen([id], { touchBookId: bookId }).catch(() => {
-                counted.current.delete(id);
-                onError();
+              writes.current = writes.current.then(async () => {
+                if (syncEngine.getStatus().user?.id !== userId) return;
+                try {
+                  await notes.recordItemSeen([id], { touchBookId: bookId });
+                } catch {
+                  counted.current.delete(id);
+                  onError();
+                }
               });
               onOpen(id, trigger);
             }} />)}
