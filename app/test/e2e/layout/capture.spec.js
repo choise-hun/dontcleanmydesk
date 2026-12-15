@@ -90,67 +90,84 @@ async function makeMediaBuffers(page) {
   });
 }
 
-test('E-16 v1 저장소를 데이터 손실 없이 v2로 업그레이드한다', async ({ page }) => {
-  await page.goto(HOME);
-  await page.evaluate(async () => {
-    await new Promise((resolve, reject) => {
-      const del = indexedDB.deleteDatabase('collage-notes');
-      del.onsuccess = () => resolve();
-      del.onerror = () => reject(del.error);
-    });
-    const db = await new Promise((resolve, reject) => {
-      const req = indexedDB.open('collage-notes', 1);
-      req.onupgradeneeded = () => {
-        const d = req.result;
-        d.createObjectStore('books', { keyPath: 'id' });
-        d.createObjectStore('items', { keyPath: 'id' });
-        d.createObjectStore('meta');
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(['books', 'items', 'meta'], 'readwrite');
-      const now = Date.now();
-      tx.objectStore('books').put({
-        id: 'book-v1', name: '기존 노트', period: null, coverPreset: 'cover-1', coverLocalUri: null,
-        coverRemoteKey: null, themeId: null, isDefault: true, lastView: 'collage',
-        createdAt: now, updatedAt: now, deletedAt: null,
+for (const version of [1, 2]) {
+  test(`E-16 v${version} 저장소를 데이터 손실 없이 v3으로 업그레이드한다`, async ({ page }) => {
+    await page.goto(HOME);
+    await page.evaluate(async (version) => {
+      await new Promise((resolve, reject) => {
+        const del = indexedDB.deleteDatabase('collage-notes');
+        del.onsuccess = () => resolve();
+        del.onerror = () => reject(del.error);
       });
-      tx.objectStore('items').put({
-        id: 'item-v1', bookId: 'book-v1', type: 'text', typeLocked: false, title: null,
-        content: 'v1 메모', sourceUrl: null, linkMeta: null, thumbnailLocalUri: null,
-        thumbnailRemoteKey: null, thumbnailSource: 'procedural', tags: [], color: '#f1eee8',
-        lastSeenAt: null, seenCount: 0, embedding: null, createdAt: now, updatedAt: now, deletedAt: null,
+      const db = await new Promise((resolve, reject) => {
+        const req = indexedDB.open('collage-notes', version);
+        req.onupgradeneeded = () => {
+          const d = req.result;
+          d.createObjectStore('books', { keyPath: 'id' });
+          d.createObjectStore('items', { keyPath: 'id' });
+          d.createObjectStore('meta');
+          if (version === 2) {
+            d.createObjectStore('attachments', { keyPath: 'id' });
+            d.createObjectStore('files', { keyPath: 'key' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
       });
-      tx.objectStore('meta').put('book-v1', 'defaultBookId');
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    db.close();
-  });
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(Array.from(db.objectStoreNames), 'readwrite');
+        const now = Date.now();
+        tx.objectStore('books').put({
+          id: 'book-v1', name: '기존 노트', period: null, coverPreset: 'cover-1', coverLocalUri: null,
+          coverRemoteKey: null, themeId: null, isDefault: true, lastView: 'collage',
+          createdAt: now, updatedAt: now, deletedAt: null,
+        });
+        tx.objectStore('items').put({
+          id: 'item-v1', bookId: 'book-v1', type: 'text', typeLocked: false, title: null,
+          content: 'v1 메모', sourceUrl: null, linkMeta: null, thumbnailLocalUri: null,
+          thumbnailRemoteKey: null, thumbnailSource: 'procedural', tags: [], color: '#f1eee8',
+          lastSeenAt: null, seenCount: 0, embedding: null, createdAt: now, updatedAt: now, deletedAt: null,
+        });
+        tx.objectStore('meta').put('book-v1', 'defaultBookId');
+        if (version === 2) tx.objectStore('files').put({ key: 'existing', blob: new Blob(['old-file']) });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    }, version);
 
-  await page.goto(HOME);
-  await expect(page.locator('#homeInitError')).toBeHidden();
-  await expect(page.getByRole('button', { name: '기존 노트', exact: true })).toBeVisible();
-  await expect(rows(page)).toHaveCount(1);
-  await expect(rows(page).first()).toContainText('v1 메모');
+    await page.goto(HOME);
+    await expect(page.locator('#homeInitError')).toBeHidden();
+    await expect(page.getByRole('button', { name: '기존 노트', exact: true })).toBeVisible();
+    await expect(rows(page)).toHaveCount(1);
+    await expect(rows(page).first()).toContainText('v1 메모');
 
-  const dbInfo = await page.evaluate(async () => {
-    const db = await new Promise((resolve, reject) => {
-      const req = indexedDB.open('collage-notes');
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+    const dbInfo = await page.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const req = indexedDB.open('collage-notes');
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      const tx = db.transaction(['collageStates', 'files']);
+      const keyPath = tx.objectStore('collageStates').keyPath;
+      const file = await new Promise((resolve, reject) => {
+        const req = tx.objectStore('files').get('existing');
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      const info = { version: db.version, stores: Array.from(db.objectStoreNames).sort(),
+        keyPath, fileText: await file?.blob.text() ?? null };
+      db.close();
+      return info;
     });
-    const info = { version: db.version, stores: Array.from(db.objectStoreNames).sort() };
-    db.close();
-    return info;
+    expect(dbInfo).toEqual({
+      version: 3,
+      stores: ['attachments', 'books', 'collageStates', 'files', 'items', 'meta'],
+      keyPath: 'bookId',
+      fileText: version === 2 ? 'old-file' : null,
+    });
   });
-  expect(dbInfo).toEqual({
-    version: 2,
-    stores: ['attachments', 'books', 'files', 'items', 'meta'],
-  });
-});
+}
 
 test('E-17 URL 단독 입력 분류와 문장 속 URL 텍스트 저장 및 200ms 이내 반응', async ({ page }) => {
   await start(page);

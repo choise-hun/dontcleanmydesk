@@ -1,6 +1,6 @@
 import { API_URL } from '@/api/client';
 
-import type { Attachment, Book, Item, LinkPreview, NoteRows, RowDeletes, SyncAsset } from './notes';
+import type { Attachment, Book, CollageState, Item, LinkPreview, NoteRows, RowDeletes, SyncAsset } from './notes';
 
 export const SYNC_PAGE_SIZE = 500;
 export interface V1User { id: string; email: string }
@@ -9,23 +9,22 @@ export interface WireRows {
   books: Omit<Book, 'coverLocalUri'>[];
   items: Omit<Item, 'thumbnailLocalUri'>[];
   attachments: Omit<Attachment, 'localUri'>[];
-  // Product placement storage starts in WP-4.
-  collageStates: unknown[];
+  collageStates: CollageState[];
 }
 interface PushResponse { applied: Required<RowDeletes>; conflicts: WireRows; cursor: number }
 interface PullResponse extends WireRows { nextCursor: number; hasMore: boolean }
 
-export function encodeRows({ books, items, attachments }: NoteRows): WireRows {
+export function encodeRows({ books, items, attachments, collageStates }: NoteRows): WireRows {
   return {
     books: books.map(({ coverLocalUri: _, ...row }) => row),
     items: items.map(({ thumbnailLocalUri: _, ...row }) => row),
     attachments: attachments.map(({ localUri: _, ...row }) => row),
-    collageStates: [],
+    collageStates,
   };
 }
 
 // Ktor may omit nullable fields. Restore the local row shape at the boundary.
-export function decodeRows({ books, items, attachments }: WireRows): NoteRows {
+export function decodeRows({ books, items, attachments, collageStates }: WireRows): NoteRows {
   return {
     books: books.map((row) => ({
       ...row, coverLocalUri: null, period: row.period ?? null, coverPreset: row.coverPreset ?? null,
@@ -39,6 +38,10 @@ export function decodeRows({ books, items, attachments }: WireRows): NoteRows {
     attachments: attachments.map((row) => ({
       ...row, localUri: null, remoteKey: row.remoteKey ?? null, deletedAt: row.deletedAt ?? null,
       width: row.width ?? null, height: row.height ?? null, durationMs: row.durationMs ?? null,
+    })),
+    collageStates: collageStates.map((row) => ({
+      ...row, deletedAt: row.deletedAt ?? null,
+      placements: row.placements.map((placement) => ({ ...placement, removedAt: placement.removedAt ?? null })),
     })),
   };
 }

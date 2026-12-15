@@ -5,7 +5,7 @@ import { expect, test } from 'vitest';
 import { buildBackupZip } from './exportZip';
 import type { NoteRows, StoredFile } from './notes';
 
-const EMPTY: NoteRows = { books: [], items: [], attachments: [] };
+const EMPTY: NoteRows = { books: [], items: [], attachments: [], collageStates: [] };
 
 function storedFile(key: string, bytes: Uint8Array<ArrayBuffer>): StoredFile {
   return { key, bytes: bytes.length, mimeType: 'application/octet-stream', createdAt: 0, blob: new Blob([bytes]) };
@@ -59,6 +59,7 @@ test('U-61 ZIP 헤더·UTF-8·CRC32·JSON과 미디어 바이트를 보존한다
   const content = new Uint8Array([0, 255, 128, 13, 10, 80, 75]);
   const rows: NoteRows = {
     ...EMPTY,
+    collageStates: [{ bookId: 'book', placements: [], lastCycleAt: 1, updatedAt: 1, deletedAt: null }],
     books: [{
       id: 'book', name: '한글 노트', period: null, coverPreset: null, coverLocalUri: null,
       coverRemoteKey: null, themeId: null, isDefault: true, lastView: 'collage',

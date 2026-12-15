@@ -3,8 +3,8 @@ import {
 } from './notes';
 
 // files(blob)는 초기 로드에서 읽지 않는다(D24).
-const LOAD_STORES: StoreName[] = ['books', 'items', 'attachments', 'meta'];
-const ROW_STORES = ['books', 'items', 'attachments'] as const;
+const LOAD_STORES: StoreName[] = ['books', 'items', 'attachments', 'collageStates', 'meta'];
+const ROW_STORES = ['books', 'items', 'attachments', 'collageStates'] as const;
 let connection: Promise<IDBDatabase> | null = null;
 
 function toNotesError(cause: unknown, fallback: NotesErrorCode = 'write_failed'): NotesError {
@@ -16,7 +16,7 @@ function toNotesError(cause: unknown, fallback: NotesErrorCode = 'write_failed')
 function openDb(): Promise<IDBDatabase> {
   if (connection) return connection;
   connection = new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('collage-notes', 2);
+    const request = indexedDB.open('collage-notes', 3);
     request.onupgradeneeded = (event) => {
       const db = request.result;
       if (event.oldVersion < 1) {
@@ -29,6 +29,7 @@ function openDb(): Promise<IDBDatabase> {
         db.createObjectStore('attachments', { keyPath: 'id' });
         db.createObjectStore('files', { keyPath: 'key' });
       }
+      if (event.oldVersion < 3) db.createObjectStore('collageStates', { keyPath: 'bookId' });
     };
     request.onerror = () => reject(request.error);
     request.onblocked = () => {
@@ -73,7 +74,7 @@ async function run<R>(
   const db = await openDb();
   return new Promise<R>((resolve, reject) => {
     const tx = db.transaction(stores, mode);
-    const got: TxGot = { books: [], items: [], attachments: [], meta: Object.create(null) };
+    const got: TxGot = { books: [], items: [], attachments: [], collageStates: [], meta: Object.create(null) };
     let pending = 0;
     let result: R;
     let failure: unknown;
@@ -148,7 +149,7 @@ async function run<R>(
 export const localDb: LocalDb = {
   async open() { await openDb(); },
   loadAll() {
-    return run(LOAD_STORES, 'readonly', { books: 'all', items: 'all', attachments: 'all' },
+    return run(LOAD_STORES, 'readonly', { books: 'all', items: 'all', attachments: 'all', collageStates: 'all' },
       (result) => ({ write: {}, result }));
   },
   transact(stores, read, decide) { return run(stores, 'readwrite', read, decide); },
@@ -161,8 +162,8 @@ export const localDb: LocalDb = {
     });
   },
   exportAll() {
-    return run([...LOAD_STORES, 'files'], 'readonly', { books: 'all', items: 'all', attachments: 'all', files: true },
-      ({ books, items, attachments, files }) => ({ write: {}, result: { books, items, attachments, files: files ?? [] } }));
+    return run([...LOAD_STORES, 'files'], 'readonly', { books: 'all', items: 'all', attachments: 'all', collageStates: 'all', files: true },
+      ({ books, items, attachments, collageStates, files }) => ({ write: {}, result: { books, items, attachments, collageStates, files: files ?? [] } }));
   },
   async requestPersist() {
     try { return await navigator.storage?.persist?.() ?? null; }
