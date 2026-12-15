@@ -23,9 +23,9 @@ async function openSettings(page) {
 }
 
 async function saveMemo(page, content) {
-  const field = page.locator('#quickInput');
+  const field = page.locator('#typingInput');
   await field.fill(content);
-  await page.locator('#quickDone').click();
+  await page.locator('#typingSaveBtn').click();
   await expect(field).toHaveValue('');
 }
 

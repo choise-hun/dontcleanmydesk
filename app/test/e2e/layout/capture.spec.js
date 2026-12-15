@@ -5,7 +5,7 @@ const { test, expect } = require('@playwright/test');
 const { checkLayout, WIDTHS } = require('../support/layout-check');
 
 const HOME = (process.env.WP2_BASE_URL || 'http://localhost:8081').replace(/\/$/, '');
-const input = (page) => page.locator('#quickInput');
+const input = (page) => page.locator('#typingInput');
 const rows = (page) => page.locator('#memoList > li');
 const toast = (page) => page.locator('#captureToast');
 const overlay = (page) => page.locator('#dropOverlay');
@@ -17,7 +17,7 @@ async function start(page) {
 
 async function saveText(page, text) {
   await input(page).fill(text);
-  await page.locator('#quickDone').click();
+  await page.locator('#typingSaveBtn').click();
   await expect(input(page)).toHaveValue('');
 }
 
@@ -180,7 +180,7 @@ test('E-17 URL 단독 입력 분류와 문장 속 URL 텍스트 저장 및 200ms
   expect(Math.round(thumbBox.height)).toBe(44);
 
   await page.evaluate(() => {
-    document.querySelector('#quickDone').addEventListener('click', () => {
+    document.querySelector('#typingSaveBtn').addEventListener('click', () => {
       const startTs = performance.now();
       const observer = new MutationObserver(() => {
         if (document.querySelectorAll('#memoList > li').length < 2) return;
@@ -291,7 +291,7 @@ test('E-19 붙여넣기: 입력창 밖 이미지·URL 저장과 입력창 안 �
 
   // 입력창 안에서 텍스트 paste는 기본 동작을 막지 않고 행을 추가하지 않는다
   const notPrevented = await page.evaluate(() => {
-    const el = document.querySelector('#quickInput');
+    const el = document.querySelector('#typingInput');
     el.focus();
     const dt = new DataTransfer();
     dt.setData('text/plain', '입력창 텍스트');
@@ -372,7 +372,7 @@ test('E-21 files 쓰기 QuotaExceededError 시 부분 커밋 없이 롤백하고
 });
 
 const chips = (page) => page.locator('#quickAttachments > li');
-const done = (page) => page.locator('#quickDone');
+const done = (page) => page.locator('#typingSaveBtn');
 
 async function attach(page, files) {
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator('#quickAttach').click()]);
@@ -388,7 +388,7 @@ test('E-26 Enter는 개행이고 완료 클릭 뒤 200ms 안에 맨 위 행이 �
   await expect(input(page)).toHaveValue('첫 줄\n둘째 줄');
   await expect(rows(page)).toHaveCount(0);
   await page.evaluate(() => {
-    document.querySelector('#quickDone').addEventListener('click', () => {
+    document.querySelector('#typingSaveBtn').addEventListener('click', () => {
       const start = performance.now();
       const observer = new MutationObserver(() => {
         if (!document.querySelector('#memoList > li')) return;
@@ -456,7 +456,7 @@ test('E-28 완료 연타는 메모 1개만 만들고 저장 중 이어 친 글�
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (...args) {
       if (this.name === 'items') {
-        const field = document.querySelector('#quickInput');
+        const field = document.querySelector('#typingInput');
         // 저장 도중 사용자가 이어 친 글자를 흉내 낸다.
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, field.value + ' 이어서');
         field.dispatchEvent(new Event('input', { bubbles: true }));
@@ -494,7 +494,7 @@ test('E-29b 입력창 안 파일 붙여넣기는 첨부 목록에 담는다', as
     const dt = new DataTransfer();
     dt.items.add(new File([new Uint8Array(bytes)], 'pasted.png', { type: 'image/png' }));
     const event = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
-    document.querySelector('#quickInput').dispatchEvent(event);
+    document.querySelector('#typingInput').dispatchEvent(event);
   }, pngBytes);
   await expect(chips(page)).toHaveCount(1);
   await expect(rows(page)).toHaveCount(0);

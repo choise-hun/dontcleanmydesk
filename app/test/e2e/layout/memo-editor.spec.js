@@ -6,7 +6,7 @@ const { test, expect } = require('@playwright/test');
 const { checkLayout, WIDTHS } = require('../support/layout-check');
 
 const HOME = (process.env.WP2_BASE_URL || 'http://localhost:8081').replace(/\/$/, '');
-const quickInput = (page) => page.locator('#quickInput');
+const quickInput = (page) => page.locator('#typingInput');
 const rows = (page) => page.locator('#memoList > li');
 const editor = (page) => page.locator('#memoEditor');
 
@@ -17,7 +17,7 @@ async function start(page) {
 
 async function saveQuick(page, text) {
   await quickInput(page).fill(text);
-  await page.locator('#quickDone').click();
+  await page.locator('#typingSaveBtn').click();
   await expect(quickInput(page)).toHaveValue('');
 }
 
@@ -320,7 +320,7 @@ test('E-24 키보드 진입·서식·태그 필터·노트 이동·첨부/URL·�
     mimeType: 'image/png',
     buffer: makePngBuffer(),
   });
-  await page.locator('#quickDone').click();
+  await page.locator('#typingSaveBtn').click();
   await expect(rows(page)).toHaveCount(3);
 
   // 1. 키보드 진입 후 제목·Markdown 4종·미리보기·태그·노트 이동
@@ -403,7 +403,7 @@ test('E-24 키보드 진입·서식·태그 필터·노트 이동·첨부/URL·�
   await expect(page.locator('#memoEditor a[href="https://example.com"]')).toBeVisible();
   await page.locator('#editorBack').click();
 
-  // 5. 태그 필터 중 태그 제거로 트리거가 사라진 경우 #quickInput 포커스 복귀 + 노트 이동 유지
+  // 5. 태그 필터 중 태그 제거로 트리거가 사라진 경우 #typingInput 포커스 복귀 + 노트 이동 유지
   await rows(page).first().locator('button').click();
   await expect(editor(page)).toBeVisible();
   const secondTagInput = page.locator('#editorTags input[aria-label="태그 추가"]');
