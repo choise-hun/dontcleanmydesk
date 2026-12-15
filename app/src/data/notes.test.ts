@@ -542,6 +542,33 @@ describe('WP-2-3 notes', () => {
 });
 
 describe('WP-2-4 editor', () => {
+  it('초안 첨부와 노트 이동을 함께 저장하며 충돌·용량 실패 시 파일을 남기지 않는다', async () => {
+    const { repo, read, files, failNextWrite } = memoryDb();
+    const original = await repo.addTextItem('메모');
+    const destination = await repo.createBook({ name: '여행' });
+    const file = new File(['image'], 'memo.png', { type: 'image/png' });
+    const input = {
+      base: { content: original.content, bookId: original.bookId },
+      patch: { content: '수정\n![[draft-file]]', bookId: destination.id },
+      draftFiles: new Map([['draft-file', file]]),
+    };
+    await expect(repo.updateEditorItem(original.id, { ...input, base: { content: '낡은 내용' } }))
+      .rejects.toMatchObject({ message: 'editor_conflict' });
+    failNextWrite();
+    await expect(repo.updateEditorItem(original.id, input)).rejects.toMatchObject({ code: 'quota' });
+    expect(read().items).toEqual([original]);
+    expect(read().attachments).toEqual([]);
+    expect(files().size).toBe(0);
+
+    const saved = await repo.updateEditorItem(original.id, input);
+    const [attachment] = read().attachments;
+    expect(saved.bookId).toBe(destination.id);
+    expect(extractAttachmentTokens(saved.content)).toEqual([attachment.id]);
+    expect(attachment).toMatchObject({ itemId: original.id, kind: 'image' });
+    expect(repo.getSnapshot().attachments).toEqual([attachment]);
+    await expect(repo.readFile(attachment.localUri!)).resolves.toBe(file);
+  });
+
   it('U-29 생성·수정·재시작과 공백·한도·커밋 실패 시 롤백을 검증한다', async () => {
     const a = book('a', { updatedAt: NOW - 10 });
     const b = book('b', { name: '둘째', isDefault: false, updatedAt: NOW - 5 });

@@ -8,7 +8,7 @@ const { checkLayout, WIDTHS } = require('../support/layout-check');
 const HOME = (process.env.WP2_BASE_URL || 'http://localhost:8081').replace(/\/$/, '');
 const quickInput = (page) => page.locator('#typingInput');
 const rows = (page) => page.locator('#memoList > li');
-const editor = (page) => page.locator('#memoEditor');
+const editor = (page) => page.locator('#memoDialog');
 
 async function start(page) {
   await page.goto(HOME);
@@ -400,7 +400,7 @@ test('E-24 키보드 진입·서식·태그 필터·노트 이동·첨부/URL·�
 
   // 4. 단독 URL 메모 외부 링크 확인
   await rows(page).nth(1).locator('button').click();
-  await expect(page.locator('#memoEditor a[href="https://example.com"]')).toBeVisible();
+  await expect(page.locator('#memoDialog a[href="https://example.com"]')).toBeVisible();
   await page.locator('#editorBack').click();
 
   // 5. 태그 필터 중 태그 제거로 트리거가 사라진 경우 #typingInput 포커스 복귀 + 노트 이동 유지
@@ -458,10 +458,10 @@ for (const [width, colorScheme] of [...[320, ...WIDTHS].map((w) => [w, 'light'])
       expect(Math.min(w, h)).toBeGreaterThanOrEqual(44);
     }
 
-    const paperOverflow = await page.locator('#memoEditor [class*="paper"]').evaluate((el) => getComputedStyle(el).overflowY);
+    const paperOverflow = await page.locator('#memoDialog [class*="paper"]').evaluate((el) => getComputedStyle(el).overflowY);
     expect(paperOverflow).toBe('auto');
     await page.getByRole('button', { name: '미리보기' }).click();
-    const paperScrollable = await page.locator('#memoEditor [class*="paper"]').evaluate((el) => el.scrollHeight > el.clientHeight);
+    const paperScrollable = await page.locator('#memoDialog [class*="paper"]').evaluate((el) => el.scrollHeight > el.clientHeight);
     expect(paperScrollable).toBe(true);
     await page.getByRole('button', { name: '미리보기' }).click();
 
@@ -508,7 +508,6 @@ async function openRow(page, index) {
 }
 
 async function deleteOpened(page) {
-  await page.locator('#editorMore').click();
   await page.locator('#editorDelete').click();
   await expect(editor(page)).toBeHidden();
 }
@@ -539,7 +538,7 @@ async function dbRows(page, store) {
   }), store);
 }
 
-test('E-39 ⋯ → 삭제 → 스낵바, 5초 안에 실행 취소하면 원래 자리로 돌아오고 새로고침 뒤에도 유지된다', async ({ page }) => {
+test('E-39 편집 모달 → 삭제 → 스낵바, 5초 안에 실행 취소하면 원래 자리로 돌아오고 새로고침 뒤에도 유지된다', async ({ page }) => {
   await page.clock.install();
   await start(page);
   await saveQuick(page, '먼저 쓴 메모');
@@ -603,17 +602,16 @@ test('E-40 5,000ms에 스낵바가 사라지고 새로고침 뒤에도 없다, �
   expect(dead).toHaveLength(3);
 });
 
-test('E-41 저장 전 새 메모는 삭제 비활성, 입력 직후 삭제해도 마지막 입력까지 되살아나고, 메뉴 키보드가 동작한다', async ({ page }) => {
+test('E-41 미저장 초안은 삭제 되돌리기에서 제외되며 더 보기 메뉴는 키보드로 닫힌다', async ({ page }) => {
   await page.clock.install();
   await start(page);
-  await quickInput(page).fill('초안');
-  await page.locator('#quickExpand').click();
-  // 새 메모: 저장 전에는 비활성
+  await saveQuick(page, '마지막 저장본');
+  await openRow(page, 0);
   const more = page.locator('#editorMore');
   await more.focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('#editorMenu')).toBeVisible();
-  await expect(page.locator('#editorDelete')).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.locator('#editorThumb')).toBeFocused();
   // Esc는 메뉴만 닫고 에디터는 유지, 포커스는 ⋯로 돌아간다
   await page.keyboard.press('Escape');
   await expect(page.locator('#editorMenu')).toBeHidden();
@@ -630,7 +628,7 @@ test('E-41 저장 전 새 메모는 삭제 비활성, 입력 직후 삭제해도
   await page.locator('#itemUndoAction').click();
   await expect(rows(page)).toHaveCount(1);
   const [row] = await dbRows(page, 'items');
-  expect(row).toMatchObject({ content: '마지막 입력까지', deletedAt: null });
+  expect(row).toMatchObject({ content: '마지막 저장본', deletedAt: null });
 });
 
 test('E-42 30일 지난 삭제 행은 새로고침 때 사라지고 29일짜리는 남는다', async ({ page }) => {
@@ -741,7 +739,8 @@ test('E-44 글 두 줄 사이에 커서를 두고 첨부하면 그 자리에 블
   await expect(editor(page).locator('textarea[aria-label^="메모 본문"]')).toHaveCount(2);
   await expect(editor(page).locator('textarea[aria-label^="메모 본문"]').nth(0)).toHaveValue('첫 줄\n');
   await expect(editor(page).locator('textarea[aria-label^="메모 본문"]').nth(1)).toHaveValue('\n둘째 줄');
-  await expect(page.locator('#editorStatus')).toHaveText('저장됨');
+  await page.locator('#editorSave').click();
+  await expect(editor(page)).toBeHidden();
   await expect.poll(async () => (await readItemsFromDb(page))[0]?.thumbnailLocalUri).toBeTruthy();
 
   await page.reload();
@@ -764,13 +763,15 @@ test('E-45 블록 빼기 후 되돌리기로 같은 자리에 복원되고, 빼�
     pngInput('b.png', Buffer.from(pngB)),
   ]);
   await expect(editor(page).locator('[data-token-id]')).toHaveCount(2);
+  await page.locator('#editorSave').click();
+  await expect(editor(page)).toBeHidden();
   await expect.poll(async () => (await readItemsFromDb(page))[0]?.thumbnailLocalUri).toBeTruthy();
   const firstThumb = (await readItemsFromDb(page))[0].thumbnailLocalUri;
+  await openRow(page, 0);
   const firstToken = await editor(page).locator('[data-token-id]').nth(0).getAttribute('data-token-id');
   const secondToken = await editor(page).locator('[data-token-id]').nth(1).getAttribute('data-token-id');
 
-  await editor(page).locator('[data-block-more]').nth(0).click();
-  await editor(page).getByRole('menuitem', { name: '빼기' }).click();
+  await editor(page).getByRole('button', { name: '첨부 제거' }).first().click();
   await expect(editor(page).locator(`[data-removed-token="${firstToken}"]`)).toBeVisible();
   await expect(editor(page).locator('[data-token-id]')).toHaveCount(1);
 
@@ -778,10 +779,8 @@ test('E-45 블록 빼기 후 되돌리기로 같은 자리에 복원되고, 빼�
   await expect(editor(page).locator('[data-token-id]')).toHaveCount(2);
   expect(await editor(page).locator('[data-token-id]').nth(0).getAttribute('data-token-id')).toBe(firstToken);
 
-  await editor(page).locator('[data-block-more]').nth(0).click();
-  await editor(page).getByRole('menuitem', { name: '빼기' }).click();
-  await expect(page.locator('#editorStatus')).toHaveText('저장됨');
-  await page.locator('#editorBack').click();
+  await editor(page).getByRole('button', { name: '첨부 제거' }).first().click();
+  await page.locator('#editorSave').click();
   await expect(editor(page)).toBeHidden();
   await expect(rows(page).first()).toContainText('IMG');
 
@@ -813,15 +812,15 @@ test('E-46 위로·아래로로 두 블록 순서를 바꾸면 새로고침 뒤 
 
   expect(await editor(page).locator('[data-token-id]').nth(0).getAttribute('data-token-id')).toBe(secondId);
   expect(await editor(page).locator('[data-token-id]').nth(1).getAttribute('data-token-id')).toBe(firstId);
-  await page.locator('#editorBack').click();
+  await page.locator('#editorSave').click();
   await expect(editor(page)).toBeHidden();
 
   await page.reload();
   const [item] = await readItemsFromDb(page);
   expect(item.type).toBe('video');
   await openRow(page, 0);
-  expect(await editor(page).locator('[data-token-id]').nth(0).getAttribute('data-token-id')).toBe(secondId);
-  expect(await editor(page).locator('[data-token-id]').nth(1).getAttribute('data-token-id')).toBe(firstId);
+  await expect(editor(page).locator('[data-token-id]').nth(0).locator('video')).toBeVisible();
+  await expect(editor(page).locator('[data-token-id]').nth(1).locator('img')).toBeVisible();
 });
 
 test('E-47 9개+3개 선택은 1개만 들어가고 2개 제외, 10개에서 빼고 삽입 후 되돌리기는 상한으로 막힌다', async ({ page }) => {
@@ -842,8 +841,7 @@ test('E-47 9개+3개 선택은 1개만 들어가고 2개 제외, 10개에서 빼
   await expect(page.locator('#editorNotice')).toContainText('첨부는 10개까지예요');
 
   const removedId = await editor(page).locator('[data-token-id]').nth(0).getAttribute('data-token-id');
-  await editor(page).locator('[data-block-more]').nth(0).click();
-  await editor(page).getByRole('menuitem', { name: '빼기' }).click();
+  await editor(page).getByRole('button', { name: '첨부 제거' }).first().click();
   await expect(editor(page).locator('[data-token-id]')).toHaveCount(9);
 
   await page.locator('#editorFile').setInputFiles(pngInput('fill.png'));
@@ -855,7 +853,7 @@ test('E-47 9개+3개 선택은 1개만 들어가고 2개 제외, 10개에서 빼
   await expect(page.locator('#editorNotice')).toContainText('첨부는 10개까지예요. 다른 첨부를 뺀 뒤 되돌려 주세요.');
 });
 
-test('E-48 삽입 중 중복 방지·입력 보존과 쿼터 실패 시 본문·첨부 유지 및 오류 안내', async ({ page }) => {
+test('E-48 쿼터 실패 시 본문과 초안 첨부를 유지하고 재시도로 첨부 한 개만 저장한다', async ({ page }) => {
   await start(page);
   await saveQuick(page, '원본 본문');
   await openRow(page, 0);
@@ -872,14 +870,15 @@ test('E-48 삽입 중 중복 방지·입력 보존과 쿼터 실패 시 본문·
     };
   });
   await page.locator('#editorFile').setInputFiles(pngInput('quota.png'));
-  await expect(page.locator('#editorNotice')).not.toBeEmpty();
-  await expect(editor(page).locator('[data-token-id]')).toHaveCount(0);
-  await expect(page.locator('#editorBody')).toHaveValue('원본 본문');
-
-  // 연속 삽입 시에도 블록이 중복되지 않고 본문이 보존된다.
-  await page.locator('#editorFile').setInputFiles(pngInput('ok1.png'));
+  await page.locator('#editorSave').click();
+  await expect(page.locator('#editorError')).toContainText('저장 공간이 부족해');
   await expect(editor(page).locator('[data-token-id]')).toHaveCount(1);
-  await expect(page.locator('#editorAttach')).toBeEnabled();
+  await expect(await dbRows(page, 'attachments')).toHaveLength(0);
+  await expect((await dbRows(page, 'items'))[0].content).toBe('원본 본문');
+
+  await page.locator('#editorError').getByRole('button', { name: '재시도' }).click();
+  await expect(editor(page)).toBeHidden();
+  await expect(await dbRows(page, 'attachments')).toHaveLength(1);
 });
 
 for (const [width, colorScheme] of [...[320, ...WIDTHS].map((w) => [w, 'light']), [390, 'dark']]) {
@@ -895,8 +894,7 @@ for (const [width, colorScheme] of [...[320, ...WIDTHS].map((w) => [w, 'light'])
 
     await page.locator('#editorFile').setInputFiles([pngInput('1.png'), pngInput('2.png')]);
     await expect(editor(page).locator('[data-token-id]')).toHaveCount(2);
-    await editor(page).locator('[data-block-more]').nth(0).click();
-    await editor(page).getByRole('menuitem', { name: '빼기' }).click();
+    await editor(page).getByRole('button', { name: '첨부 제거' }).first().click();
     await expect(editor(page).locator('[data-removed-token]')).toBeVisible();
 
     for (const control of await editor(page).locator('[data-block-more], [data-removed-token]').all()) {
@@ -931,16 +929,17 @@ test('E-50 링크 카드 입력·유지·rel·잘못된 주소 안내·중복 �
   await expect(card).toHaveAttribute('rel', 'noopener noreferrer');
   // 위쪽 sourceUrl 링크 줄이 중복으로 보이지 않아야 한다.
   await expect(editor(page).locator('a[href="https://example.com/watch?v=1"]')).toHaveCount(1);
-  await expect(page.locator('#editorStatus')).toHaveText('저장됨');
+  await page.locator('#editorSave').click();
+  await expect(editor(page)).toBeHidden();
 
   await page.reload();
   await openRow(page, 0);
   await expect(editor(page).locator('a[data-block-kind="link"]')).toHaveCount(1);
   await expect(editor(page).locator('a[href="https://example.com/watch?v=1"]')).toHaveCount(1);
 
-  await editor(page).locator('[data-block-more]').first().click();
-  await editor(page).getByRole('menuitem', { name: '빼기' }).click();
-  await expect(page.locator('#editorStatus')).toHaveText('저장됨');
+  await editor(page).getByRole('button', { name: '첨부 제거' }).first().click();
+  await page.locator('#editorSave').click();
+  await expect(editor(page)).toBeHidden();
 
   await page.reload();
   await openRow(page, 0);
@@ -972,6 +971,7 @@ test('E-51 webm 영상·webm 음악 재생과 하나만 재생·닫으면 멈춤
   await expect.poll(() => video.evaluate((el) => el.paused)).toBe(true);
 
   await page.locator('#editorBack').click();
+  await editor(page).getByRole('button', { name: '버리기', exact: true }).click();
   await expect(editor(page)).toBeHidden();
   await expect(audio).toHaveCount(0);
 });
@@ -993,6 +993,8 @@ test('E-52 이미지 보기 창 Esc·포커스 복귀와 깨진 blob 재생 실�
   await expect(page.locator('#mediaViewer')).toBeHidden();
   await expect(editor(page)).toBeVisible();
   await expect(zoomBtn).toBeFocused();
+  await page.locator('#editorSave').click();
+  await expect(editor(page)).toBeHidden();
 
   // 깨진 blob으로 교체 후 새로고침하면 대체 문구와 원본 파일 열기 링크만 보인다.
   await page.evaluate(() => new Promise((resolve, reject) => {

@@ -44,7 +44,8 @@ test.describe('PWA', () => {
     await tagInput.fill('off');
     await tagInput.press('Enter');
     await expect(page.locator('#editorTags')).toContainText('#off');
-    await page.locator('#editorBack').click();
+    await page.locator('#editorSave').click();
+    await expect(page.locator('#memoDialog')).toBeHidden();
     await page.reload();
     await rows(page).first().getByRole('button').click();
     await expect(page.locator('#editorTags')).toContainText('#off');

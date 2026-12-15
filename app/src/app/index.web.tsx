@@ -2,7 +2,7 @@
 import '@/styles/tokens.css';
 
 import { Link, useLocalSearchParams, usePathname, useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 
 import {
@@ -14,24 +14,15 @@ import TypingDock from '@/features/capture/TypingDock.web';
 import { useCapture } from '@/features/capture/useCapture.web';
 import { useClipboardSuggest } from '@/features/capture/useClipboardSuggest.web';
 import MemoEditor from '@/features/editor/MemoEditor.web';
+import AllMemosDialog from '@/features/home/AllMemosDialog.web';
 // @ts-expect-error Expo web CSS Module import (no global *.module.css d.ts in repo)
 import rawStyles from '@/features/home/home.module.css';
 import IconButton from '@/ui/IconButton.web';
+import useUndoNotice from '@/ui/useUndoNotice.web';
 
 const styles = rawStyles as Record<string, string>;
-const UNDO_MS = 5000;
-const UNDO_FAIL_MS = 2000;
 // 정리는 페이지 로드당 1회다. 홈이 다시 마운트돼도 되풀이하지 않는다(WP-2C-1).
 let purgeStarted = false;
-
-interface UndoState {
-  key: number;
-  run: () => Promise<unknown>;
-  message: string;
-  fresh?: string;
-  busy: boolean;
-  note: string;
-}
 
 function relative(time: number, now: number) {
   const minutes = Math.floor((now-time)/60000);
@@ -70,7 +61,7 @@ export default function HomeScreen() {
 
   const drag = useRef<{ start: number; left: number; moved: boolean } | null>(null);
   const [all, setAll] = useState(false);
-  const expanded = all && items.length > 4;
+  const allTrigger = useRef<HTMLButtonElement>(null);
   const [dest, setDest] = useState('');
   const selected = shelf.some(book => book.id === dest) ? dest : defaultBookId ?? '';
   const capture = useCapture({ enabled: false, targetBookId: undefined });
@@ -80,11 +71,7 @@ export default function HomeScreen() {
   const menuButton = useRef<HTMLButtonElement>(null);
   const newBookButton = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  const [undo, setUndo] = useState<UndoState | null>(null);
-  const [undoHover, setUndoHover] = useState(false);
-  const [undoFocus, setUndoFocus] = useState(false);
-  const undoSeq = useRef(0);
-  const undoRemaining = useRef({ ms: UNDO_MS });
+  const { offerUndo, undoNotice, fresh, resetInteraction } = useUndoNotice();
   useEffect(initialize, []);
   // 30일 지난 삭제분 정리. 첫 화면을 막지 않도록 다음 이벤트 루프로 미루고, 실패는 다음 실행에서 다시 시도한다.
   useEffect(() => {
@@ -98,36 +85,6 @@ export default function HomeScreen() {
     }, 0);
   }, [status]);
 
-  const closeUndo = useCallback(() => {
-    setUndo(null);
-    setUndoHover(false);
-    setUndoFocus(false);
-  }, [setUndoHover, setUndoFocus]);
-  // 5초 타이머. 포인터가 위에 있거나 포커스가 안에 있으면 멈추고, 벗어나면 남은 시간부터 다시 센다(WCAG 2.2.1).
-  const undoKey = undo?.key;
-  const undoTicking = undo !== null && !undo.busy && !undo.note && !undoHover && !undoFocus;
-  useEffect(() => {
-    if (undoKey === undefined || !undoTicking) return undefined;
-    const startedAt = Date.now();
-    const remaining = undoRemaining.current;
-    const timer = setTimeout(closeUndo, remaining.ms);
-    return () => {
-      clearTimeout(timer);
-      remaining.ms = Math.max(0, remaining.ms - (Date.now() - startedAt));
-    };
-  }, [undoKey, undoTicking, closeUndo]);
-  const undoNote = undo?.note;
-  useEffect(() => {
-    if (!undoNote) return undefined;
-    const timer = setTimeout(closeUndo, UNDO_FAIL_MS);
-    return () => clearTimeout(timer);
-  }, [undoNote, closeUndo]);
-
-
-  function offerUndo(message: string, run: UndoState['run'], fresh?: string) {
-    undoRemaining.current = { ms: UNDO_MS };
-    setUndo({key: ++undoSeq.current, run, message, fresh, busy:false, note:''});
-  }
   function saved(item: Item) {
     setNow(Date.now());
     setAll(false);
@@ -140,20 +97,6 @@ export default function HomeScreen() {
     return () => clearInterval(timer);
   },[]);
 
-  async function runUndo() {
-    if (!undo || undo.busy) return;
-    const target = undo;
-    setUndo({ ...target, busy: true });
-    try {
-      await target.run();
-      // 그 사이 새 삭제가 이 스낵바를 대체했다면 건드리지 않는다.
-      if (undoSeq.current === target.key) closeUndo();
-    } catch (error) {
-      const gone = error instanceof NotesError && error.code === 'book_unavailable';
-      setUndo((current) => current?.key === target.key
-        ? { ...target, busy: false, note: gone ? '노트가 삭제되어 되살릴 수 없어요' : '되살리지 못했어요' } : current);
-    }
-  }
   // D-S3: 공유 값을 초안에 옮긴 뒤 주소에서 지워 새로고침·뒤로가기로 다시 들어오지 않게 한다.
   useEffect(() => {
     if (!shared) return undefined;
@@ -162,7 +105,7 @@ export default function HomeScreen() {
     return () => clearTimeout(timer);
   }, [shared, router]);
   const knownUrls = useMemo(() => items.flatMap((item) => item.sourceUrl ? [item.sourceUrl] : []), [items]);
-  const clip = useClipboardSuggest({ enabled: status === 'ready' && !sheet && !editor, knownUrls });
+  const clip = useClipboardSuggest({ enabled: status === 'ready' && !sheet && !editor && !all, knownUrls });
   async function saveSuggested(url: string) {
     clip.dismiss();
     setClipError('');
@@ -222,6 +165,26 @@ export default function HomeScreen() {
   }
   const counts = new Map<string, number>();
   for (const item of items) counts.set(item.bookId,(counts.get(item.bookId) ?? 0)+1);
+  function renderRows(rows: readonly Item[], prefix: 'recentRow' | 'allRow') {
+    return rows.map(item => {
+      const group = `${prefix}-${item.id}:center-y`;
+      const book = byId.get(item.bookId);
+      const title = displayTitle(item);
+      const badges = new Set(media.get(item.id));
+      if (item.sourceUrl || extractLinkCards(item.content).length) badges.add('LINK');
+      return <li key={item.id} data-item-id={item.id} data-type={item.type} data-book-id={item.bookId}
+        data-fresh={fresh === item.id} data-desk={book?.isDefault}>
+        <button className={styles.row} aria-label={`${title} 열기`} aria-haspopup="dialog"
+          onClick={event => openEditor(item.id,event.currentTarget)}>
+          <span className={styles.dot} data-align-group={group}
+            style={{backgroundColor:book && !book.isDefault ? coverColor(book.coverPreset) : undefined}} />
+          <p data-align-group={group} data-layout-ignore="G3: 메모 본문 한 줄 말줄임">{title}</p>
+          {[...badges].map(code => <span data-align-group={group} key={code}>{code}</span>)}
+          <p data-align-group={group}>{relative(item.createdAt,now)}</p>
+        </button>
+      </li>;
+    });
+  }
   return <main id="home" className={styles.root}>
     <header id="homeHeader" className={styles.header}>
       <h1 data-align-group="homeHead:center-y">DON&apos;T CLEAN MY DESK</h1>
@@ -294,33 +257,13 @@ export default function HomeScreen() {
         <section id="recentSection">
           <div className={styles.heading}>
             <h2 data-align-group="recentHead:center-y">RECENT</h2>
-            {items.length > 4 ? <button type="button" id="openAllRecentBtn" data-align-group="recentHead:center-y"
-              aria-expanded={expanded} onClick={() => { setAll(!expanded); setFilterTag(null); }}>
-              {expanded ? '접기' : `전체 보기 (${items.length}) →`}</button>
+            {items.length > 4 ? <button ref={allTrigger} type="button" id="openAllRecentBtn" data-align-group="recentHead:center-y"
+              aria-haspopup="dialog" onClick={() => { setAll(true); setFilterTag(null); }}>
+              {`전체 보기 (${items.length}) →`}</button>
               : <span data-align-group="recentHead:center-y">{items.length}</span>}
           </div>
-          {expanded && tagCounts.length > 0 && <div className={styles.chips}>
-            {tagCounts.map(({tag}) => <button key={tag} aria-pressed={tag === effectiveTag}
-              onClick={() => setFilterTag(tag === effectiveTag ? null : tag)}>#{tag}</button>)}
-          </div>}
           {!items.length ? <p id="memoEmpty" className={styles.empty}>아직 쌓인 메모가 없어요. 아래 연습장에 바로 적어보세요.</p>
-            : <ul id="memoList">{(expanded ? shown : items.slice(0,4)).map(item => {
-            const group = `recentRow-${item.id}:center-y`;
-            const book = byId.get(item.bookId);
-            const title = displayTitle(item);
-            const badges = media.get(item.id) ?? new Set<string>();
-            if (item.sourceUrl || extractLinkCards(item.content).length) badges.add('LINK');
-            return <li key={item.id} data-item-id={item.id} data-type={item.type} data-book-id={item.bookId}
-              data-fresh={undo?.fresh === item.id} data-desk={book?.isDefault}>
-              <button className={styles.row} aria-label={`${title} 열기`} onClick={event => openEditor(item.id,event.currentTarget)}>
-                <span className={styles.dot} data-align-group={group}
-                  style={{backgroundColor:book && !book.isDefault ? coverColor(book.coverPreset) : undefined}} />
-                <p data-align-group={group} data-layout-ignore="G3: 메모 본문 한 줄 말줄임">{title}</p>
-                {[...badges].map(code => <span data-align-group={group} key={code}>{code}</span>)}
-                <p data-align-group={group}>{relative(item.createdAt,now)}</p>
-              </button>
-            </li>;
-          })}</ul>}
+            : <ul id="memoList">{renderRows(items.slice(0,4), 'recentRow')}</ul>}
         </section>
         {showStorageNotice && (
           <aside id="storageNotice" role="status" className={styles.storageNotice}>
@@ -350,24 +293,18 @@ export default function HomeScreen() {
         {clipError && <p role="alert">{clipError}</p>}
       </>}
     </div>
-    <div id="itemUndo" role="status" aria-live="polite" className={styles.undo}
-      onPointerEnter={() => setUndoHover(true)} onPointerLeave={() => setUndoHover(false)}
-      onFocus={() => setUndoFocus(true)}
-      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setUndoFocus(false); }}>
-      {undo && (
-        <>
-          <span>{undo.note || undo.message}</span>
-          {!undo.note && (
-            <button id="itemUndoAction" type="button" className={styles.undoAction} disabled={undo.busy}
-              onClick={() => void runUndo()}>되돌리기</button>
-          )}
-        </>
-      )}
-    </div>
+    {!all && undoNotice}
 
     <TypingDock mode="home" books={shelf} defaultBookId={defaultBookId ?? ''} selectedBookId={selected}
       onSelectBookId={setDest} initialSharedText={shared} disabled={status !== 'ready'}
-      focusOnReady={status === 'ready' && items.length === 0} captureEnabled={onHome && !sheet && !editor} onSaved={saved} />
+      focusOnReady={status === 'ready' && items.length === 0} captureEnabled={onHome && !sheet && !editor && !all} onSaved={saved} />
+    {all && <AllMemosDialog tags={tagCounts} activeTag={effectiveTag} covered={editor !== null}
+      onFilter={setFilterTag} footer={undoNotice}
+      onClose={() => {
+        setAll(false);
+        resetInteraction();
+        requestAnimationFrame(() => (allTrigger.current ?? document.getElementById('typingInput'))?.focus());
+      }}>{renderRows(shown, 'allRow')}</AllMemosDialog>}
     {sheet && <BookSheet open book={sheet.book} books={books}
       onClose={({deletedId,undo:restore}) => {
         if (restore) offerUndo(`'${sheet.book?.name}' 노트를 삭제했어요`,restore);
@@ -377,6 +314,7 @@ export default function HomeScreen() {
     {editor && <MemoEditor key={editor.sessionId} sessionId={editor.sessionId} itemId={editor.itemId}
       initialBookId={editor.bookId}
       books={books} items={items} attachments={attachments}
+      onSaved={() => offerUndo('메모를 저장했어요')}
       onDeleted={(itemId, revision) => {
         offerUndo('메모를 삭제했어요', () => notes.restoreItem(itemId,revision));
       }}
@@ -386,7 +324,8 @@ export default function HomeScreen() {
         setEditor(null);
         setNow(Date.now());
         requestAnimationFrame(() => {
-          (trigger.isConnected ? trigger : document.getElementById('typingInput'))?.focus();
+          const fallback = all ? 'allMemosClose' : 'typingInput';
+          (trigger.isConnected ? trigger : document.getElementById(fallback))?.focus();
         });
       }} />}
   </main>;

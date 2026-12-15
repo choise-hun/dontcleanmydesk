@@ -15,15 +15,20 @@ export function SettingsScreen({ id, title, back, children }: {
   back: '/' | '/settings';
   children: ReactNode;
 }) {
+  const backLabel = back === '/' ? '홈으로 돌아가기' : '설정으로 돌아가기';
   return (
     <div className={styles.scroll}>
       <main id={id} className={styles.root}>
-        <header className={styles.header} data-align-group="head:center-y">
-          <Link id={`${id}Back`} href={back} dismissTo className={styles.back} data-align-group="head:center-y"
-            aria-label={back === '/' ? '홈으로 돌아가기' : '설정으로 돌아가기'}>
-            <span aria-hidden="true">‹</span>
+        <header className={styles.header}>
+          <Link href={back} dismissTo asChild>
+            <a id={`${id}Back`} className={styles.back} data-align-group="head:center-y" aria-label={backLabel} title={backLabel}>
+              <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M15 5l-7 7 7 7" />
+              </svg>
+            </a>
           </Link>
-          <h1 data-align-group="head:center-y">{title}</h1>
+          <h1 data-align-group="head:center-y">{id === 'settings' ? 'SETTINGS' : title}</h1>
         </header>
         <div className={styles.stack}>{children}</div>
       </main>

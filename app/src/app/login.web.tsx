@@ -74,7 +74,7 @@ export default function Login() {
             autoComplete={register ? 'new-password' : 'current-password'} className={styles.field} />
         </label>
         {error && <p id="loginError" className={styles.error} role="alert">{error}</p>}
-        <button id="loginSubmit" className={`${styles.action} ${styles.primary}`} data-align-group={card} type="submit"
+        <button id="loginSubmit" className={`${styles.action} ${styles.primary}`} data-align-group={card} type="submit" data-primary-cta="true"
           aria-busy={busy} disabled={busy}>{busy ? '처리하는 중…' : label}</button>
         <button id="loginModeToggle" className={`${styles.action} ${styles.textAction}`} data-align-group={card} type="button"
           disabled={busy} onClick={() => {

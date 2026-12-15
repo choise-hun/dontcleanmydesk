@@ -109,7 +109,7 @@ test('E-71 drag, persist and restore', async ({ page }) => {
   const saved = (await row(page)).placements[0];
   expect(saved.x).not.toBe(p.x);
   expect(saved.touchedAt).toBeGreaterThan(saved.placedAt);
-  await expect(page.locator('#memoEditor')).toHaveCount(0);
+  await expect(page.locator('#memoDialog')).toHaveCount(0);
   await restore(page, saved);
 });
 
@@ -122,10 +122,10 @@ test('E-72 tap counts once, exit counts only untapped', async ({ page }) => {
   await page.mouse.down();
   await page.waitForFunction(start => performance.now() - start >= 250, await page.evaluate(() => performance.now()));
   await page.mouse.up();
-  await expect(page.locator('#memoEditor')).toHaveCount(0);
+  await expect(page.locator('#memoDialog')).toHaveCount(0);
   expect((await row(page, top.id)).seenCount).toBe(0);
   await page.mouse.click(top.px, top.py);
-  await expect(page.locator('#memoEditor')).toBeVisible();
+  await expect(page.locator('#memoDialog')).toBeVisible();
   await expect.poll(async () => (await row(page, top.id)).seenCount).toBe(1);
   const seen = (await row(page, top.id)).lastSeenAt;
   expect(seen).toBeGreaterThan(0);
@@ -175,7 +175,7 @@ test('E-74 fallback list and four widths', async ({ page }) => {
   const first = page.locator('#book-collage li button').first();
   await expect(first).toHaveText('여행 link');
   await first.click();
-  await expect(page.locator('#memoEditor')).toBeVisible();
+  await expect(page.locator('#memoDialog')).toBeVisible();
 });
 
 async function seedMany(page, count, bookId = 'trip', baseTime = 1_700_000_000_000) {

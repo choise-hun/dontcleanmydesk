@@ -258,10 +258,9 @@ for (const [width, colorScheme] of [...[320, ...WIDTHS].map((w) => [w, 'light'])
     await expect(page.locator('#captureToast')).not.toBeEmpty();
 
     await rows(page).first().getByRole('button').click();
-    await expect(page.locator('#memoEditor')).toBeVisible();
-    await page.locator('#editorMore').click();
+    await expect(page.locator('#memoDialog')).toBeVisible();
     await page.locator('#editorDelete').click();
-    await expect(page.locator('#memoEditor')).toBeHidden();
+    await expect(page.locator('#memoDialog')).toBeHidden();
 
     const undo = page.locator('#itemUndo');
     const undoAction = page.locator('#itemUndoAction');
