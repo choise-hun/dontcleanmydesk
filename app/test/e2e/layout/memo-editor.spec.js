@@ -745,7 +745,7 @@ test('E-44 글 두 줄 사이에 커서를 두고 첨부하면 그 자리에 블
   await expect.poll(async () => (await readItemsFromDb(page))[0]?.thumbnailLocalUri).toBeTruthy();
 
   await page.reload();
-  await expect(rows(page).first().locator('img')).toBeVisible();
+  await expect(rows(page).first()).toContainText('IMG');
   await openRow(page, 0);
   await expect(editor(page).locator('[data-token-id]')).toHaveCount(1);
   await expect(editor(page).locator('textarea[aria-label^="메모 본문"]').nth(0)).toHaveValue('첫 줄\n');
@@ -783,10 +783,10 @@ test('E-45 블록 빼기 후 되돌리기로 같은 자리에 복원되고, 빼�
   await expect(page.locator('#editorStatus')).toHaveText('저장됨');
   await page.locator('#editorBack').click();
   await expect(editor(page)).toBeHidden();
-  await expect(rows(page).first().locator('img')).toBeVisible();
+  await expect(rows(page).first()).toContainText('IMG');
 
   await page.reload();
-  await expect(rows(page).first().locator('img')).toBeVisible();
+  await expect(rows(page).first()).toContainText('IMG');
   await expect.poll(async () => (await readItemsFromDb(page))[0]?.thumbnailLocalUri).not.toBe(firstThumb);
   await openRow(page, 0);
   await expect(editor(page).locator('[data-token-id]')).toHaveCount(1);

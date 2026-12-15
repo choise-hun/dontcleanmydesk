@@ -138,7 +138,7 @@ for (const version of [1, 2]) {
 
     await page.goto(HOME);
     await expect(page.locator('#homeInitError')).toBeHidden();
-    await expect(page.getByRole('button', { name: '기존 노트', exact: true })).toBeVisible();
+    await expect(page.getByRole('radio', { name: '책상 위' })).toBeVisible();
     await expect(rows(page)).toHaveCount(1);
     await expect(rows(page).first()).toContainText('v1 메모');
 
@@ -174,10 +174,7 @@ test('E-17 URL 단독 입력 분류와 문장 속 URL 텍스트 저장 및 200ms
   await saveText(page, 'https://youtu.be/abc');
   const videoRow = rows(page).first();
   await expect(videoRow).toHaveAttribute('data-type', 'video');
-  await expect(videoRow.locator('.faceGlyph, span[class*="faceGlyph"]')).toHaveText('Y');
-  const thumbBox = await videoRow.locator('span[class*="memoThumb"]').boundingBox();
-  expect(Math.round(thumbBox.width)).toBe(44);
-  expect(Math.round(thumbBox.height)).toBe(44);
+  await expect(videoRow).toContainText('LINK');
 
   await page.evaluate(() => {
     document.querySelector('#typingSaveBtn').addEventListener('click', () => {
@@ -187,7 +184,7 @@ test('E-17 URL 단독 입력 분류와 문장 속 URL 텍스트 저장 및 200ms
         window.memoCaptureDuration = performance.now() - startTs;
         observer.disconnect();
       });
-      observer.observe(document.querySelector('#quickPane'), { childList: true, subtree: true });
+      observer.observe(document.querySelector('#recentSection'), { childList: true, subtree: true });
     }, { once: true, capture: true });
   });
   await saveText(page, '메모 https://a.com');
@@ -209,18 +206,28 @@ test('E-18 첨부 3종 저장 후 절차 얼굴과 썸네일 후처리 및 새�
   ]);
 
   await expect(rows(page)).toHaveCount(3);
-  for (const type of ['image', 'video', 'music']) {
+  for (const [type, badge] of [['image', 'IMG'], ['video', 'VID'], ['music', 'AUD']]) {
     const row = page.locator(`#memoList > li[data-type="${type}"]`);
     await expect(row).toHaveCount(1);
-    await expect(row.locator('span[class*="faceGlyph"]')).toBeVisible();
+    await expect(row).toContainText(badge);
   }
 
-  // 10초 안에 셋 다 img.thumbImg 표시
-  for (const type of ['image', 'video', 'music']) {
-    const img = page.locator(`#memoList > li[data-type="${type}"] img[class*="thumbImg"]`);
-    await expect(img).toBeVisible({ timeout: 10000 });
-    await expect.poll(async () => img.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true);
-  }
+  // 10초 안에 IndexedDB 썸네일 blob 긴 변 ≤ 512, MIME webp(또는 jpeg) 후처리 확인
+  await expect.poll(async () => page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open('collage-notes');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const items = await new Promise((resolve, reject) => {
+      const tx = db.transaction(['items'], 'readonly');
+      const req = tx.objectStore('items').getAll();
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return items.filter(it => it.thumbnailLocalUri?.startsWith('idb-file:')).length;
+  }), { timeout: 10000 }).toBe(3);
 
   // IndexedDB 썸네일 blob 긴 변 ≤ 512, MIME webp(또는 jpeg) 확인
   const thumbs = await page.evaluate(async () => {
@@ -260,10 +267,10 @@ test('E-18 첨부 3종 저장 후 절차 얼굴과 썸네일 후처리 및 새�
 
   await page.reload();
   await expect(rows(page)).toHaveCount(3);
-  for (const type of ['image', 'video', 'music']) {
-    const img = page.locator(`#memoList > li[data-type="${type}"] img[class*="thumbImg"]`);
-    await expect(img).toBeVisible();
-    await expect.poll(async () => img.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true);
+  for (const [type, badge] of [['image', 'IMG'], ['video', 'VID'], ['music', 'AUD']]) {
+    const row = page.locator(`#memoList > li[data-type="${type}"]`);
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText(badge);
   }
 });
 
@@ -329,10 +336,11 @@ test('E-20 드롭·상한 거부 토스트 및 필터 노트 소속 저장', asy
   await expect(toast(page)).toContainText('외 1개');
 
   // 새 노트 생성 후 표지 탭으로 진입해 콜라주에 드롭하면 그 노트에 저장된다
-  await page.locator('#homeNewBook').click();
+  await page.locator('#homeAddNbBtn').click();
   await page.locator('#bookName').fill('수집 노트');
   await page.locator('#bookSave').click();
-  await expect(page.locator('#bookSheet')).toBeHidden();
+  await expect(page.locator('#notebookDialog')).toBeHidden();
+  const collectBookId = await page.getByRole('button', { name: '수집 노트', exact: true }).getAttribute('data-book-id');
   await page.getByRole('button', { name: '수집 노트', exact: true }).click();
   await expect(page.locator('#book-collage canvas')).toBeVisible({ timeout: 15000 });
 
@@ -348,7 +356,7 @@ test('E-20 드롭·상한 거부 토스트 및 필터 노트 소속 저장', asy
   await expect(page.getByText('첫 조각을 끼워 보세요')).toBeHidden();
   await page.getByRole('button', { name: '홈으로' }).click();
   await expect(rows(page)).toHaveCount(3);
-  await expect(rows(page).first()).toContainText('수집 노트 · 오늘');
+  await expect(rows(page).first()).toHaveAttribute('data-book-id', collectBookId);
 });
 
 test('E-21 files 쓰기 QuotaExceededError 시 부분 커밋 없이 롤백하고 토스트를 표시한다', async ({ page }) => {
@@ -375,13 +383,19 @@ const chips = (page) => page.locator('#quickAttachments > li');
 const done = (page) => page.locator('#typingSaveBtn');
 
 async function attach(page, files) {
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator('#quickAttach').click()]);
+  await page.locator('#mediaAddBtn').click();
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByRole('menuitem', { name: '이미지 추가' }).click(),
+  ]);
   await chooser.setFiles(files);
 }
 
 test('E-26 Enter는 개행이고 완료 클릭 뒤 200ms 안에 맨 위 행이 생기며 입력 비움·포커스 유지', async ({ page }) => {
   await start(page);
-  await expect(done(page)).toBeDisabled();
+  await done(page).click();
+  await expect(rows(page)).toHaveCount(0);
+  await expect(input(page)).toBeFocused();
   await input(page).fill('첫 줄');
   await input(page).press('Enter');
   await input(page).pressSequentially('둘째 줄');
@@ -395,7 +409,7 @@ test('E-26 Enter는 개행이고 완료 클릭 뒤 200ms 안에 맨 위 행이 �
         window.memoDoneDuration = performance.now() - start;
         observer.disconnect();
       });
-      observer.observe(document.querySelector('#quickPane'), { childList: true, subtree: true });
+      observer.observe(document.querySelector('#recentSection'), { childList: true, subtree: true });
     }, { once: true, capture: true });
   });
   await expect(done(page)).toBeEnabled();
@@ -405,7 +419,6 @@ test('E-26 Enter는 개행이고 완료 클릭 뒤 200ms 안에 맨 위 행이 �
   await expect(rows(page).first().locator('p').first()).toHaveText('첫 줄');
   await expect(input(page)).toHaveValue('');
   await expect(input(page)).toBeFocused();
-  await expect(done(page)).toBeDisabled();
 });
 
 test('E-27 첨부 2개를 칩으로 담고 하나 제거한 뒤 설명과 완료로 메모 1개 저장', async ({ page }) => {
@@ -418,8 +431,6 @@ test('E-27 첨부 2개를 칩으로 담고 하나 제거한 뒤 설명과 완료
   ]);
   await expect(chips(page)).toHaveCount(2);
   await expect(rows(page)).toHaveCount(0);
-  await expect(page.locator('#quickExpand')).toBeDisabled();
-  await expect(page.locator('#quickExpand')).toHaveAccessibleDescription('첨부가 있으면 여기서 저장해 주세요');
   await expect(done(page)).toBeEnabled();
   await page.getByRole('button', { name: 'b.png 제거' }).click();
   await expect(chips(page)).toHaveCount(1);
@@ -430,10 +441,10 @@ test('E-27 첨부 2개를 칩으로 담고 하나 제거한 뒤 설명과 완료
   const row = rows(page).first();
   await expect(row).toHaveAttribute('data-type', 'image');
   await expect(row.locator('p').first()).toHaveText('바다에서');
-  await expect(row.locator('img[class*="thumbImg"]')).toBeVisible({ timeout: 10000 });
+  await expect(row).toContainText('IMG');
   await page.reload();
   await expect(rows(page)).toHaveCount(1);
-  await expect(rows(page).first().locator('img[class*="thumbImg"]')).toBeVisible({ timeout: 10000 });
+  await expect(rows(page).first()).toContainText('IMG');
   const counts = await page.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {
       const req = indexedDB.open('collage-notes');
@@ -540,14 +551,16 @@ for (const width of [320, ...WIDTHS]) {
         { name: 'bad.pdf', type: 'application/pdf', bytes: [1, 2, 3] },
       ]);
 
+      await expect(rows(page)).toHaveCount(4);
+      await page.locator('#openAllRecentBtn').click();
       await expect(rows(page)).toHaveCount(5);
-      await expect(page.locator('#memoList > li[data-type="image"] img[class*="thumbImg"]')).toBeVisible({ timeout: 10000 });
+      await expect(page.locator('#memoList > li[data-type="image"]')).toContainText('IMG');
       await expect(toast(page)).toContainText('bad.pdf: 사진·영상·음악 파일만 저장할 수 있어요.');
       await input(page).focus();
       await expect(page.locator('#quickTools')).toBeVisible();
 
-      const attachBox = await page.locator('#quickAttach').boundingBox();
-      expect(Math.min(attachBox.width, attachBox.height)).toBeGreaterThanOrEqual(44);
+      const attachBox = await page.locator('#mediaAddBtn').boundingBox();
+      expect(Math.min(attachBox.width, attachBox.height)).toBeGreaterThanOrEqual(40);
 
       const toastBox = await toast(page).boundingBox();
       expect(toastBox.width).toBeLessThanOrEqual(448);

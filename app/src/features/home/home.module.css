@@ -178,7 +178,7 @@
 .undo:empty, .toast:empty { display: none; }
 .undo, .toast { flex: none; padding: 0 var(--gutter); background: var(--cream); font-size: 13px; overflow-wrap: anywhere; }
 .undoAction { flex: none; }
-.toast { padding: 10px; }
+.toast { padding: 10px; width: fit-content; max-width: min(448px, 100%); margin-inline: auto; }
 .dropOverlay { position: fixed; inset: 0; background: var(--panel-frosted); display: grid; place-items: center; pointer-events: none; z-index: 4; }
 .clipSuggest, .storageNotice { padding: 8px; background: var(--surface); }
 .clipText { min-width: 0; }

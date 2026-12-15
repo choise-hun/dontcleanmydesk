@@ -303,8 +303,8 @@ export default function HomeScreen() {
             {tagCounts.map(({tag}) => <button key={tag} aria-pressed={tag === effectiveTag}
               onClick={() => setFilterTag(tag === effectiveTag ? null : tag)}>#{tag}</button>)}
           </div>}
-          {!items.length && <p id="memoEmpty" className={styles.empty}>아직 쌓인 메모가 없어요. 아래 연습장에 바로 적어보세요.</p>}
-          <ul id="memoList">{(expanded ? shown : items.slice(0,4)).map(item => {
+          {!items.length ? <p id="memoEmpty" className={styles.empty}>아직 쌓인 메모가 없어요. 아래 연습장에 바로 적어보세요.</p>
+            : <ul id="memoList">{(expanded ? shown : items.slice(0,4)).map(item => {
             const group = `recentRow-${item.id}:center-y`;
             const book = byId.get(item.bookId);
             const title = displayTitle(item);
@@ -320,7 +320,7 @@ export default function HomeScreen() {
                 <p data-align-group={group}>{relative(item.createdAt,now)}</p>
               </button>
             </li>;
-          })}</ul>
+          })}</ul>}
         </section>
         {showStorageNotice && (
           <aside id="storageNotice" role="status" className={styles.storageNotice}>
@@ -386,7 +386,7 @@ export default function HomeScreen() {
         setEditor(null);
         setNow(Date.now());
         requestAnimationFrame(() => {
-          (trigger.isConnected ? trigger : newBookButton.current)?.focus();
+          (trigger.isConnected ? trigger : document.getElementById('typingInput'))?.focus();
         });
       }} />}
   </main>;

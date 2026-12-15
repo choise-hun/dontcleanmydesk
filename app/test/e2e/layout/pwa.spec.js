@@ -38,7 +38,7 @@ test.describe('PWA', () => {
     await expect(rows(page).first()).toContainText('오프라인 메모');
     await page.reload();
     await expect(rows(page).first()).toContainText('오프라인 메모');
-    // S-02에서 태그를 붙이고(편집) 홈에서 태그로 거른다.
+    // S-02에서 태그를 붙이고(편집) 새로고침 뒤에도 유지되는지 확인한다.
     await rows(page).first().getByRole('button').click();
     const tagInput = page.locator('#editorTags input[aria-label="태그 추가"]');
     await tagInput.fill('off');
@@ -46,8 +46,9 @@ test.describe('PWA', () => {
     await expect(page.locator('#editorTags')).toContainText('#off');
     await page.locator('#editorBack').click();
     await page.reload();
-    await page.locator('#memoTags').getByRole('button', { name: '#off' }).click();
-    await expect(rows(page)).toHaveCount(1);
+    await rows(page).first().getByRole('button').click();
+    await expect(page.locator('#editorTags')).toContainText('#off');
+    await page.locator('#editorBack').click();
     await context.setOffline(false);
   });
 
