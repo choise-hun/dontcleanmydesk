@@ -17,15 +17,15 @@ async function openHome(page) {
 }
 
 async function openSettings(page) {
-  await page.locator('#homeMenuButton').click();
+  await page.locator('#homeMoreBtn').click();
   await page.locator('#homeMenuSettings').click();
   await expect(page.locator('#settings')).toBeVisible();
 }
 
 async function saveMemo(page, content) {
-  const field = page.locator('#quickInput');
+  const field = page.locator('#typingInput');
   await field.fill(content);
-  await page.locator('#quickDone').click();
+  await page.locator('#typingSaveBtn').click();
   await expect(field).toHaveValue('');
 }
 
@@ -302,6 +302,7 @@ test('E-56 영구 저장 거부 직후 안내하고 닫은 상태를 유지한�
   await openHome(page);
   await expect(page.locator('#storageNotice')).toBeHidden();
   await saveMemo(page, '첫 메모');
+  await page.locator('#storageNotice summary').click();
   await expect(page.locator('#storageNotice')).toContainText('브라우저가 영구 저장을 허용하지 않아');
   await expect(page.locator('#storageNoticeAction')).toHaveAttribute('href', '/settings');
   await page.locator('#storageNoticeDismiss').click();
@@ -318,10 +319,13 @@ test('E-57 영구 저장을 허용한 경우 20건부터 백업을 안내한다'
   await page.addInitScript(() => { navigator.storage.persist = async () => true; });
   await openHome(page);
   for (let i = 1; i <= 19; i++) await saveMemo(page, `메모 ${i}`);
-  await expect(rows(page)).toHaveCount(19);
+  await expect(rows(page)).toHaveCount(4);
+  await expect(page.locator('#openAllRecentBtn')).toHaveText('전체 보기 (19) →');
   await expect(page.locator('#storageNotice')).toBeHidden();
   await saveMemo(page, '스무 번째 메모');
-  await expect(rows(page)).toHaveCount(20);
+  await expect(rows(page)).toHaveCount(4);
+  await expect(page.locator('#openAllRecentBtn')).toHaveText('전체 보기 (20) →');
+  await page.locator('#storageNotice summary').click();
   await expect(page.locator('#storageNotice')).toContainText('브라우저가 로컬 데이터를 지울 수 있어요.');
   await rows(page).last().scrollIntoViewIfNeeded();
   await expect(rows(page).last()).toBeInViewport();
@@ -436,7 +440,8 @@ test('E-61 홈 초기 JS가 gzip 500KB 이내이고 ZIP 빌더 청크를 제외�
 test('E-62 비로그인 로컬 저장·설정 이용과 기기 움직임 설정 보존', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await openHome(page);
-  await page.locator('#homeMenuButton').press('Enter');
+  await page.locator('#homeMoreBtn').press('Enter');
+  await page.getByRole('menuitem', { name: '새 노트 만들기' }).press('ArrowDown');
   await expect(page.locator('#homeMenuLegacy')).toBeFocused();
   await page.locator('#homeMenuLegacy').press('ArrowDown');
   await expect(page.locator('#homeMenuSettings')).toBeFocused();

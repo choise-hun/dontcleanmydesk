@@ -1559,3 +1559,28 @@ describe('WP-4-1 collage persistence', () => {
     expect(await (await db.repo.readFile(next.thumbnailLocalUri ?? ''))?.text()).toBe('blue');
   });
 });
+
+describe('WP-5R-1', () => {
+  it('속지 생략은 기존 값 유지, null은 초기화', async () => {
+    const { repo } = memoryDb();
+    const b = await repo.createBook({ name: '여행', themeId: 'plain' });
+    expect(b.themeId).toBe('plain');
+    expect((await repo.updateBook(b.id, { name: '산' })).themeId).toBe('plain');
+    expect((await repo.updateBook(b.id, { name: '산', themeId: null })).themeId).toBeNull();
+  });
+
+  it('삭제 되돌리기는 다른 탭에서 갱신된 메모와 기존 책상 메모를 덮지 않는다', async () => {
+    const { repo, adapter, read, a, b, first, second, other } = await deletionFixture();
+    let restore!: () => Promise<void>;
+    await repo.deleteBook(b.id, 'move', action => { restore = action; });
+    await adapter.transact(['items'], { items: [first.id] }, got => ({
+      write: { items: [{ ...got.items[0], content: '다른 탭', updatedAt: NOW + 1 }] }, result: null,
+    }));
+    await restore();
+    expect(read().items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: first.id, bookId: a.id, content: '다른 탭' }),
+      expect.objectContaining({ id: second.id, bookId: b.id }), other,
+    ]));
+    await expect(restore()).rejects.toMatchObject({ code: 'book_unavailable' });
+  });
+});

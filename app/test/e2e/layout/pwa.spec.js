@@ -5,7 +5,7 @@ const http = require('node:http');
 const { test, expect } = require('@playwright/test');
 
 const HOME = (process.env.WP2_BASE_URL || 'http://localhost:8081').replace(/\/$/, '');
-const input = (page) => page.locator('#quickInput');
+const input = (page) => page.locator('#typingInput');
 const rows = (page) => page.locator('#memoList > li');
 
 async function controlled(page) {
@@ -14,7 +14,7 @@ async function controlled(page) {
   // 첫 방문은 제어되지 않으므로 한 번 더 열어 서비스 워커가 페이지를 제어하게 한다.
   await page.reload();
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
-  await expect(page.locator('#quickInput')).toBeVisible();
+  await expect(page.locator('#typingInput')).toBeVisible();
 }
 
 // focus 이벤트를 보내고 권한 질의 Promise가 끝나 다음 렌더 프레임이 지날 때까지 기다린다.
@@ -34,11 +34,11 @@ test.describe('PWA', () => {
     await expect(input(page)).toBeVisible();
     const text = `오프라인 메모 ${Date.now()}`;
     await input(page).fill(text);
-    await page.locator('#quickDone').click();
+    await page.locator('#typingSaveBtn').click();
     await expect(rows(page).first()).toContainText('오프라인 메모');
     await page.reload();
     await expect(rows(page).first()).toContainText('오프라인 메모');
-    // S-02에서 태그를 붙이고(편집) 홈에서 태그로 거른다.
+    // S-02에서 태그를 붙이고(편집) 새로고침 뒤에도 유지되는지 확인한다.
     await rows(page).first().getByRole('button').click();
     const tagInput = page.locator('#editorTags input[aria-label="태그 추가"]');
     await tagInput.fill('off');
@@ -46,8 +46,9 @@ test.describe('PWA', () => {
     await expect(page.locator('#editorTags')).toContainText('#off');
     await page.locator('#editorBack').click();
     await page.reload();
-    await page.locator('#memoTags').getByRole('button', { name: '#off' }).click();
-    await expect(rows(page)).toHaveCount(1);
+    await rows(page).first().getByRole('button').click();
+    await expect(page.locator('#editorTags')).toContainText('#off');
+    await page.locator('#editorBack').click();
     await context.setOffline(false);
   });
 
@@ -57,7 +58,7 @@ test.describe('PWA', () => {
     await page.goto(`${HOME}/?url=${encodeURIComponent('https://example.com/shared-a')}`);
     await expect(input(page)).toHaveValue('https://example.com/shared-a');
     await expect.poll(() => new URL(page.url()).search).toBe('');
-    await page.locator('#quickDone').click();
+    await page.locator('#typingSaveBtn').click();
     await expect(rows(page).first()).toBeVisible();
     await context.setOffline(false);
   });
@@ -133,7 +134,7 @@ test.describe('PWA', () => {
     // 구 탭에서 오프라인으로도 구 셸이 계속 열려야 한다(대기 중 활성화되지 않음).
     await context.setOffline(true);
     await first.reload();
-    await expect(first.locator('#quickInput')).toBeVisible();
+    await expect(first.locator('#typingInput')).toBeVisible();
     await context.setOffline(false);
 
     // 모든 탭을 닫으면 신버전이 활성화되어 구 셸·레거시 캐시를 지운다.
@@ -141,10 +142,10 @@ test.describe('PWA', () => {
     const second = await context.newPage();
     await second.goto(base);
     await expect.poll(async () => shells(second), { timeout: 15000 }).toEqual(['dontcleanmydesk-shell-e34b-new']);
-    await expect(second.locator('#quickInput')).toBeVisible();
+    await expect(second.locator('#typingInput')).toBeVisible();
     await context.setOffline(true);
     await second.reload();
-    await expect(second.locator('#quickInput')).toBeVisible();
+    await expect(second.locator('#typingInput')).toBeVisible();
     await context.setOffline(false);
     await context.close();
     await new Promise((resolve) => proxy.close(resolve));

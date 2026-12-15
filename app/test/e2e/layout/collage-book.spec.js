@@ -235,12 +235,17 @@ test('E-75 S-01 표지 탭으로 진입하고 홈에서 새 메모 추가 후 �
 
   await page.goto(home);
   await expect(page.locator('#memoEmpty')).toBeVisible();
+  await page.locator('#homeAddNbBtn').click();
+  await page.locator('#bookName').fill('여행');
+  await page.locator('#bookSave').click();
+  await expect(page.locator('#notebookDialog')).toBeHidden();
+  await page.getByRole('radio', { name: '여행' }).check();
   for (const text of ['기존 메모 하나', '기존 메모 둘']) {
-    await page.locator('#quickInput').fill(text);
-    await page.locator('#quickDone').click();
-    await expect(page.locator('#quickInput')).toHaveValue('');
+    await page.locator('#typingInput').fill(text);
+    await page.locator('#typingSaveBtn').click();
+    await expect(page.locator('#typingInput')).toHaveValue('');
   }
-  const coverBtn = page.locator('#shelfList li > button[data-book-id]').first();
+  const coverBtn = page.locator('#notesStrip li > button[data-book-id]').first();
   const defaultBookId = await coverBtn.getAttribute('data-book-id');
   await coverBtn.click();
   await expect(page).toHaveURL(new RegExp(`/book/${defaultBookId}$`));
@@ -250,13 +255,14 @@ test('E-75 S-01 표지 탭으로 진입하고 홈에서 새 메모 추가 후 �
   const maxZBefore = Math.max(...before.map(p => p.z));
 
   await page.getByRole('button', { name: '홈으로' }).click();
-  await expect(page.locator('#quickInput')).toBeVisible();
-  await page.locator('#quickInput').fill('새로 끼운 메모');
-  await page.locator('#quickDone').click();
-  await expect(page.locator('#quickInput')).toHaveValue('');
+  await expect(page.locator('#typingInput')).toBeVisible();
+  await page.getByRole('radio', { name: '여행' }).check();
+  await page.locator('#typingInput').fill('새로 끼운 메모');
+  await page.locator('#typingSaveBtn').click();
+  await expect(page.locator('#typingInput')).toHaveValue('');
   const newItemId = await page.locator('#memoList > li').first().getAttribute('data-item-id');
 
-  await page.locator(`#shelfList li > button[data-book-id="${defaultBookId}"]`).click();
+  await page.locator(`#notesStrip li > button[data-book-id="${defaultBookId}"]`).click();
   await expect(page).toHaveURL(new RegExp(`/book/${defaultBookId}$`));
   await ready(page);
   await expect.poll(() => page.evaluate(() => window.frame.length)).toBe(3);

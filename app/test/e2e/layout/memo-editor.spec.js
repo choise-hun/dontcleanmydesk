@@ -6,7 +6,7 @@ const { test, expect } = require('@playwright/test');
 const { checkLayout, WIDTHS } = require('../support/layout-check');
 
 const HOME = (process.env.WP2_BASE_URL || 'http://localhost:8081').replace(/\/$/, '');
-const quickInput = (page) => page.locator('#quickInput');
+const quickInput = (page) => page.locator('#typingInput');
 const rows = (page) => page.locator('#memoList > li');
 const editor = (page) => page.locator('#memoEditor');
 
@@ -17,7 +17,7 @@ async function start(page) {
 
 async function saveQuick(page, text) {
   await quickInput(page).fill(text);
-  await page.locator('#quickDone').click();
+  await page.locator('#typingSaveBtn').click();
   await expect(quickInput(page)).toHaveValue('');
 }
 
@@ -320,7 +320,7 @@ test('E-24 키보드 진입·서식·태그 필터·노트 이동·첨부/URL·�
     mimeType: 'image/png',
     buffer: makePngBuffer(),
   });
-  await page.locator('#quickDone').click();
+  await page.locator('#typingSaveBtn').click();
   await expect(rows(page)).toHaveCount(3);
 
   // 1. 키보드 진입 후 제목·Markdown 4종·미리보기·태그·노트 이동
@@ -403,7 +403,7 @@ test('E-24 키보드 진입·서식·태그 필터·노트 이동·첨부/URL·�
   await expect(page.locator('#memoEditor a[href="https://example.com"]')).toBeVisible();
   await page.locator('#editorBack').click();
 
-  // 5. 태그 필터 중 태그 제거로 트리거가 사라진 경우 #quickInput 포커스 복귀 + 노트 이동 유지
+  // 5. 태그 필터 중 태그 제거로 트리거가 사라진 경우 #typingInput 포커스 복귀 + 노트 이동 유지
   await rows(page).first().locator('button').click();
   await expect(editor(page)).toBeVisible();
   const secondTagInput = page.locator('#editorTags input[aria-label="태그 추가"]');
@@ -745,7 +745,7 @@ test('E-44 글 두 줄 사이에 커서를 두고 첨부하면 그 자리에 블
   await expect.poll(async () => (await readItemsFromDb(page))[0]?.thumbnailLocalUri).toBeTruthy();
 
   await page.reload();
-  await expect(rows(page).first().locator('img')).toBeVisible();
+  await expect(rows(page).first()).toContainText('IMG');
   await openRow(page, 0);
   await expect(editor(page).locator('[data-token-id]')).toHaveCount(1);
   await expect(editor(page).locator('textarea[aria-label^="메모 본문"]').nth(0)).toHaveValue('첫 줄\n');
@@ -783,10 +783,10 @@ test('E-45 블록 빼기 후 되돌리기로 같은 자리에 복원되고, 빼�
   await expect(page.locator('#editorStatus')).toHaveText('저장됨');
   await page.locator('#editorBack').click();
   await expect(editor(page)).toBeHidden();
-  await expect(rows(page).first().locator('img')).toBeVisible();
+  await expect(rows(page).first()).toContainText('IMG');
 
   await page.reload();
-  await expect(rows(page).first().locator('img')).toBeVisible();
+  await expect(rows(page).first()).toContainText('IMG');
   await expect.poll(async () => (await readItemsFromDb(page))[0]?.thumbnailLocalUri).not.toBe(firstThumb);
   await openRow(page, 0);
   await expect(editor(page).locator('[data-token-id]')).toHaveCount(1);

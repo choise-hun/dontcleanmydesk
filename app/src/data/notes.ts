@@ -97,7 +97,9 @@ export const CONTENT_COLORS: readonly string[] = [
 export type NotesErrorCode = 'unavailable' | 'quota' | 'book_unavailable' | 'empty' | 'write_failed' | 'invalid' | 'default_book';
 export type CoverPresetId = typeof COVER_PRESET_IDS[number];
 /** coverImage: Blob이면 교체, null이면 제거, 생략이면 유지(D-B5). coverPreset은 이미지가 없을 때·읽기 실패 때의 대체 표지다. */
-export interface BookInput { name: string; period?: string | null; coverPreset?: string | null; coverImage?: Blob | null }
+export type PaperStyle = 'plain' | 'grid' | 'ruled';
+export type BookUndo = () => Promise<void>;
+export interface BookInput { themeId?: PaperStyle | null; name: string; period?: string | null; coverPreset?: string | null; coverImage?: Blob | null }
 export interface QuickItemInput { content: string; files: readonly (Blob & { name?: string })[]; bookId?: string }
 export const QUICK_FILE_LIMIT = 10;
 export const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -300,7 +302,7 @@ export interface NotesRepo {
   refreshEditorItem(id: string): Promise<Item | null>;
   createBook(input: BookInput): Promise<Book>;
   updateBook(id: string, input: BookInput): Promise<Book>;
-  deleteBook(id: string, mode: BookDeleteMode): Promise<{ moved: number; deleted: number }>;
+  deleteBook(id: string, mode: BookDeleteMode, offerUndo?: (undo: BookUndo) => void): Promise<{ moved: number; deleted: number }>;
   /** 메모와 소유 첨부를 소프트 삭제한다. revision은 이번 삭제의 deletedAt이며 restoreItem에 그대로 넘긴다. */
   deleteItem(id: string): Promise<{ item: Item; revision: number }>;
   restoreItem(id: string, revision: number): Promise<Item>;
@@ -548,6 +550,9 @@ export function normalizeBookInput(input: BookInput, fallbackPreset: CoverPreset
   if (name.length > LIMITS.bookName) throw new NotesError('invalid', 'name_too_long');
   if (period && period.length > LIMITS.bookPeriod) throw new NotesError('invalid', 'period_too_long');
   if (!coverPreset) throw new NotesError('invalid', 'cover_invalid');
+  if (input.themeId != null && !['plain', 'grid', 'ruled'].includes(input.themeId)) {
+    throw new NotesError('invalid', 'paper_invalid');
+  }
   const image = input.coverImage;
   if (image && (!image.type.startsWith('image/') || image.size === 0 || image.size > COVER_IMAGE_MAX_BYTES)) {
     throw new NotesError('invalid', 'cover_invalid');
@@ -1416,12 +1421,16 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
     },
     async addQuickItem({ content, files, bookId }) {
       const text = normalizeItemContent(content).trim();
+      if (files.length > QUICK_FILE_LIMIT) throw new NotesError('invalid', 'too_many_files');
+      assertLinkCards(text);
+      if (extractLinkCards(text).length + files.length > QUICK_FILE_LIMIT) {
+        throw new NotesError('invalid', 'too_many_attachments');
+      }
       if (files.length === 0) {
         if (!text) throw new NotesError('empty');
         return { item: await writeTextRecord(null, text, bookId), attachments: [] };
       }
       // 검사는 init·시계·난수·트랜잭션 전에 한다(D9).
-      if (files.length > QUICK_FILE_LIMIT) throw new NotesError('invalid', 'too_many_files');
       const checks = files.map((file) => {
         const check = checkFile(file);
         if (!check.ok) throw new NotesError('invalid', check.reason);
@@ -1512,7 +1521,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         id,
         coverLocalUri: cover ? FILE_URI_PREFIX + cover.key : null,
         coverRemoteKey: null,
-        themeId: null,
+        themeId: input.themeId ?? null,
         isDefault: false,
         lastView: 'collage',
         createdAt: now,
@@ -1536,7 +1545,8 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         const book = books[0];
         if (!book || book.deletedAt != null) throw new NotesError('book_unavailable');
         const row = {
-          ...book, ...values, coverPreset: keepCoverPreset ? book.coverPreset : values.coverPreset, updatedAt: now,
+          ...book, ...values, themeId: input.themeId === undefined ? book.themeId : input.themeId,
+          coverPreset: keepCoverPreset ? book.coverPreset : values.coverPreset, updatedAt: now,
         };
         // 새 blob 쓰기·행 갱신·이전 blob 삭제를 한 트랜잭션에 둔다(D-B5).
         const replaced = input.coverImage !== undefined ? ownCoverKey(book) : null;
@@ -1611,10 +1621,10 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
           return { write: { deleteRows: rows, deleteFiles: files, meta: { syncDirty: dirty } }, result: counts };
         });
     },
-    async deleteBook(id, mode) {
+    async deleteBook(id, mode, offerUndo) {
       await init();
       const now = deps.now();
-      const items = await transactLocal(
+      const deletion = await transactLocal(
         mode === 'delete' ? ['books', 'items', 'attachments', 'collageStates', 'meta'] : ['books', 'items', 'collageStates', 'meta'],
         { books: 'all', items: 'all', attachments: mode === 'delete' ? 'all' : undefined, collageStates: 'all', meta: ['defaultBookId'] },
         ({ books, items, attachments, collageStates, meta }) => {
@@ -1637,11 +1647,36 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
           return {
             write: { books: [book], items: changed, attachments: cascaded, collageStates: mode === 'move'
               ? [...deletedCollages, ...tuckMoves(collageStates, fallback.id, changed, now)] : deletedCollages },
-            result: changed,
+            result: { changed, book, deletedCollages, deskId: fallback.id },
           };
         },
       );
       await refreshSnapshot();
+      const { changed: items, book, deletedCollages, deskId } = deletion;
+      if (mode === 'move' && offerUndo) {
+        // 삭제 트랜잭션에서 실제로 옮긴 행만 복원한다. 그 뒤의 편집·다른 탭 이동은 덮지 않는다.
+        offerUndo(async () => {
+          const at = deps.now();
+          const moved = new Map(items.map(row => [row.id, row.updatedAt]));
+          await transactLocal(['books', 'items', 'collageStates'],
+            { books: [id], items: [...moved.keys()], collageStates: 'all' }, got => {
+              const current = got.books[0];
+              if (!current || current.deletedAt !== book.deletedAt || current.updatedAt !== book.updatedAt) {
+                throw new NotesError('book_unavailable');
+              }
+              const back = got.items.filter(row => active(row) && row.bookId === deskId && moved.get(row.id) === row.updatedAt)
+                .map(row => ({ ...row, bookId: id, updatedAt: Math.max(at, row.updatedAt + 1) }));
+              const states = got.collageStates.filter(row => deletedCollages.some(old =>
+                old.bookId === row.bookId && old.updatedAt === row.updatedAt && old.deletedAt === row.deletedAt))
+                .map(row => ({ ...row, deletedAt: null, updatedAt: Math.max(at, row.updatedAt + 1) }));
+              return { write: {
+                books: [{ ...current, deletedAt: null, updatedAt: Math.max(at, current.updatedAt + 1) }],
+                items: back, collageStates: states,
+              }, result: null };
+            });
+          await refreshSnapshot();
+        });
+      }
       return { moved: mode === 'move' ? items.length : 0, deleted: mode === 'delete' ? items.length : 0 };
     },
   };

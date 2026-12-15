@@ -1,582 +1,201 @@
-.scroll {
-  height: 100dvh;
-  overflow-y: auto;
-}
-
+.root, .root * { box-sizing: border-box; }
 .root {
-  box-sizing: border-box;
+  height: 100dvh;
   width: 100%;
-  max-width: 480px;
-  min-height: 100dvh;
-  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
   background: var(--bg);
   color: var(--ink);
   font-family: var(--font-body);
   font-size: 14px;
-  line-height: 1.5;
 }
-
-.root :is(h1, p, ul) {
-  margin: 0;
-}
-
-.root :is(button, a, textarea, input):focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
-}
-
-.storageNotice {
-  display: grid;
-  gap: 8px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card);
-  background: var(--surface);
-}
-
-.storageActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.root .storageActions :is(a, button) {
-  display: inline-grid;
-  place-items: center;
-  min-width: 44px;
-  min-height: 44px;
-  padding-inline: 8px;
-  border: 0;
-  border-radius: var(--radius-block);
-  background: transparent;
+.root :where(ul, h1, h2, p) { padding: 0; margin: 0; list-style: none; }
+:where(.root button, .root a) {
+  font-family: inherit;
+  font-size: 14px;
   color: var(--ink);
-  font: inherit;
-}
-.storageActions a { text-underline-offset: 3px; }
-.root .storageActions :is(a, button):hover { background: var(--surface2); }
-
-.header {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 16px;
-}
-
-.header h1 {
-  flex: 1;
-  min-width: 0;
-  font-size: 24px;
-  line-height: 1.25;
-}
-
-:where(.root) button,
-.menu a {
-  display: inline-grid;
-  place-items: center;
-  box-sizing: border-box;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  background-color: var(--surface);
-  color: var(--ink);
-  font: inherit;
   cursor: pointer;
-}
-
-.root .menuButton {
-  font-size: 24px;
-  line-height: 1;
-}
-
-.root :is(.newBook, .coverEdit) {
-  width: 44px;
-  height: 44px;
+  border: none;
+  background: transparent;
   padding: 0;
-}
-
-.newBook:disabled { opacity: 0.65; cursor: default; }
-
-.shelf {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding: 8px 16px 16px;
-  list-style: none;
-}
-
-.bookTile {
-  position: relative;
-  flex: 0 0 108px;
-}
-
-.root .coverButton {
-  display: block;
-  width: 100%;
-  padding: 0;
-  border: 0;
-}
-
-.root .coverEdit {
-  position: absolute;
-  top: 0;
-  left: 0;
-  border: 0;
-  border-radius: var(--radius-card);
-}
-
-.root button:hover,
-.menu a:hover,
-.input:hover:not(:disabled) {
-  border-color: var(--ink);
-}
-
-.menu {
-  position: absolute;
-  z-index: 1;
-  top: calc(100% - 4px);
-  right: 16px;
-}
-
-.menu a {
+  min-height: 44px;
+  min-width: 44px;
+  font-weight: 600;
   text-decoration: none;
 }
-
-.pane {
-  display: grid;
-  gap: 12px;
-  padding: 16px;
-  border-top: 1px solid var(--line);
-  border-radius: var(--radius-card);
-  background: var(--surface);
-}
-
-.input {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 86px;
-  padding: 12px 52px 12px 12px;
-  resize: none;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card);
-  background: var(--bg);
-  color: var(--ink);
-  font: inherit;
-  font-size: 16px;
-}
-
-.input::placeholder,
-.empty,
-.memoMeta {
-  color: var(--muted);
-}
-
-.input:disabled {
-  background: var(--surface2);
-}
-
-.error,
-.initError {
-  color: var(--bad);
-}
-
-.error:empty {
-  position: absolute;
-}
-
-.initError,
-.list {
-  display: grid;
-  gap: 8px;
-  justify-items: stretch;
-}
-
-.initError button {
-  justify-self: start;
-}
-
-.list {
-  min-width: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.memoRow {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-  padding: 8px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card);
-}
-
-.root .memoOpen {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-card);
-  background: transparent;
-}
-
-.memoRow:has(.memoOpen:hover) {
-  border-color: var(--ink);
-}
-
-.memoThumb {
-  position: relative;
-  display: grid;
-  flex: none;
-  place-items: center;
-  overflow: hidden;
-  width: 44px;
-  height: 44px;
-  border-radius: var(--radius-card);
-}
-
-/* 절차 얼굴(D12): 사선·점·동심원·격자. 저장하지 않고 렌더 때 그린다. */
-.face0 {
-  background-image: linear-gradient(160deg, color-mix(in srgb, var(--surface) 35%, transparent), transparent 60%),
-    repeating-linear-gradient(45deg, color-mix(in srgb, var(--ink) 16%, transparent) 0 2px, transparent 2px 8px);
-}
-
-.face1 {
-  background-image: linear-gradient(160deg, color-mix(in srgb, var(--surface) 35%, transparent), transparent 60%),
-    radial-gradient(color-mix(in srgb, var(--ink) 16%, transparent) 1.5px, transparent 2px);
-  background-size: auto, 8px 8px;
-}
-
-.face2 {
-  background-image: linear-gradient(160deg, color-mix(in srgb, var(--surface) 35%, transparent), transparent 60%),
-    repeating-radial-gradient(circle, color-mix(in srgb, var(--ink) 16%, transparent) 0 2px, transparent 2px 7px);
-}
-
-.face3 {
-  background-image: linear-gradient(160deg, color-mix(in srgb, var(--surface) 35%, transparent), transparent 60%),
-    linear-gradient(color-mix(in srgb, var(--ink) 16%, transparent) 1px, transparent 1px),
-    linear-gradient(90deg, color-mix(in srgb, var(--ink) 16%, transparent) 1px, transparent 1px);
-  background-size: auto, 8px 8px, 8px 8px;
-}
-
-.faceGlyph {
-  color: var(--ink);
-  font-size: 18px;
-  font-weight: 700;
-  line-height: 1;
-}
-
-.thumbImg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.quickForm {
-  position: relative;
-  display: grid;
-  gap: 8px;
-}
-
-.root .expandButton {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-card);
-  background: transparent;
-}
-
-.memoTags {
-  display: flex;
-  gap: 8px;
-  min-width: 0;
-  overflow-x: auto;
-  padding-bottom: 2px;
-}
-
-.root .tagButton {
-  flex: none;
-  white-space: nowrap;
-  font-size: 13px;
-}
-
-.root .tagButton[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
-.inputWrap {
-  position: relative;
-}
-
-.draftList {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  min-width: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.draftChip {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  max-width: 100%;
-  padding-left: 4px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card);
-  background: var(--surface2);
-}
-
-.draftThumb {
-  position: relative;
-  display: grid;
-  flex: none;
-  place-items: center;
-  overflow: hidden;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius-card);
-  background: var(--surface);
-  font-weight: 700;
-}
-
-.draftThumb img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.draftName {
-  overflow: hidden;
-  max-width: 120px;
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.root .draftRemove {
-  flex: none;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-card);
-  background: transparent;
-}
-
-.quickBar {
+.root :where(button:disabled) { cursor: default; }
+.root :where(button:focus-visible, a:focus-visible) { outline: 2px solid var(--ink); outline-offset: -2px; }
+.header, .heading, .foot, .clipSuggest, .storageActions, .linkBar, .undo {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
 }
-
-.root .doneButton {
-  flex: none;
-  width: 44px;
-  height: 44px;
-  margin-left: auto;
-  padding: 0;
-  border-color: var(--accent);
-  background-color: var(--accent);
-  color: var(--accent-ink);
+.header {
+  position: relative;
+  padding: 0 var(--gutter);
+  min-height: 52px;
+  border-bottom: 1px solid var(--line);
 }
-
-.root .doneButton:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.root .doneButton[aria-busy="true"] {
-  opacity: 0.65;
-}
-
-.quickTools {
-  display: none;
-  justify-self: start;
-  padding: 0 4px;
-  border-radius: var(--radius-pill);
-  background: var(--surface2);
-}
-
-.quickForm:focus-within .quickTools {
-  display: flex;
-}
-
-.root .toolButton {
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-
-.dropOverlay {
-  position: fixed;
-  z-index: 10;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  background: var(--scrim);
-  pointer-events: none;
-}
-
-.dropOverlay::before {
-  position: absolute;
-  inset: 16px;
-  border: 2px dashed var(--ink);
-  content: "";
-}
-
-.dropOverlay p {
-  padding: 12px 16px;
-  background: var(--ink);
-  color: var(--accent-ink);
-  font-size: 16px;
-}
-
-.toastStack {
-  position: fixed;
-  z-index: 11;
-  bottom: 16px;
-  left: 50%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  width: min(100% - 32px, 448px);
-  transform: translateX(-50%);
-  pointer-events: none;
-}
-
-.toast {
-  box-sizing: border-box;
-  width: max-content;
-  max-width: 100%;
-  padding: 12px 16px;
-  background: var(--ink);
-  color: var(--accent-ink);
-  font-size: 14px;
-  overflow-wrap: anywhere;
-  pointer-events: auto;
-}
-
-/* 영역은 항상 DOM에 두되(aria-live) 내용이 없으면 보이지 않게 한다. */
-.toast:empty {
-  display: none;
-}
-
-/* 삭제 실행 취소 스낵바: #captureToast 위에 쌓는다. 곡률 0, 바탕 --ink(D22와 같은 모양). */
-.undo {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  box-sizing: border-box;
-  width: max-content;
-  max-width: 100%;
-  padding: 0 4px 0 16px;
-  background: var(--ink);
-  color: var(--accent-ink);
-  font-size: 14px;
-  pointer-events: auto;
-}
-
-.undo:empty {
-  display: none;
-}
-
-.root .undoAction {
-  min-height: 44px;
-  padding: 0 12px;
-  border: 0;
-  background: transparent;
-  color: var(--accent-ink);
-  font-weight: 700;
-  text-decoration: underline;
-}
-
-.root .undoAction:disabled {
-  opacity: 0.65;
-  cursor: default;
-}
-
-.root .undo :is(button):focus-visible {
-  outline: 2px solid var(--accent-ink);
-  outline-offset: -2px;
-}
-
-.memoText {
-  flex: 1;
-  min-width: 0;
-}
-
-.memoTitle {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 16px;
-  font-weight: 700;
-}
-
-.memoMeta {
-  overflow-wrap: anywhere;
-  font-size: 13px;
-}
-
-.visuallyHidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-/* FR-CAP-04 복사한 링크 제안 한 줄(WP-2B-2 D-K4) */
-.clipSuggest {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 0 0 12px;
-  border: 1px solid var(--line);
-  background: var(--surface2);
-  color: var(--ink);
-}
-
-.clipText {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  margin: 0;
-}
-
-.clipText small {
-  overflow: hidden;
+.header h1, .heading, .heading h2, .row {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: .08em;
   color: var(--muted);
-  text-overflow: ellipsis;
+}
+.header h1 { flex: 1; color: var(--ink); font-weight: 700; }
+.menu {
+  position: absolute;
+  z-index: 3;
+  min-width: 168px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-block);
+  padding: 4px;
+  box-shadow: var(--shadow-lift);
+}
+.header .menu { top: 100%; right: var(--gutter); }
+.menu > * { display: flex; width: 100%; padding: 0 14px; align-items: center; }
+.menu > *:hover, .row:hover { background: var(--surface2); color: var(--ink); }
+.scroll { flex: 1; overflow-y: auto; padding: 8px var(--gutter) 20px; }
+.heading { min-height: 44px; }
+.heading button { font-family: var(--font-body); font-size: 13px; }
+.strip, .chips, .draftList { overflow-x: auto; scrollbar-width: none; }
+.strip ul { user-select: none; display: flex; gap: 20px; width: max-content; padding: 8px 10px 0 2px; }
+.nbCoverItem { display: flex; flex-direction: column; align-items: flex-end; position: relative; }
+.nbCoverItem::before, .nbCoverItem::after {
+  content: "";
+  position: absolute;
+  top: 26px;
+  right: -6px;
+  width: 8px;
+  height: 30px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.nbCoverItem::after { top: 64px; background: var(--surface2); right: -8px; }
+.nbCoverItem .coverButton { width: 180px; height: 232px; z-index: 1; }
+.empty { color: var(--muted); font-size: 14px; padding: 18px 0 26px; line-height: 1.6; }
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  border-top: 1px solid var(--line);
+  text-align: left;
   white-space: nowrap;
 }
-
-.root .clipSave {
-  flex: none;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  background: var(--ink);
-  color: var(--accent-ink);
+.row p:first-of-type, .draftName, .chip span, .clipText small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
+.row p:first-of-type {
+  flex: 1;
+  font-family: var(--font-body);
+  color: var(--ink);
+  font-size: 13px;
+  letter-spacing: normal;
+}
+.root li[data-fresh=true] .row { color: var(--ink); background: var(--select-bg); }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.root li[data-desk=true] .dot { border: 1px solid var(--muted); }
+.dock {
+  flex: none;
+  padding: 8px var(--gutter) max(16px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+}
+.chips, .draftList { display: flex; gap: 8px; padding: 2px 0 10px; }
+.chip, .chips button {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 180px;
+  height: 44px;
+  min-width: 44px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  font-size: 13px;
+  border: 1px solid var(--line);
+}
+.chip { gap: 6px; }
+.chip input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.chip:has(:checked), .chips [aria-pressed=true] { background: var(--select-bg); border-color: var(--select-line); font-weight: 700; }
+.chip:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: -2px; }
+.scratchpadBox {
+  background: var(--paper);
+  border: 1px solid var(--seam-hairline);
+  border-radius: var(--radius-block);
+  box-shadow: var(--shadow-ambient);
+  padding: 4px 10px 10px;
+}
+.scratchpadBox:focus-within { border-color: var(--select-line); }
+.input {
+  display: block;
+  width: 100%;
+  field-sizing: content;
+  min-height: 98px;
+  max-height: 150px;
+  resize: none;
+  border: 0;
+  outline: 0;
+  border-radius: var(--radius-card);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.6;
+  padding: 10px 4px;
+}
+.input::placeholder { color: var(--muted); }
+.foot { position: relative; border-top: 1px solid var(--line); padding-top: 6px; }
+.foot .menu { bottom: 100%; left: 0; }
+.save {
+  background: var(--fill1);
+  color: var(--fill1-ink);
+  border-radius: var(--radius-block);
+  font-weight: 700;
+  font-size: 15px;
+  padding: 0 26px;
+}
+.save:disabled { background: var(--surface2); color: var(--ink); }
+.draftChip { display: flex; align-items: center; gap: 6px; flex: none; max-width: 210px; background: var(--cream); }
+.draftThumb, .draftThumb img { width: 36px; height: 36px; object-fit: cover; flex: none; }
+.linkBar input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 0 10px;
+  border-radius: var(--radius-block);
+}
+.error { color: var(--bad); padding: 8px 0; }
+.undo:empty, .toast:empty { display: none; }
+.undo, .toast { flex: none; padding: 0 var(--gutter); background: var(--cream); font-size: 13px; overflow-wrap: anywhere; }
+.undoAction { flex: none; }
+.toast { padding: 10px; width: fit-content; max-width: min(448px, 100%); margin-inline: auto; }
+.dropOverlay { position: fixed; inset: 0; background: var(--panel-frosted); display: grid; place-items: center; pointer-events: none; z-index: 4; }
+.clipSuggest, .storageNotice { padding: 8px; background: var(--surface); }
+.clipText { min-width: 0; }
+.clipText small { display: block; font-size: 12px; }
+.storageActions a { display: flex; align-items: center; }
+@media (min-width: 768px) {
+  .root { --gutter: 28px; }
+  .nbCoverItem .coverButton { width: 200px; height: 256px; }
+}
+@media (max-height: 500px) {
+  .dock { max-height: 74dvh; overflow-y: auto; }
+}
+
+.heading h2, .foot > div, .storageActions a, .undo span, .clipText { flex: 1; }
+.foot > div { display: flex; }
+
+.storageActions a, .menu a { color: var(--ink); }
+.strip { cursor: grab; }
+.strip:active { cursor: grabbing; }
+.storageNotice summary { cursor: pointer; line-height: 44px; font-size: 13px; }

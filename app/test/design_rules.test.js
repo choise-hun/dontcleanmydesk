@@ -30,7 +30,7 @@ const cssFiles = walkCss(CSS_ROOT)
 
 const ALLOWED_RADIUS = new Set([
   '0', '0px', '3px', '50%', '9999px',
-  'var(--radius-pill)', 'var(--radius-block)', 'var(--radius-block, 3px)', 'var(--radius-card)', 'var(--radius-card, 0)',
+  'var(--radius-cover)', 'var(--radius-pill)', 'var(--radius-block)', 'var(--radius-block, 3px)', 'var(--radius-card)', 'var(--radius-card, 0)',
 ]);
 
 // 토큰 밖 색은 0으로 시작한다. 예외는 사용자 결정 후 frontend-design.md §1 "알려진 예외"에 사유와 함께 적는다.
@@ -47,7 +47,7 @@ test('DR-1: 검사 대상 CSS가 실제로 수집된다', () => {
   assert.ok(cssFiles.some((f) => f.rel === TOKENS), TOKENS + '가 대상에 없음');
 });
 
-test('DR-2: 모든 CSS에서 곡률은 필(9999px)·블록(3px)·직각(0)·원(50%)만 쓴다', () => {
+test('DR-2: 모든 CSS에서 곡률은 필(9999px)·블록(3px)·직각(0)·표지·원(50%)만 쓴다', () => {
   const bad = [];
   for (const { rel, src } of cssFiles) {
     for (const m of src.matchAll(/border(?:-[a-z]+){0,2}-radius\s*:\s*([^;!}]+)/gi)) {
@@ -84,15 +84,15 @@ test('DR-4: tokens.css 밖에서 hex·rgb()·hsl()을 쓰지 않는다', () => {
   }
 });
 
-test('DR-5: 포인트 색(--point)을 본문 글자색으로 쓰지 않는다', () => {
+test('DR-5: 포인트 색(--point/--fill1)을 본문 글자색으로 쓰지 않는다', () => {
   const bad = [];
   for (const { rel, src } of cssFiles) {
     if (rel === TOKENS) continue;
-    for (const m of src.matchAll(/(?:^|[\s;{])color\s*:\s*var\(--point\)/g)) {
+    for (const m of src.matchAll(/(?:^|[\s;{])color\s*:\s*var\(\s*--(?:point|fill1)\s*\)/g)) {
       bad.push(rel + ' → ' + m[0].trim());
     }
   }
-  assert.deepEqual(bad, [], '포인트 색(--point)을 글자색으로 사용 (대비 4.5:1 미만 금지)');
+  assert.deepEqual(bad, [], '포인트 색(--point/--fill1)을 글자색으로 사용 (대비 4.5:1 미만 금지)');
 });
 
 // 글자 크기 단계 (docs/rules/frontend-design.md §3)
@@ -198,7 +198,15 @@ test('DR-8: 다크 두 블록(OS 다크·수동 다크)의 토큰 이름과 값�
   const innerIdx = mediaBody.indexOf(':root:not([data-theme="light"])');
   assert.ok(innerIdx >= 0, 'OS 다크 블록 안의 :root:not([data-theme="light"])를 찾아야 함');
 
+  const light = varMap(blockBody(src, lightIdx));
+  assert.equal(light.get('--bg'), '#ECEEF0');
+  assert.equal(light.get('--paper'), '#F1F4F7');
+  assert.equal(light.get('--fill1'), '#E64D01');
+  assert.equal(light.get('--radius-cover'), '5px 9px 9px 5px');
+  assert.ok(light.has('--panel-frosted'));
   const osDark = varMap(blockBody(mediaBody, innerIdx));
+  assert.deepEqual([...light.keys()].sort(), [...osDark.keys()].sort());
+  assert.equal(osDark.get('--bg'), '#141619');
   const manualDark = varMap(blockBody(src, manualIdx));
 
   assert.deepEqual(

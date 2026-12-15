@@ -1,0 +1,16 @@
+.icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  border-radius: var(--radius-block);
+}
+.icon:hover, .icon[aria-pressed=true] { background: var(--surface2); }
+.icon[data-size=compact] svg { width: 18px; }
+.icon:disabled { color: var(--muted); cursor: default; }

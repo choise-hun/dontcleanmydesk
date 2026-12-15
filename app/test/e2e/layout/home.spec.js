@@ -5,7 +5,7 @@ const { test, expect } = require('@playwright/test');
 const { checkLayout, WIDTHS } = require('../support/layout-check');
 
 const HOME = (process.env.WP2_BASE_URL || 'http://localhost:8081').replace(/\/$/, '');
-const input = (page) => page.locator('#quickInput');
+const input = (page) => page.locator('#typingInput');
 const rows = (page) => page.locator('#memoList > li');
 const empty = (page) => page.locator('#memoEmpty');
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
@@ -17,7 +17,7 @@ async function start(page) {
 
 async function save(page, text) {
   await input(page).fill(text);
-  await page.locator('#quickDone').click();
+  await page.locator('#typingSaveBtn').click();
   await expect(input(page)).toHaveValue('');
 }
 
@@ -25,20 +25,20 @@ test('E-01 저장, 포커스, 새로고침 유지', async ({ page }) => {
   await start(page);
   await expect(input(page)).toBeFocused();
   await page.evaluate(() => {
-    document.querySelector('#quickDone').addEventListener('click', () => {
+    document.querySelector('#typingSaveBtn').addEventListener('click', () => {
       const start = performance.now();
       const observer = new MutationObserver(() => {
         if (!document.querySelector('#memoList > li')) return;
         window.memoSaveDuration = performance.now() - start;
         observer.disconnect();
       });
-      observer.observe(document.querySelector('#quickPane'), { childList: true, subtree: true });
+      observer.observe(document.querySelector('#recentSection'), { childList: true, subtree: true });
     }, { once: true, capture: true });
   });
   await save(page, '첫 생각');
   const row = rows(page).first();
   await expect(row.locator('p').nth(0)).toHaveText('첫 생각');
-  await expect(row.locator('p').nth(1)).toHaveText('첫 노트 · 오늘');
+  await expect(row.locator('p').nth(1)).toHaveText('방금');
   const elapsed = await page.evaluate(() => window.memoSaveDuration);
   expect(elapsed).toBeGreaterThanOrEqual(0);
   expect(elapsed).toBeLessThanOrEqual(200);
@@ -66,21 +66,21 @@ test('E-03 Enter는 개행이고 IME 조합 중 Ctrl+Enter도 저장하지 않�
   const cdp = await context.newCDPSession(page);
   await cdp.send('Input.imeSetComposition', { text: '한', selectionStart: 1, selectionEnd: 1 });
   await page.evaluate(() => {
-    document.querySelector('#quickInput').addEventListener('keydown', (event) => {
+    document.querySelector('#typingInput').addEventListener('keydown', (event) => {
       window.memoImeEnter = { key: event.key, isComposing: event.isComposing };
     }, { once: true, capture: true });
   });
   await page.keyboard.press('Enter');
   expect(await page.evaluate(() => window.memoImeEnter)).toEqual({ key: 'Enter', isComposing: true });
   await expect(empty(page)).toBeVisible();
-  await expect(page.locator('#quickForm')).toHaveAttribute('aria-busy', 'false');
+  await expect(page.locator('#typingForm')).toHaveAttribute('aria-busy', 'false');
   // CDP 조합 확정은 환경마다 값이 달라 초안을 알려진 값으로 되돌린 뒤 이어 간다.
   await input(page).fill('한');
   const blocked = await input(page).evaluate((field) => !field.dispatchEvent(new KeyboardEvent('keydown', {
     key: 'Enter', keyCode: 229, ctrlKey: true, bubbles: true, cancelable: true,
   })));
   expect(blocked).toBe(true);
-  await expect(page.locator('#quickForm')).toHaveAttribute('aria-busy', 'false');
+  await expect(page.locator('#typingForm')).toHaveAttribute('aria-busy', 'false');
   await expect(empty(page)).toBeVisible();
   // 일반 Enter는 개행만 넣고 저장하지 않는다. Ctrl+Enter가 저장한다.
   await input(page).press('Enter');
@@ -96,7 +96,7 @@ test('E-03 Enter는 개행이고 IME 조합 중 Ctrl+Enter도 저장하지 않�
 test('E-04 같은 입력의 연속 완료는 한 번 저장', async ({ page }) => {
   await start(page);
   await input(page).fill('한 번만');
-  await page.locator('#quickDone').evaluate((button) => {
+  await page.locator('#typingSaveBtn').evaluate((button) => {
     for (let n = 0; n < 2; n++) button.click();
   });
   await expect(input(page)).toHaveValue('');
@@ -146,7 +146,7 @@ test('E-06 용량 초과 시 입력 보존', async ({ page }) => {
   });
   await start(page);
   await input(page).fill('지워지면 안 되는 메모');
-  await page.locator('#quickDone').click();
+  await page.locator('#typingSaveBtn').click();
   await expect(page.locator('#quickError')).toHaveText('저장 공간이 부족해 저장하지 못했어요.');
   await expect(input(page)).toHaveValue('지워지면 안 되는 메모');
   await expect(input(page)).toBeFocused();
@@ -157,11 +157,12 @@ test('E-07 새 홈과 레거시 저장소 격리', async ({ page }) => {
   await start(page);
   expect(await page.evaluate(async () => (await indexedDB.databases()).map(({ name }) => name)))
     .not.toContain('messy-room');
-  const menu = page.locator('#homeMenuButton');
+  const menu = page.locator('#homeMoreBtn');
   await menu.focus();
   await menu.press('Space');
   const legacy = page.getByRole('menuitem', { name: '기존 자료' });
-  await expect(legacy).toBeFocused();
+  await expect(page.getByRole('menuitem').first()).toBeFocused();
+  await legacy.focus();
   await legacy.press('Escape');
   await expect(menu).toBeFocused();
   await menu.press('Enter');
@@ -171,7 +172,7 @@ test('E-07 새 홈과 레거시 저장소 격리', async ({ page }) => {
 });
 
 for (const width of [320, ...WIDTHS]) {
-  for (const state of ['empty', 'five', 'tools', 'chips', 'error', 'shelf', ...(width === 390 ? ['dark', 'shelf-dark'] : [])]) {
+  for (const state of ['empty', 'five', 'tools', 'chips', 'error', 'shelf', 'dark', 'shelf-dark']) {
     test(`E-08 홈 배치 ${width}px ${state}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       if (state.endsWith('dark')) await page.emulateMedia({ colorScheme: 'dark' });
@@ -187,7 +188,7 @@ for (const width of [320, ...WIDTHS]) {
         await expect(page.locator('#quickTools')).toBeVisible();
       }
       if (state === 'chips') {
-        // 배치 약속: #quickAttachments는 pane:left,right, 완료는 tools-right:right(WP-2B-1).
+        // 긴 파일명은 첨부 스트립 안에서만 말줄임한다.
         await page.locator('#quickFile').setInputFiles([
           { name: '아주 긴 파일 이름 '.repeat(6) + '.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') },
           { name: 'b.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') },
@@ -195,35 +196,40 @@ for (const width of [320, ...WIDTHS]) {
         await expect(page.locator('#quickAttachments > li')).toHaveCount(2);
         await input(page).focus();
         await expect(page.locator('#quickTools')).toBeVisible();
-        await expect(page.locator('#quickDone')).toBeEnabled();
+        await expect(page.locator('#typingSaveBtn')).toBeEnabled();
       }
       if (state === 'five' || state === 'dark') {
         for (const text of ['첫 줄', '둘째 줄', '긴 메모 '.repeat(48), '넷째 줄', '다섯째 줄']) await save(page, text);
-        await expect(rows(page)).toHaveCount(5);
+        await expect(rows(page)).toHaveCount(4);
       }
       if (state.startsWith('shelf')) {
         const longName = '가'.repeat(40);
         for (const name of ['여행', '산책', '일상', longName]) {
-          await page.locator('#homeNewBook').click();
+          await page.locator('#homeAddNbBtn').click();
           await page.locator('#bookName').fill(name);
           await page.locator('#bookSave').click();
-          await expect(page.locator('#bookSheet')).toBeHidden();
+          await expect(page.locator('#notebookDialog')).toBeHidden();
         }
-        const covers = page.locator('#shelfList li > button[data-book-id]');
-        await expect(covers).toHaveCount(5);
+        const covers = page.locator('#notesStrip li > button[data-book-id]');
+        await expect(covers).toHaveCount(4);
         for (const cover of await covers.all()) {
           const { width: w, height: h } = await cover.boundingBox();
-          expect(Math.abs(h - w * 4 / 3)).toBeLessThanOrEqual(1);
+          expect([w,h]).toEqual(width >= 768 ? [200,256] : [180,232]);
         }
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
       }
       await page.evaluate(() => document.fonts.ready);
       const root = page.locator('main#home');
       const box = await root.boundingBox();
-      expect(box.width).toBe(Math.min(width, 480));
+      expect(box.width).toBe(width);
       expect(Math.abs(box.x - (width - box.x - box.width))).toBeLessThanOrEqual(1);
       const field = await input(page).boundingBox();
-      expect(field.height).toBeGreaterThanOrEqual(86);
+      await expect(input(page)).toHaveCSS('background-image','none');
+      await expect(input(page)).toHaveCSS('background-color',state.endsWith('dark') ? 'rgb(28, 31, 36)' : 'rgb(241, 244, 247)');
+      const dock = await page.locator('#typingForm').boundingBox();
+      expect(dock.y + dock.height).toBe(900);
+      await expect(page.locator('[data-align-group="dockFoot:center-y"]')).toHaveCount(2);
+      expect(field.height).toBeGreaterThanOrEqual(98);
       await expect(input(page)).toHaveCSS('border-radius', '0px');
       for (const control of await root.locator('button:visible, textarea:visible, a[href]:visible').all()) {
         const { width: w, height: h } = await control.boundingBox();
@@ -279,3 +285,79 @@ for (const [width, colorScheme] of [...[320, ...WIDTHS].map((w) => [w, 'light'])
     expect(process.env.LAYOUT_STRICT === '1' ? [...fails, ...warns] : fails).toEqual([]);
   });
 }
+
+test('E-5R-01 NOTES 사용자 노트만, RECENT 네 줄과 전체 개수', async ({page}) => {
+  await start(page);
+  await expect(page.locator('#notesStrip [data-book-id]')).toHaveCount(0);
+  await page.locator('#homeAddNbBtn').click();
+  await page.locator('#bookName').fill('여행');
+  await page.locator('#bookSave').click();
+  const cover = page.locator('#notesStrip button[data-book-id]');
+  await expect(cover).toHaveCount(1);
+  await expect(cover).toHaveCSS('transform', 'none');
+  await expect(cover).toContainText('여행');
+  await expect(cover).toContainText('0 MEMOS');
+  for (let i = 1; i <= 6; i++) {
+    await save(page, '조각 ' + i);
+    if (i === 4) await expect(page.locator('#openAllRecentBtn')).toHaveCount(0);
+  }
+  await expect(rows(page)).toHaveCount(4);
+  await expect(rows(page).locator('p:first-of-type')).toHaveText(['조각 6','조각 5','조각 4','조각 3']);
+  await expect(page.locator('#openAllRecentBtn')).toHaveText('전체 보기 (6) →');
+  await page.locator('#homeAddNbBtn').click();
+  await page.locator('#bookName').fill('산책');
+  await page.locator('#bookSave').click();
+  await expect(page.locator('[data-align-group="covers:top,bottom"]')).toHaveCount(2);
+});
+
+test('E-5R-02 목적지·링크·이미지 일괄 저장과 되돌리기', async ({page}) => {
+  await start(page);
+  await page.locator('#homeAddNbBtn').click();
+  await page.locator('#bookName').fill('바다');
+  await page.locator('#bookSave').click();
+  await page.getByRole('radio',{name:'바다'}).click();
+  await input(page).fill('파도');
+  await page.locator('#mediaAddBtn').click();
+  await page.getByText('링크 추가',{exact:true}).click();
+  await page.locator('#inlineLinkBar input').fill('ftp://example.org');
+  await page.locator('#inlineLinkBar button').first().click();
+  await expect(page.locator('#quickError')).toContainText('https://');
+  await page.locator('#inlineLinkBar input').fill('https://example.org');
+  await page.locator('#inlineLinkBar button').first().click();
+  await page.locator('#quickFile').setInputFiles({name:'a.png',mimeType:'image/png',buffer:Buffer.from(PNG,'base64')});
+  await input(page).press('Control+Enter');
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page)).toHaveAttribute('data-fresh','true');
+  await expect(rows(page)).toHaveAttribute('data-book-id',await page.locator('#notesStrip button[data-book-id]').getAttribute('data-book-id'));
+  await expect(rows(page)).toContainText('IMG');
+  await expect(rows(page)).toContainText('LINK');
+  await page.locator('#itemUndoAction').click();
+  await expect(empty(page)).toBeVisible();
+  await page.reload();
+  await expect(empty(page)).toBeVisible();
+});
+
+test('E-5R-02 저장 연타는 메모 1개만 만들고 저장 중 이어 친 글자는 다음 초안으로 남는다', async ({ page }) => {
+  await start(page);
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'items') {
+        const field = document.querySelector('#typingInput');
+        // 저장 도중 사용자가 이어 친 글자를 흉내 낸다.
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, field.value + ' 이어서');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      return put.apply(this, args);
+    };
+  });
+  await input(page).fill('한 번만');
+  await page.locator('#typingSaveBtn').evaluate((button) => {
+    for (let n = 0; n < 3; n++) button.click();
+  });
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page).first().locator('p').first()).toHaveText('한 번만');
+  await expect(input(page)).toHaveValue('한 번만 이어서');
+  await page.reload();
+  await expect(rows(page)).toHaveCount(1);
+});
