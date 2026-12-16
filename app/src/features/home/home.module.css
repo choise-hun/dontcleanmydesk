@@ -157,7 +157,7 @@
 .foot { position: relative; border-top: 1px solid var(--line); padding-top: 6px; }
 .foot .menu { bottom: 100%; left: 0; }
 .save {
-  background: var(--fill1);
+  background: var(--fill1-solid);
   color: var(--fill1-ink);
   border-radius: var(--radius-block);
   font-weight: 700;

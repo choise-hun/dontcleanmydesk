@@ -360,3 +360,22 @@ for (const width of WIDTHS) {
     });
   }
 }
+
+test('E-5R-10 링크 조각은 자동 수집한 대표 이미지를 보이고 글 조각은 글자만 그린다(DEF-030)', async ({ page }) => {
+  await seedNotebook(page, {
+    includePhoto: true,
+    books: [{ id: 'link-book', name: '링크 노트', themeId: 'plain' }],
+    items: [
+      {
+        id: 'link-og', bookId: 'link-book', type: 'link', title: '대표 이미지 링크',
+        content: 'https://example.org/og', sourceUrl: 'https://example.org/og',
+        thumbnailLocalUri: 'idb-file:seed-photo', thumbnailSource: 'og',
+      },
+      { id: 'text-plain', bookId: 'link-book', type: 'text', title: '글 조각', content: '본문' },
+    ],
+  });
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.goto(`${HOME}/book/link-book`);
+  await expect(page.locator('#nbSpread button[data-item-id="link-og"] img')).toBeVisible();
+  await expect(page.locator('#nbSpread button[data-item-id="text-plain"] img')).toHaveCount(0);
+});

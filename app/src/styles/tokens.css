@@ -15,6 +15,7 @@
   --sub: #61656C;
   --fill1: #E64D01;
   --fill1-ink: #F1F4F7;
+  --fill1-solid: #B83D00;
   --point-text: #B83D00;
   --select-bg: rgba(29, 29, 31, 0.08);
   --select-line: rgba(97, 101, 108, 0.50);
@@ -73,6 +74,7 @@
   --sub: #9AA0A8;
   --fill1: #E64D01;
   --fill1-ink: #F1F4F7;
+  --fill1-solid: #B83D00;
   --point-text: #FF8A50;
   --select-bg: rgba(236, 238, 240, 0.10);
   --select-line: rgba(154, 160, 168, 0.50);
@@ -132,6 +134,7 @@
     --sub: #9AA0A8;
     --fill1: #E64D01;
     --fill1-ink: #F1F4F7;
+  --fill1-solid: #B83D00;
     --point-text: #FF8A50;
     --select-bg: rgba(236, 238, 240, 0.10);
     --select-line: rgba(154, 160, 168, 0.50);

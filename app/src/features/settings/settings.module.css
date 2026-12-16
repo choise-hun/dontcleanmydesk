@@ -79,8 +79,8 @@
 .action:hover:not(:disabled) { border-color: var(--ink); }
 .action:disabled { color: var(--muted); cursor: default; }
 .primary, .primary:hover:not(:disabled) {
-  background: var(--fill1);
-  border-color: var(--fill1);
+  background: var(--fill1-solid);
+  border-color: var(--fill1-solid);
   color: var(--fill1-ink);
   min-height: 48px;
   font-size: 17px;
