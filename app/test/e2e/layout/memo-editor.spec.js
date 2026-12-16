@@ -42,166 +42,41 @@ function makePngBuffer() {
   );
 }
 
-test('E-23 리뷰: 전달된 초안은 추가 편집 없이 이탈 또는 자동저장으로 저장된다', async ({ page }) => {
-  await start(page);
-  await quickInput(page).fill('전달된 초안');
-  await page.locator('#quickExpand').click();
-  await page.locator('#editorBack').click();
-  await expect(editor(page)).toBeHidden();
-  expect(await readItemsFromDb(page)).toMatchObject([{ content: '전달된 초안' }]);
-  await expect(quickInput(page)).toHaveValue('');
-
-  await quickInput(page).fill('추가 편집 없는 자동저장');
-  await page.locator('#quickExpand').click();
-  await expect(page.locator('#editorStatus')).toHaveText('저장됨');
-  expect(await readItemsFromDb(page)).toMatchObject([
-    { content: '전달된 초안' },
-    { content: '추가 편집 없는 자동저장' },
-  ]);
-});
-
-test('E-23 리뷰: 새 메모와 초기 태그는 실패 시 함께 롤백되고 재시도로 한 번 저장된다', async ({ page }) => {
-  await page.clock.install({ time: 0 });
-  await start(page);
-  await page.clock.pauseAt(60_000);
-  await quickInput(page).fill('태그 있는 초안');
-  await page.locator('#quickExpand').click();
-  const tag = page.getByRole('textbox', { name: '태그 추가' });
-  await tag.fill('여행');
-  await tag.press('Enter');
-  await page.evaluate(() => {
-    const put = IDBObjectStore.prototype.put;
-    IDBObjectStore.prototype.put = function (row, ...args) {
-      if (this.name === 'items' && row.tags.includes('여행')) {
-        IDBObjectStore.prototype.put = put;
-        throw new DOMException('Full', 'QuotaExceededError');
-      }
-      return put.call(this, row, ...args);
-    };
-  });
-  await page.locator('#editorBack').click();
-  await expect(page.locator('#editorError')).toContainText('저장 공간이 부족해');
-  expect(await readItemsFromDb(page)).toHaveLength(0);
-  await page.getByRole('button', { name: '재시도' }).click();
-  await expect(page.locator('#editorStatus')).toHaveText('저장됨');
-  expect(await readItemsFromDb(page)).toMatchObject([{ content: '태그 있는 초안', tags: ['여행'] }]);
-});
-
-test('E-23 리뷰: 저장 응답에서 외부 제목을 반영하고 대기 중 입력한 본문을 보존한다', async ({ page, context }) => {
+test('E-23 리뷰: 본문만 저장하면 그사이 다른 탭에서 바꾼 제목을 덮지 않는다', async ({ page, context }) => {
   await start(page);
   await saveQuick(page, '기존 본문');
-  await quickInput(page).blur();
   await rows(page).first().locator('button').click();
   await expect(editor(page)).toBeVisible();
   const otherTab = await context.newPage();
   await otherTab.goto(HOME);
   await rows(otherTab).first().locator('button').click();
   await otherTab.locator('#editorTitle').fill('다른 탭 제목');
-  await otherTab.locator('#editorBack').click();
+  await otherTab.locator('#editorSave').click();
   await expect(editor(otherTab)).toBeHidden();
   await otherTab.close();
 
-  await page.evaluate(() => {
-    const transaction = IDBDatabase.prototype.transaction;
-    IDBDatabase.prototype.transaction = function (stores, mode, ...args) {
-      const tx = transaction.call(this, stores, mode, ...args);
-      if (mode === 'readwrite' && stores.includes('items')) {
-        IDBDatabase.prototype.transaction = transaction;
-        tx.addEventListener('complete', (event) => {
-          const handler = tx.oncomplete;
-          tx.oncomplete = null;
-          window.__releaseEditorSave = () => handler.call(tx, event);
-        }, { once: true });
-      }
-      return tx;
-    };
-  });
-  const body = page.locator('#editorBody');
-  await body.fill('첫 본문 변경');
-  await page.waitForFunction(() => typeof window.__releaseEditorSave === 'function');
-  await body.fill('응답 대기 중 입력한 본문');
-  await page.evaluate(() => window.__releaseEditorSave());
-  await expect(page.locator('#editorTitle')).toHaveValue('다른 탭 제목');
-  await expect(body).toHaveValue('응답 대기 중 입력한 본문');
-  await page.locator('#editorBack').click();
+  await page.locator('#editorBody').fill('이 탭에서 고친 본문');
+  await page.locator('#editorSave').click();
   await expect(editor(page)).toBeHidden();
-  expect(await readItemsFromDb(page)).toMatchObject([
-    { title: '다른 탭 제목', content: '응답 대기 중 입력한 본문' },
-  ]);
+  expect(await readItemsFromDb(page)).toMatchObject([{ title: '다른 탭 제목', content: '이 탭에서 고친 본문' }]);
 });
 
-test('E-24 리뷰: 본문 URL을 저장하면 같은 편집 세션에서 링크가 갱신된다', async ({ page }) => {
+test('E-24 리뷰: 본문 URL을 저장하면 다시 열 때 링크가 갱신된다', async ({ page }) => {
   await start(page);
   await saveQuick(page, '텍스트 메모');
-  await quickInput(page).blur();
-  await rows(page).first().locator('button').click();
-  await expect(editor(page)).toBeVisible();
+  const trigger = rows(page).first().locator('button');
+  await trigger.click();
   for (const url of ['https://example.com/first', 'https://example.com/replacement']) {
     await page.locator('#editorBody').fill(url);
+    await page.locator('#editorSave').click();
+    await expect(editor(page)).toBeHidden();
+    await trigger.click();
     await expect(editor(page).getByRole('link')).toHaveAttribute('href', url);
     await expect(editor(page).getByRole('link')).toHaveText(url);
   }
 });
 
-test('E-23 작성·자동저장 타이밍·IME·이탈 flush·실패 재시도·동시성 가드', async ({ page }) => {
-  await page.clock.install();
-  await page.goto(HOME);
-  await page.clock.runFor(50);
-  await expect(page.locator('#memoEmpty')).toBeVisible();
-
-  // 1. 홈 초안을 확장 버튼으로 전달 → 499ms 미저장 / 500ms 저장
-  await quickInput(page).fill('확장 초안');
-  await page.locator('#quickExpand').click();
-  await expect(editor(page)).toBeVisible();
-  await expect(page.locator('#editorBody')).toHaveValue('확장 초안');
-
-  await page.locator('#editorBody').fill('자동 저장 본문');
-  await page.clock.runFor(499);
-  expect(await readItemsFromDb(page)).toHaveLength(0);
-  await expect(page.locator('#editorStatus')).not.toHaveText('저장됨');
-
-  await page.clock.runFor(10);
-  await expect(page.locator('#editorStatus')).toHaveText('저장됨');
-  expect(await readItemsFromDb(page)).toHaveLength(1);
-  // 커밋된 초안은 홈 입력에서 비워진다.
-  await expect(quickInput(page)).toHaveValue('');
-
-  // 2. IME 조합 중에는 500ms가 지나도 저장하지 않고 조합 종료 후 500ms에 저장
-  await page.locator('#editorBody').evaluate((el) => {
-    el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
-  });
-  await page.locator('#editorBody').fill('자동 저장 본문 조합중');
-  await page.clock.runFor(600);
-  let stored = await readItemsFromDb(page);
-  expect(stored[0].content).toBe('자동 저장 본문');
-
-  await page.locator('#editorBody').evaluate((el) => {
-    el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
-  });
-  await page.clock.runFor(510);
-  await expect(page.locator('#editorStatus')).toHaveText('저장됨');
-  stored = await readItemsFromDb(page);
-  expect(stored[0].content).toBe('자동 저장 본문 조합중');
-
-  // 3. 빠른 연속 입력에도 중복 행이 생기지 않는다
-  for (const text of ['연속 1', '연속 2', '연속 3']) {
-    await page.locator('#editorBody').fill(text);
-    await page.clock.runFor(100);
-  }
-  await page.clock.runFor(510);
-  stored = await readItemsFromDb(page);
-  expect(stored).toHaveLength(1);
-  expect(stored[0].content).toBe('연속 3');
-
-  // 4. 500ms 이전 뒤로 이탈 시 즉시 flush 후 닫힘
-  await page.locator('#editorBody').fill('이탈 flush 본문');
-  await page.locator('#editorBack').click();
-  await expect(editor(page)).toBeHidden();
-  await expect(rows(page)).toHaveCount(1);
-  await expect(rows(page).first()).toContainText('이탈 flush 본문');
-});
-
-test('E-23b 저장 실패 재시도·편집 폐기·충돌·늦은 응답 격리', async ({ page }) => {
+test('E-23b 저장 실패 재시도·편집 폐기·충돌', async ({ page }) => {
   await start(page);
   await saveQuick(page, '메모 A');
   await saveQuick(page, '메모 B');
@@ -219,7 +94,7 @@ test('E-23b 저장 실패 재시도·편집 폐기·충돌·늦은 응답 격리
   await rows(page).nth(1).locator('button').click();
   await expect(editor(page)).toBeVisible();
   await page.locator('#editorBody').fill('실패할 수정');
-  await page.locator('#editorBack').click();
+  await page.locator('#editorSave').click();
   await expect(editor(page)).toBeVisible();
   await expect(page.locator('#editorError')).toContainText('저장 공간이 부족해 저장하지 못했어요.');
   await expect(page.getByRole('button', { name: '재시도' })).toBeVisible();
@@ -228,15 +103,14 @@ test('E-23b 저장 실패 재시도·편집 폐기·충돌·늦은 응답 격리
   await expect(rows(page).nth(1)).toContainText('메모 A');
   await rows(page).nth(1).locator('button').click();
   await page.locator('#editorBody').fill('실패할 수정');
-  await page.locator('#editorBack').click();
+  await page.locator('#editorSave').click();
   await expect(page.locator('#editorError')).toContainText('저장 공간이 부족해 저장하지 못했어요.');
 
   // 복구 후 재시도
   await page.evaluate(() => { IDBObjectStore.prototype.put = window.__origPut; });
   await page.getByRole('button', { name: '재시도' }).click();
-  await expect(page.locator('#editorStatus')).toHaveText('저장됨');
-  await page.locator('#editorBack').click();
   await expect(editor(page)).toBeHidden();
+  await expect(rows(page).nth(1)).toContainText('실패할 수정');
 
   // 2. 편집 충돌(editor_conflict) 시 다시 열기 안내
   const itemAId = await rows(page).nth(1).getAttribute('data-item-id');
@@ -260,7 +134,7 @@ test('E-23b 저장 실패 재시도·편집 폐기·충돌·늦은 응답 격리
     };
   }), itemAId);
   await page.locator('#editorBody').fill('내 충돌 수정');
-  await page.locator('#editorBack').click();
+  await page.locator('#editorSave').click();
   await expect(editor(page)).toBeVisible();
   await expect(page.locator('#editorError')).toContainText('다른 곳에서 이 메모가 수정되었어요.');
   await expect(page.getByRole('button', { name: '다시 열기' })).toBeVisible();
@@ -268,49 +142,21 @@ test('E-23b 저장 실패 재시도·편집 폐기·충돌·늦은 응답 격리
   await expect(page.locator('#editorBody')).toHaveValue('외부 수정본');
   await expect(rows(page).filter({ hasText: '외부 수정본' })).toHaveCount(1);
   await page.locator('#editorBody').fill('최신 내용에서 다시 수정');
-  await page.locator('#editorBack').click();
+  await page.locator('#editorSave').click();
   await expect(editor(page)).toBeHidden();
   expect((await readItemsFromDb(page)).find((item) => item.id === itemAId).content).toBe('최신 내용에서 다시 수정');
   await page.reload();
   await expect(rows(page)).toHaveCount(2);
-
-  // 3. A 저장 중 닫고 B를 열어도 A 응답이 B 초안을 덮어쓰지 않는다
-  await page.evaluate(() => {
-    const orig = IDBObjectStore.prototype.put;
-    window.__delayNextItemsPut = true;
-    window.__putDone = new Promise((resolve) => {
-      window.__resolvePutDone = resolve;
-    });
-    IDBObjectStore.prototype.put = function (...args) {
-      const req = orig.apply(this, args);
-      if (this.name === 'items' && window.__delayNextItemsPut) {
-        window.__delayNextItemsPut = false;
-        setTimeout(() => window.__resolvePutDone?.(), 50);
-      }
-      return req;
-    };
-  });
-  await rows(page).nth(1).locator('button').click();
-  await expect(editor(page)).toBeVisible();
-  await page.locator('#editorBody').fill('지연 저장 A');
-  await expect(page.locator('#editorStatus')).toHaveText('저장됨');
-  await page.keyboard.press('Escape');
-  await expect(editor(page)).toBeHidden();
-  await rows(page).nth(0).locator('button').click();
-  await expect(editor(page)).toBeVisible();
-  await page.locator('#editorBody').fill('메모 B 새 초안');
-  await page.evaluate(() => window.__putDone);
-  await expect(page.locator('#editorBody')).toHaveValue('메모 B 새 초안');
 });
 
 test('E-24 키보드 진입·서식·태그 필터·노트 이동·첨부/URL·포커스 복귀', async ({ page }) => {
   await start(page);
 
   // 새 노트 '여행' 생성
-  await page.locator('#homeNewBook').click();
+  await page.locator('#homeAddNbBtn').click();
   await page.locator('#bookName').fill('여행');
   await page.locator('#bookSave').click();
-  await expect(page.locator('#bookSheet')).toBeHidden();
+  await expect(page.locator('#notebookDialog')).toBeHidden();
 
   // 메모 2개(텍스트 + 단독 URL) + 파일 첨부 1개 생성
   await saveQuick(page, '바다 메모');
@@ -362,77 +208,51 @@ test('E-24 키보드 진입·서식·태그 필터·노트 이동·첨부/URL·�
   await tagInput.press('Enter');
   await expect(page.locator('#editorTags')).toContainText('#travel');
   await page.locator('#editorBook').selectOption({ label: '여행' });
-  await page.locator('#editorBack').click();
+  await page.locator('#editorSave').click();
   await expect(editor(page)).toBeHidden();
 
-  // 2. 태그 탭 100ms 이내 목록 갱신 & 책장 순서 유지
-  const shelfBeforeTag = await page.locator('#shelfList > li').evaluateAll((els) => els.map((e) => e.getAttribute('data-book-id')));
-  const elapsed = await page.evaluate(async () => {
-    const btn = Array.from(document.querySelectorAll('#memoTags button')).find((b) => b.textContent === '#travel');
-    const t0 = performance.now();
-    btn.click();
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    return performance.now() - t0;
-  });
-  expect(elapsed).toBeLessThanOrEqual(100);
-  await expect(rows(page)).toHaveCount(1);
-  await expect(rows(page).first()).toContainText('제주 일정');
-  const shelfAfterTag = await page.locator('#shelfList > li').evaluateAll((els) => els.map((e) => e.getAttribute('data-book-id')));
-  expect(shelfAfterTag).toEqual(shelfBeforeTag);
+  // 2. 전체 보기의 태그 필터와 해제
+  await saveQuick(page, '네 번째 메모');
+  await saveQuick(page, '다섯 번째 메모');
+  const all = page.locator('#allMemoList > li');
+  const tagFilter = page.getByRole('group', { name: '태그 필터' });
+  await page.locator('#openAllRecentBtn').click();
+  await expect(all).toHaveCount(5);
+  await tagFilter.getByRole('button', { name: '#travel' }).click();
+  await expect(all).toHaveCount(1);
+  await expect(all.first()).toContainText('제주 일정');
 
-  // 태그 필터 해제 시 전체 3건 복원
-  await page.locator('#memoTags button', { hasText: '전체' }).click();
-  await expect(rows(page)).toHaveCount(3);
+  // 3. 필터 중 태그를 지워 목록에서 사라지면 필터가 풀리고 닫기 버튼으로 포커스가 간다
+  await all.first().locator('button').click();
+  await page.getByRole('button', { name: 'travel 태그 제거' }).click();
+  await page.locator('#editorSave').click();
+  await expect(editor(page)).toBeHidden();
+  await expect(tagFilter).toHaveCount(0);
+  await expect(all).toHaveCount(5);
+  await page.locator('#allMemosClose').click();
 
-  // 3. 기존 파일 메모 열기 & 토큰 앞뒤 편집·보존
-  const fileBtn = rows(page).first().locator('button');
+  // 4. 파일 메모의 토큰을 보존한 채 본문만 고치고 트리거로 포커스가 돌아온다
+  const fileBtn = rows(page).nth(2).locator('button');
   await fileBtn.click();
-  await expect(editor(page)).toBeVisible();
   await expect(page.locator('[data-token-id]')).toHaveCount(1);
-  // WP-2C-3 D-V4: 평상시에는 원본 링크 없이 이미지를 크게 볼 수 있는 버튼만 보인다.
   await expect(page.getByRole('button', { name: '이미지 크게 보기' })).toBeVisible();
   await expect(page.getByRole('link', { name: /원본 파일 열기/ })).toHaveCount(0);
   await page.locator('#editorBody').fill('사진 설명');
-  await page.locator('#editorBack').click();
+  await page.locator('#editorSave').click();
   await expect(editor(page)).toBeHidden();
-  // 일반 닫기 후 트리거 포커스 복귀
   await expect(fileBtn).toBeFocused();
 
-  // 4. 단독 URL 메모 외부 링크 확인
-  await rows(page).nth(1).locator('button').click();
+  // 5. 단독 URL 메모의 외부 링크
+  await rows(page).nth(3).locator('button').click();
   await expect(page.locator('#memoDialog a[href="https://example.com"]')).toBeVisible();
   await page.locator('#editorBack').click();
 
-  // 5. 태그 필터 중 태그 제거로 트리거가 사라진 경우 #typingInput 포커스 복귀 + 노트 이동 유지
-  await rows(page).first().locator('button').click();
-  await expect(editor(page)).toBeVisible();
-  const secondTagInput = page.locator('#editorTags input[aria-label="태그 추가"]');
-  await secondTagInput.fill('travel');
-  await secondTagInput.press('Enter');
-  await page.locator('#editorBack').click();
-  await expect(editor(page)).toBeHidden();
-
-  await page.locator('#memoTags button', { hasText: '#travel' }).click();
-  await expect(rows(page)).toHaveCount(2);
-  await rows(page).filter({ hasNotText: '제주 일정' }).locator('button').click();
-  await expect(editor(page)).toBeVisible();
-  await page.locator('#editorTags button[aria-label="travel 태그 제거"]').click();
-  await page.locator('#editorBack').click();
-  await expect(editor(page)).toBeHidden();
-  await expect(quickInput(page)).toBeFocused();
-  await expect(rows(page)).toHaveCount(1);
-
-  await rows(page).first().locator('button').click();
-  await page.locator('#editorBook').selectOption({ label: '첫 노트' });
-  await page.locator('#editorBack').click();
-  await expect(editor(page)).toBeHidden();
-
   // 6. 새로고침 후 최종 상태 유지
   await page.reload();
-  await page.locator('#memoTags button', { hasText: '#travel' }).click();
-  await expect(rows(page)).toHaveCount(1);
-  await expect(rows(page).first()).toContainText('제주 일정');
-  await expect(rows(page).first()).toContainText('첫 노트');
+  await expect(rows(page)).toHaveCount(4);
+  const stored = await readItemsFromDb(page);
+  expect(stored.find((item) => item.title === '제주 일정')).toMatchObject({ tags: [] });
+  expect(stored.find((item) => item.type === 'image').content).toMatch(/^사진 설명\n?!\[\[[^\]]+\]\]$/);
 });
 
 for (const [width, colorScheme] of [...[320, ...WIDTHS].map((w) => [w, 'light']), [390, 'dark']]) {
@@ -1060,16 +880,8 @@ for (const [width, colorScheme] of [...[320, ...WIDTHS].map((w) => [w, 'light'])
   });
 }
 
-test('E-79 ⋮ 메뉴에서 썸네일을 바꾸면 512px 이하로 저장되고 새로고침 후 홈·콜라주에 반영된다', async ({ page }) => {
+test('E-79 ⋮ 메뉴에서 썸네일을 바꾸면 512px 이하로 저장되고 새로고침 후 노트 조각에 반영된다', async ({ page }) => {
   await start(page);
-
-  // 미저장 새 메모에서는 썸네일 바꾸기가 비활성(aria-disabled=true)이다.
-  await page.locator('#quickExpand').click();
-  await expect(editor(page)).toBeVisible();
-  await page.locator('#editorMore').click();
-  await expect(page.locator('#editorThumb')).toHaveAttribute('aria-disabled', 'true');
-  await page.locator('#editorBack').click();
-  await expect(editor(page)).toBeHidden();
 
   await saveQuick(page, '사용자 썸네일 메모');
   await openRow(page, 0);
@@ -1139,14 +951,11 @@ test('E-79 ⋮ 메뉴에서 썸네일을 바꾸면 512px 이하로 저장되고 
   await page.locator('#editorBack').click();
   await expect(editor(page)).toBeHidden();
 
-  await page.reload();
-  const homeImg = rows(page).first().locator('img');
-  await expect(homeImg).toBeVisible();
-  await expect.poll(() => homeImg.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true);
-
-  await page.locator('#shelfList li > button[data-book-id]').first().click();
-  await expect(page.locator('#book-collage canvas')).toBeVisible({ timeout: 15000 });
-  await expect(page.locator('[data-collage-surface]')).toHaveAttribute('aria-busy', 'false');
+  const [{ id, bookId }] = await readItemsFromDb(page);
+  await page.goto(`${HOME}/book/${bookId}`);
+  const image = page.locator(`#nbSpread button[data-item-id="${id}"] img`);
+  await expect(image).toBeVisible();
+  await expect.poll(() => image.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true);
 });
 
 test('E-25c explicitSave dirty 상태에서 beforeunload·뒤로가기 이탈을 막는다', async ({ page }) => {

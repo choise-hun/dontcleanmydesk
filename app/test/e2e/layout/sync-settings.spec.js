@@ -29,6 +29,18 @@ async function saveMemo(page, content) {
   await expect(field).toHaveValue('');
 }
 
+async function thumbnailSource(page, sourceUrl) {
+  return page.evaluate((url) => new Promise((resolve, reject) => {
+    const open = indexedDB.open('collage-notes');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const request = open.result.transaction('items').objectStore('items').getAll();
+      request.onsuccess = () => { open.result.close(); resolve(request.result.find((item) => item.sourceUrl === url)?.thumbnailSource); };
+      request.onerror = () => { open.result.close(); reject(request.error); };
+    };
+  }), sourceUrl);
+}
+
 async function loginForm(page, email, password = PASSWORD) {
   await page.locator('#loginEmail').fill(email);
   await page.locator('#loginPassword').fill(password);
@@ -62,7 +74,7 @@ test('E-54 가입·로그인·새로고침과 두 기기 양방향 동기화, �
     await expect(a.locator('#settingsSyncNow')).toBeEnabled();
 
     await a.locator('#settingsBack').click();
-    await a.locator('#homeNewBook').click();
+    await a.locator('#homeAddNbBtn').click();
     await a.locator('#bookName').fill('양방향 노트');
     await a.locator('#bookSave').click();
     await expect(a.locator('#bookName')).toBeHidden();
@@ -87,7 +99,7 @@ test('E-54 가입·로그인·새로고침과 두 기기 양방향 동기화, �
     await loginForm(b, email);
     await expect(b.locator('#settings')).toContainText(email);
     await b.locator('#settingsBack').click();
-    await expect(b.locator('#shelf')).toContainText('양방향 노트');
+    await expect(b.locator('#notesStrip')).toContainText('양방향 노트');
     await b.getByRole('button', { name: 'A에서 처음 작성 열기' }).click();
     await b.locator('#editorTitle').fill('B에서 수정한 제목');
     await b.locator('#editorSave').click();
@@ -141,7 +153,8 @@ test('E-55 링크 미리보기 제목·이미지를 표시하고 차단 응답�
   await saveMemo(page, source);
   const row = rows(page).filter({ hasText: '미리보기 제목' });
   await expect(row).toBeVisible();
-  await expect.poll(() => row.locator('img').evaluate((img) => img.naturalWidth)).toBe(1);
+  // 홈 행은 배지만 보인다. 서버가 수집한 이미지는 저장소의 썸네일로 확인한다.
+  await expect.poll(() => thumbnailSource(page, source)).toBe('og');
 
   const failed = page.waitForResponse((response) => {
     const url = new URL(response.url());
@@ -150,8 +163,8 @@ test('E-55 링크 미리보기 제목·이미지를 표시하고 차단 응답�
   await saveMemo(page, failedSource);
   expect((await failed).status()).toBe(400);
   const fallback = rows(page).filter({ hasText: failedSource });
-  await expect(fallback.locator('span[class*="faceGlyph"]')).toBeVisible();
-  await expect(fallback.locator('img')).toHaveCount(0);
+  await expect(fallback).toBeVisible();
+  expect(await thumbnailSource(page, failedSource)).toBe('procedural');
   await openSettings(page);
   await expect(page.locator('#settingsSyncError')).toBeHidden();
 });
