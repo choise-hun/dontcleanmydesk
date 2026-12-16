@@ -202,6 +202,11 @@ test('E-5R-07 + 빠른 작성 시트·S-04 목록 전환·책상 위 메모 가�
   await page.locator('#nbQuickAddBtn').click();
   const compose = page.locator('dialog#nbComposeDialog');
   await expect(compose).toBeVisible();
+  await compose.locator('#quickFile').evaluate(input => {
+    input.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true }));
+    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  await expect(compose).toBeVisible();
   await compose.locator('#typingInput').fill('임시 작성 초안');
   await page.keyboard.press('Escape');
   await expect(compose).toContainText('수정 중인 내용을 버릴까요?');
@@ -248,6 +253,58 @@ test('E-5R-07 + 빠른 작성 시트·S-04 목록 전환·책상 위 메모 가�
   await expect(page.locator('#notesStrip li[data-book-id="trip"]')).toHaveCount(0);
   await page.locator('#itemUndoAction').click();
   await expect(page.locator('#notesStrip li[data-book-id="trip"]')).toHaveCount(1);
+});
+
+async function dragScrap(page, dx) {
+  const box = await page.locator('#nbSpread button[data-item-id="one"]').boundingBox();
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const toX = point.x + (point.x > 640 ? -dx : dx);
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  await page.mouse.move(toX, point.y, { steps: 4 });
+  await page.mouse.up();
+  return { x: toX, y: point.y };
+}
+
+const storedX = async page => (await readStoreRow(page, 'collageStates', 'solo'))
+  ?.placements.find(p => p.itemId === 'one' && p.removedAt === null)?.x;
+
+async function openSolo(page) {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await seedNotebook(page, { books: [{ id: 'solo', name: '한 조각' }], items: [{ id: 'one', bookId: 'solo', title: '조각', content: '조각' }] });
+  await page.goto(`${HOME}/book/solo`);
+  await expect.poll(() => storedX(page)).toBeDefined();
+  return storedX(page);
+}
+
+test('E-5R-09 콜라주 저장이 실패하면 변경을 간직했다가 화면을 떠날 때 다시 저장한다', async ({ page }) => {
+  const before = await openSolo(page);
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    window.__restorePut = () => { IDBObjectStore.prototype.put = put; };
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'collageStates') throw new DOMException('Full', 'QuotaExceededError');
+      return put.apply(this, args);
+    };
+  });
+  await dragScrap(page, 160);
+  await expect(page.getByRole('alert')).toContainText('콜라주 변경을 저장하지 못했어요.');
+  expect(await storedX(page)).toBe(before);
+  await page.evaluate(() => window.__restorePut());
+  await page.getByRole('button', { name: '노트 목록으로' }).click();
+  await expect.poll(() => storedX(page)).not.toBe(before);
+});
+
+test('E-5R-10 드래그 직후 같은 조각을 눌러도 옮긴 위치가 유지된다', async ({ page }) => {
+  const before = await openSolo(page);
+  const point = await dragScrap(page, 160);
+  await page.mouse.click(point.x, point.y);
+  await expect(page.locator('#memoDialog')).toBeVisible();
+  await expect.poll(async () => (await readStoreRow(page, 'items', 'one')).seenCount).toBe(1);
+  await page.locator('#editorBack').click();
+  await page.getByRole('button', { name: '노트 목록으로' }).click();
+  await expect(page.locator('#home')).toBeVisible();
+  expect(await storedX(page)).not.toBe(before);
 });
 
 for (const width of WIDTHS) {

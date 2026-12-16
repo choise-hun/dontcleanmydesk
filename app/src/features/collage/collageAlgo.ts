@@ -7,6 +7,7 @@ export const collageAlgoConfig = {
   notebookColumns: [-0.32, 0, 0.32],
   notebookRows: [-0.32, -0.11, 0.11, 0.32],
   notebookJitter: 0.055,
+  notebookDensity: [{ below: 560, target: 6 }, { below: 900, target: 8 }, { below: Infinity, target: 10 }],
   dayMs: 86_400_000,
   recencyWeight: 2,
   recencyHalfLifeDays: 7,
@@ -131,6 +132,10 @@ function newItemPoint(spread: ReturnType<typeof getSpread>, rng: Rng): Point2D {
     x: range(rng, spread.pages === 1 ? -newItemMinX : newItemMinX, newItemMaxX),
     y: range(rng, -newItemYSpan, newItemYSpan) * spread.height / spread.width,
   };
+}
+
+export function notebookTarget(width: number): number {
+  return collageAlgoConfig.notebookDensity.find(({ below }) => width < below)!.target;
 }
 
 export function notebookPoint(occupied: readonly Point2D[], size: CanvasSize, rng: Rng): Point2D {
