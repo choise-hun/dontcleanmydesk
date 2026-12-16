@@ -32,10 +32,16 @@ test('E-5R-04 파일 취소·버림·노트 이동·삭제 되돌리기', async 
   await row.getByRole('button').click();
   const dialog = page.locator('dialog#memoDialog');
   const body = dialog.locator('#editorBody');
+  // 고치지 않은 상태에서 검사해야 파일 취소가 닫기 경로로 새는 것을 잡는다.
+  const cancelFile = () => dialog.locator('#editorFile').evaluate(input => {
+    input.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true }));
+    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  await cancelFile();
+  await expect(dialog).toBeVisible();
   await body.fill('보존할 초안');
-  await dialog.locator('#editorFile').evaluate(input => input.dispatchEvent(new Event('cancel', {
-    bubbles: true, cancelable: true,
-  })));
+  await cancelFile();
+  await expect(dialog.locator('#memoDiscardWarn')).toHaveCount(0);
   await expect(dialog).toBeVisible();
   await expect(body).toHaveValue('보존할 초안');
   await dialog.locator('#editorBack').click();
@@ -66,6 +72,31 @@ test('E-5R-04 파일 취소·버림·노트 이동·삭제 되돌리기', async 
   await page.locator('#itemUndoAction').click();
   await expect(row).toContainText('원래 메모');
   await expect(row).toContainText('IMG');
+});
+
+test('E-5R-04b 확정하지 않은 태그·링크 입력은 저장에 포함되고 닫을 때 버림을 확인한다', async ({ page }) => {
+  await start(page);
+  await saveMemo(page, '메모');
+  const trigger = page.locator('#memoList > li').getByRole('button');
+  const dialog = page.locator('dialog#memoDialog');
+  await trigger.click();
+  await dialog.locator('#editorLink').click();
+  await dialog.locator('#editorLinkInput').fill('https://example.com/a');
+  await dialog.locator('#editorBack').click();
+  await expect(dialog.locator('#memoDiscardWarn')).toBeVisible();
+  await dialog.getByRole('button', { name: '계속 편집' }).click();
+
+  await dialog.locator('#editorLinkInput').fill('주소 아님');
+  await dialog.locator('#editorSave').click();
+  await expect(dialog.locator('#editorLinkError')).toBeVisible();
+
+  await dialog.locator('#editorLinkInput').fill('https://example.com/a');
+  await dialog.getByRole('textbox', { name: '태그 추가' }).fill('여행');
+  await dialog.locator('#editorSave').click();
+  await expect(dialog).toBeHidden();
+  await trigger.click();
+  await expect(dialog.locator('#editorTags')).toContainText('#여행');
+  await expect(dialog.locator('[data-token-id="link:https://example.com/a"]')).toBeVisible();
 });
 
 for (const width of WIDTHS) {

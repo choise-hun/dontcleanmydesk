@@ -4,7 +4,7 @@ import { hashString, seededRng } from '@/core/random';
 import { collage, NOW, placement } from '@/data/notes.testSupport';
 import { getDensity, getSpread, placePieces } from '@/desk/preview/collageLayout';
 
-import { collageAlgoConfig, computeWeight, dailyBookSeed, mergeCollageState, openBookCollage, pickWeightedItems,
+import { collageAlgoConfig, computeWeight, dailyBookSeed, mergeCollageState, notebookTarget, openBookCollage, pickWeightedItems,
   placeNewItemOnTop, spillBookCollage, toDegrees, toRadians } from './collageAlgo';
 
 const day = collageAlgoConfig.dayMs;
@@ -24,6 +24,10 @@ describe('WP-4-1 collage algorithm', () => {
     expect(dailyBookSeed('book', midnight)).toBe(dailyBookSeed('book', midnight + day - 1));
     expect(dailyBookSeed('book', midnight)).not.toBe(dailyBookSeed('book', midnight - 1));
     expect(dailyBookSeed('book', midnight)).not.toBe(dailyBookSeed('other', midnight));
+  });
+
+  it('U-5R-02 속지 폭별 조각 수 경계', () => {
+    expect([1, 559, 560, 899, 900, 4000].map(notebookTarget)).toEqual([6, 6, 8, 8, 10, 10]);
   });
 
   it('U-71 combines recency, capped staleness and fatigue, and picks without replacement', () => {

@@ -342,19 +342,19 @@ test('E-20 드롭·상한 거부 토스트 및 필터 노트 소속 저장', asy
   await expect(page.locator('#notebookDialog')).toBeHidden();
   const collectBookId = await page.getByRole('button', { name: '수집 노트', exact: true }).getAttribute('data-book-id');
   await page.getByRole('button', { name: '수집 노트', exact: true }).click();
-  await expect(page.locator('#book-collage canvas')).toBeVisible({ timeout: 15000 });
+  await expect(page.locator('#nbSpread')).toBeVisible();
 
   await page.evaluate((bytes) => {
     const dt = new DataTransfer();
     dt.items.add(new File([new Uint8Array(bytes)], 'dropped-in-book.png', { type: 'image/png' }));
-    const canvas = document.querySelector('#book-collage canvas');
+    const canvas = document.querySelector('#nbSpread [data-paper]');
     const rect = canvas.getBoundingClientRect();
     const opts = { dataTransfer: dt, bubbles: true, cancelable: true, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 };
     canvas.dispatchEvent(new DragEvent('dragover', opts));
     canvas.dispatchEvent(new DragEvent('drop', opts));
   }, pngBytes);
-  await expect(page.getByText('첫 조각을 끼워 보세요')).toBeHidden();
-  await page.getByRole('button', { name: '홈으로' }).click();
+  await expect(page.locator('#nbSpread button[data-item-id]')).toHaveCount(1);
+  await page.getByRole('button', { name: '노트 목록으로' }).click();
   await expect(rows(page)).toHaveCount(3);
   await expect(rows(page).first()).toHaveAttribute('data-book-id', collectBookId);
 });
@@ -553,7 +553,8 @@ for (const width of [320, ...WIDTHS]) {
 
       await expect(rows(page)).toHaveCount(4);
       await page.locator('#openAllRecentBtn').click();
-      await expect(rows(page)).toHaveCount(5);
+      await expect(page.locator('#allMemoList > li')).toHaveCount(5);
+      await page.locator('#allMemosClose').click();
       await expect(page.locator('#memoList > li[data-type="image"]')).toContainText('IMG');
       await expect(toast(page)).toContainText('bad.pdf: 사진·영상·음악 파일만 저장할 수 있어요.');
       await input(page).focus();

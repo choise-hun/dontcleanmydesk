@@ -6,7 +6,7 @@ import { syncEngine } from '@/data/syncEngine';
 import { getSpread, type Point2D } from '@/desk/preview/collageLayout';
 import { useFileUrl } from '@/platform/media.web';
 import {
-  collageAlgoConfig, mergeCollageState, notebookPoint, openBookCollage, pageSide, placeNewItemOnTop, rearrangeBookCollage, spillBookCollage,
+  collageAlgoConfig, mergeCollageState, notebookPoint, notebookTarget, openBookCollage, pageSide, placeNewItemOnTop, rearrangeBookCollage, spillBookCollage,
 } from './collageAlgo';
 // @ts-expect-error Expo web CSS module
 import rawStyles from './collage2d.module.css';
@@ -20,6 +20,7 @@ const pieceGeometry = {
   text: { width: 'clamp(118px, 18vw, 194px)', verticalMargin: 39 },
   link: { width: 'clamp(134px, 19vw, 208px)', verticalMargin: 39 },
   media: { width: 'clamp(108px, 16vw, 176px)', verticalMargin: 68 },
+  imageMargin: 45,
 };
 export const EMPTY_NOTEBOOK = '이 노트에 아직 끼워둔 조각이 없어요. + 버튼으로 첫 조각을 붙여보세요.';
 
@@ -50,13 +51,15 @@ function Scrap({ item, placement, layer, onOpen, onMove }: {
   const [drag, setDrag] = useState<Point2D | null>(null);
   const [focused, setFocused] = useState(false);
   const kind = item.type === 'text' || item.type === 'link' ? item.type : 'media';
-  const image = useFileUrl(kind === 'media' ? item.thumbnailLocalUri : null);
+  // 글·링크 조각은 글자만 그리되, 사용자가 직접 고른 썸네일은 유형과 관계없이 보인다(FR-THM-06).
+  const image = useFileUrl(kind === 'media' || item.thumbnailSource === 'user' ? item.thumbnailLocalUri : null);
   const label = displayTitle(item);
   const url = item.sourceUrl ?? extractLinkCards(item.content)[0];
   const domain = item.type === 'link' && url && isValidLinkUrl(url) ? new URL(url).hostname : null;
   const point = bounded(drag ?? placement);
   const angle = clamp(placement.rotation / 2, -collageAlgoConfig.notebookRotationDeg, collageAlgoConfig.notebookRotationDeg);
-  const { width, verticalMargin } = pieceGeometry[kind];
+  const { width } = pieceGeometry[kind];
+  const verticalMargin = pieceGeometry[kind].verticalMargin + (kind !== 'media' && image ? pieceGeometry.imageMargin : 0);
 
   function move(event: PointerEvent<HTMLButtonElement>) {
     const active = gesture.current;
@@ -113,8 +116,9 @@ function Scrap({ item, placement, layer, onOpen, onMove }: {
       if (event.detail > 0 && preventClick.current) { preventClick.current = false; return; }
       onOpen(item.id, event.currentTarget);
     }}>
-    {item.type !== 'text' && item.type !== 'link' && <span className={styles.preview} aria-hidden="true">
-      {image ? <img src={image} alt="" draggable={false} /> : { image: '이미지', video: '동영상', music: '오디오' }[item.type]}
+    {(kind === 'media' || image) && <span className={styles.preview} aria-hidden="true">
+      {image ? <img src={image} alt="" draggable={false} />
+        : { text: '', link: '', image: '이미지', video: '동영상', music: '오디오' }[item.type]}
     </span>}
     {domain && <span className={styles.domain}>{domain}</span>}
     <span className={styles.scrapTitle}>{label}</span>
@@ -151,7 +155,7 @@ export default function NotebookSpread2D({ ref, book, items, stored, hidden, use
   useEffect(() => {
     const surface = canvas.current!;
     const observer = new ResizeObserver(([{ contentRect: { width } }]) => {
-      if (width > 0) setTarget(width < 560 ? 6 : width < 900 ? 8 : 10);
+      if (width > 0) setTarget(notebookTarget(width));
     });
     observer.observe(surface);
     return () => observer.disconnect();
