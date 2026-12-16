@@ -51,8 +51,8 @@ function Scrap({ item, placement, layer, onOpen, onMove }: {
   const [drag, setDrag] = useState<Point2D | null>(null);
   const [focused, setFocused] = useState(false);
   const kind = item.type === 'text' || item.type === 'link' ? item.type : 'media';
-  // 글·링크 조각은 글자만 그리되, 사용자가 직접 고른 썸네일은 유형과 관계없이 보인다(FR-THM-06).
-  const image = useFileUrl(kind === 'media' || item.thumbnailSource === 'user' ? item.thumbnailLocalUri : null);
+  // 글 조각은 글자만 그리되, 링크 대표 이미지(FR-THM-05)와 사용자가 직접 고른 썸네일은 보인다(FR-THM-06, DEF-030).
+  const image = useFileUrl(kind === 'media' || item.type === 'link' || item.thumbnailSource === 'user' ? item.thumbnailLocalUri : null);
   const label = displayTitle(item);
   const url = item.sourceUrl ?? extractLinkCards(item.content)[0];
   const domain = item.type === 'link' && url && isValidLinkUrl(url) ? new URL(url).hostname : null;

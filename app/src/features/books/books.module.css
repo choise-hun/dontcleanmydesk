@@ -109,7 +109,7 @@
 .sheet .error { padding: 6px 18px; }
 .save {
   margin-left: auto;
-  background: var(--fill1);
+  background: var(--fill1-solid);
   color: var(--fill1-ink);
   border: 0;
   font-weight: 700;

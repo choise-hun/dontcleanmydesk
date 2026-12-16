@@ -163,7 +163,7 @@
   font-weight: 700;
   cursor: pointer;
 }
-.primary { padding-inline: 20px; color: var(--fill1-ink); background: var(--fill1); }
+.primary { padding-inline: 20px; color: var(--fill1-ink); background: var(--fill1-solid); }
 .danger { padding: 0; color: var(--bad); background: transparent; }
 .primary:disabled { color: var(--muted); background: var(--surface2); }
 
