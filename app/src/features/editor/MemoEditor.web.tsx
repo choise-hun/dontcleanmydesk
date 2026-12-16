@@ -373,13 +373,13 @@ function sameTagList(a: readonly string[], b: readonly string[]): boolean {
 function isExplicitDraftDirty(
   current: EditorDraft,
   base: EditorBase,
-  pendingTagInput: string,
+  pendingInput: string,
 ): boolean {
   return (current.title.trim() || null) !== base.title
     || current.content !== base.content
     || current.bookId !== base.bookId
     || !sameTagList(current.tags, base.tags)
-    || Boolean(pendingTagInput.trim());
+    || Boolean(pendingInput);
 }
 
 export default function MemoEditor({
@@ -685,20 +685,22 @@ export default function MemoEditor({
     return run;
   }
 
-  const tagInputRef = useRef(tagInput);
+  // 아직 확정하지 않은 태그·링크 입력도 저장하지 않은 변경으로 본다.
+  const pendingInput = tagInput.trim() || (linkOpen ? linkValue.trim() : '');
+  const pendingInputRef = useRef(pendingInput);
   const unavailableRef = useRef(unavailable);
   useLayoutEffect(() => {
-    tagInputRef.current = tagInput;
+    pendingInputRef.current = pendingInput;
     unavailableRef.current = unavailable;
   });
 
   function hasExplicitDirty(): boolean {
     if (!explicitSave || unavailableRef.current) return false;
-    return isExplicitDraftDirty(draftRef.current, baseRef.current, tagInputRef.current);
+    return isExplicitDraftDirty(draftRef.current, baseRef.current, pendingInputRef.current);
   }
 
   const explicitDirty = explicitSave && !unavailable
-    && isExplicitDraftDirty(draft, baseSnapshot, tagInput);
+    && isExplicitDraftDirty(draft, baseSnapshot, pendingInput);
 
   const flushRef = useRef(flush);
   useLayoutEffect(() => { flushRef.current = flush; });
@@ -836,7 +838,7 @@ export default function MemoEditor({
   }
 
   // D-L2: 마지막 커서 위치에 링크 카드 토큰을 넣고 기존 자동 저장 흐름으로 저장한다.
-  function submitLink() {
+  function submitLink(): boolean {
     const raw = linkValue.trim();
     let href = '';
     try {
@@ -846,11 +848,11 @@ export default function MemoEditor({
     }
     if (!raw || !isValidLinkUrl(href)) {
       setLinkError(LINK_HINT);
-      return;
+      return false;
     }
     if (tokens.length >= QUICK_FILE_LIMIT) {
       setLinkError(LIMIT_NOTICE);
-      return;
+      return false;
     }
     const content = draftRef.current.content;
     const at = Math.min(Math.max(0, currentInsertOffset()), content.length);
@@ -860,6 +862,7 @@ export default function MemoEditor({
       + `${after && !after.startsWith('\n') ? '\n' : ''}${after}`;
     closeLinkBar(true);
     updateDraft({ ...draftRef.current, content: inserted });
+    return true;
   }
 
   async function insertFiles(files: File[]) {
@@ -1066,6 +1069,9 @@ export default function MemoEditor({
 
   async function saveAndClose() {
     if (savingRef.current || deletingRef.current || attachingRef.current || settingThumbRef.current || composingRef.current) return;
+    // 입력만 하고 Enter·추가를 누르지 않은 태그와 링크도 함께 저장한다. 잘못된 값이면 안내하고 닫지 않는다.
+    if (tagInput.trim() && !addTag(tagInput)) return;
+    if (linkOpen && linkValue.trim() && !submitLink()) return;
     savingRef.current = true;
     setSaving(true);
     try {
@@ -1207,16 +1213,18 @@ export default function MemoEditor({
     });
   }
 
-  function addTag(raw: string) {
+  function addTag(raw: string): boolean {
     const normalized = normalizeTag(raw);
-    if (!normalized) return;
+    if (!normalized) return true;
     try {
       const nextTags = normalizeTags([...draftRef.current.tags, normalized]);
       setTagInput('');
       setTagError('');
       updateDraft({ ...draftRef.current, tags: nextTags });
+      return true;
     } catch (cause) {
       setTagError(errorMessage(cause).message);
+      return false;
     }
   }
 
