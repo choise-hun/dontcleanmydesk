@@ -66,14 +66,14 @@ cd app && LAYOUT_SHOTS=1 npx playwright test test/e2e/layout/
 
 - S1 0건. S2 중 DEF-022~026을 수정했고 S3 DEF-027·029·031도 정리했다.
 - 사용자 결정 대기(기한 `WP-6-1` 착수 전): DEF-028 대표 버튼 글자 대비 3.51:1, DEF-030 링크 대표 이미지 표시 여부.
-- 사용자 확인 대기: Q1~Q13·F1~F5 최종 판정과 실기 조작감. 관문 수정 PR은 Codex 또는 Gemini의 확인을 받는다.
+- 사용자 확인 대기: Q1~Q13·F1~F5 최종 판정과 실기 조작감. 관문 수정 [PR #30](https://github.com/choise-hun/dontcleanmydesk/pull/30)은 CI와 Codex 자동 리뷰를 통과했고(`4dbdb72`) 머지 대기다.
 
 ```text
 # WP-5R 관문 후속 — DEF-028·DEF-030 결정 반영과 WP-5R 마감 (권장 effort 중간 / 추천 모델: Codex 또는 Gemini)
 먼저 읽어: 개발산출물/인수인계_메모.md, 개발산출물/결과/WP-5R_관문.md §4~§6, DESIGN.md §2~§3
-- 선행 조건: 관문 수정 PR(step/WP-5R-gate)의 실제 머지를 확인하고 main을 git pull --ff-only로 동기화한 뒤 step/WP-5R-close를 만든다. 미추적 index.html을 보존한다.
+- 선행 조건: PR #30(step/WP-5R-gate)의 실제 머지를 확인하고 main을 git pull --ff-only로 동기화한 뒤 step/WP-5R-close를 만든다. 미추적 index.html을 보존한다.
 - 시작하기 전에 확인: DEF-028(대표 버튼 색)과 DEF-030(링크 대표 이미지)의 사용자 결정. 결정이 없으면 먼저 묻는다.
-- 범위: 결정된 색·표시만 반영하고 관련 E2E와 4개 폭 라이트·다크 화면을 확인한다. 관문 수정 커밋을 다른 모델의 눈으로 검토한다.
+- 범위: 결정된 색·표시만 반영하고 관련 E2E와 4개 폭 라이트·다크 화면을 확인한다.
 - 금지 범위: server/ 계약 변경, WP-4 격리 파일 삭제, WP-6 기능 착수, 직접 머지·배포.
 - 완료 조건: DEF-028·030 종결, 전체 E2E 통과, 진행_WP-5R.md를 개발산출물/완료/로 이동, 인수인계·계획 갱신, 커밋·push·main PR.
 ```
