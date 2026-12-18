@@ -218,6 +218,7 @@ test('E-24 키보드 진입·서식·태그 필터·노트 이동·첨부/URL·�
   const tagFilter = page.getByRole('group', { name: '태그 필터' });
   await page.locator('#openAllRecentBtn').click();
   await expect(all).toHaveCount(5);
+  await page.locator('#allMemosFilterBtn').click();
   await tagFilter.getByRole('button', { name: '#travel' }).click();
   await expect(all).toHaveCount(1);
   await expect(all.first()).toContainText('제주 일정');

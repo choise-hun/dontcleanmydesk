@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 
 import {
-  type Book, displayTitle, extractLinkCards, formatMemoDate, type Item, notes, NotesError, rankTags, shelfBooks, useNotes,
+  type Book, displayTitle, extractLinkCards, formatMemoDate, type Item, notes, NotesError, shelfBooks, useNotes,
 } from '@/data/notes';
 import { useSyncStatus } from '@/data/syncEngine';
 import BookSheet, { coverClass, coverColor, CoverFace } from '@/features/books/BookSheet.web';
@@ -14,6 +14,7 @@ import TypingDock from '@/features/capture/TypingDock.web';
 import { useCapture } from '@/features/capture/useCapture.web';
 import { useClipboardSuggest } from '@/features/capture/useClipboardSuggest.web';
 import MemoEditor from '@/features/editor/MemoEditor.web';
+import MemoFilterBar, { FilterToggle, useMemoFilter } from '@/features/filter/MemoFilterBar.web';
 import AllMemosDialog from '@/features/home/AllMemosDialog.web';
 // @ts-expect-error Expo web CSS Module import (no global *.module.css d.ts in repo)
 import rawStyles from '@/features/home/home.module.css';
@@ -45,19 +46,14 @@ export default function HomeScreen() {
   const { user } = useSyncStatus();
   const showStorageNotice = !user && !storageNoticeDismissed && (persistDenied || items.length >= 20);
   const [dismissError, setDismissError] = useState(false);
-  const [filterTag, setFilterTag] = useState<string | null>(null);
+  const memoFilter = useMemoFilter(items, attachments);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [sheet, setSheet] = useState<{ book: Book | null; trigger: HTMLButtonElement } | null>(null);
   const [editor, setEditor] = useState<{
     sessionId: number; itemId: string; bookId: string; trigger: HTMLButtonElement;
   } | null>(null);
   const editorSessionSeq = useRef(0);
   const shelf = useMemo(() => shelfBooks(books, items).filter(book => !book.isDefault), [books, items]);
-  const tagCounts = useMemo(() => rankTags(items), [items]);
-  const effectiveTag = filterTag && tagCounts.some(({ tag }) => tag === filterTag) ? filterTag : null;
-  const shown = useMemo(
-    () => effectiveTag ? items.filter(item => item.tags.includes(effectiveTag)) : items,
-    [items, effectiveTag],
-  );
 
   const drag = useRef<{ start: number; left: number; moved: boolean } | null>(null);
   const [all, setAll] = useState(false);
@@ -93,10 +89,14 @@ export default function HomeScreen() {
     }, 0);
   }, [status]);
 
+  function resetFilter() {
+    memoFilter.clear();
+    setFilterOpen(false);
+  }
   function saved(item: Item) {
     setNow(Date.now());
     setAll(false);
-    setFilterTag(null);
+    resetFilter();
     requestAnimationFrame(() => document.getElementById('recentSection')?.scrollIntoView({block:'nearest'}));
     offerUndo('메모를 저장했어요', () => notes.deleteItem(item.id),item.id);
   }
@@ -266,7 +266,7 @@ export default function HomeScreen() {
           <div className={styles.heading}>
             <h2 data-align-group="recentHead:center-y">RECENT</h2>
             {items.length > 4 ? <button ref={allTrigger} type="button" id="openAllRecentBtn" data-align-group="recentHead:center-y"
-              aria-haspopup="dialog" onClick={() => { setAll(true); setFilterTag(null); }}>
+              aria-haspopup="dialog" onClick={() => { setAll(true); resetFilter(); }}>
               {`전체 보기 (${items.length}) →`}</button>
               : <span data-align-group="recentHead:center-y">{items.length}</span>}
           </div>
@@ -306,13 +306,21 @@ export default function HomeScreen() {
     <TypingDock mode="home" books={shelf} defaultBookId={defaultBookId ?? ''} selectedBookId={selected}
       onSelectBookId={setDest} initialSharedText={shared} disabled={status !== 'ready'}
       focusOnReady={status === 'ready' && items.length === 0} captureEnabled={onHome && !sheet && !editor && !all} onSaved={saved} />
-    {all && <AllMemosDialog tags={tagCounts} activeTag={effectiveTag} covered={editor !== null}
-      onFilter={setFilterTag} footer={undoNotice}
+    {all && <AllMemosDialog covered={editor !== null} footer={undoNotice}
+      filtered={memoFilter.count > 0 && items.length > 0}
+      filterToggle={<FilterToggle id="allMemosFilterBtn" barId="allFilterBar" badgeId="allFilterCount"
+        open={filterOpen && items.length > 0} count={memoFilter.count} disabled={!items.length} group="allHead:center-y"
+        onClick={() => setFilterOpen(!filterOpen)} />}
+      filterBar={filterOpen && items.length > 0 && <MemoFilterBar idPrefix="all" state={memoFilter} focusOnMount />}
+      onClearFilter={() => {
+        memoFilter.clear();
+        document.getElementById(filterOpen ? 'allSearch' : 'allMemosFilterBtn')?.focus();
+      }}
       onClose={() => {
         setAll(false);
         resetInteraction();
         requestAnimationFrame(() => (allTrigger.current ?? document.getElementById('typingInput'))?.focus());
-      }}>{renderRows(shown, 'allRow')}</AllMemosDialog>}
+      }}>{renderRows(memoFilter.matched, 'allRow')}</AllMemosDialog>}
     {sheet && <BookSheet open book={sheet.book} books={books}
       onClose={({deletedId,undo:restore}) => {
         if (restore) offerUndo(`'${sheet.book?.name}' 노트를 삭제했어요`,restore);
