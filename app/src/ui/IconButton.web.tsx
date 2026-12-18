@@ -4,7 +4,7 @@ const styles = raw as Record<string, string>;
 
 export type IconName =
   | 'back' | 'plus' | 'more' | 'close' | 'paperclip' | 'list' | 'grid'
-  | 'link' | 'image' | 'video' | 'settings' | 'trash' | 'edit' | 'search' | 'check';
+  | 'link' | 'image' | 'video' | 'settings' | 'trash' | 'edit' | 'search' | 'check' | 'forward';
 
 export interface IconButtonProps {
   id?: string;
@@ -22,7 +22,7 @@ export interface IconButtonProps {
 }
 
 const paths: Record<IconName, string> = {
-  back: 'M15 5l-7 7 7 7', plus: 'M12 4v16M4 12h16',
+  back: 'M15 5l-7 7 7 7', forward: 'M9 5l7 7-7 7', plus: 'M12 4v16M4 12h16',
   more: 'M5 12h.5M12 12h.5M19 12h.5', close: 'M5 5l14 14M19 5L5 19',
   paperclip: 'M20 11l-8 8a6 6 0 01-8.5-8.5l8-8a4 4 0 015.7 5.7l-8 8a2 2 0 01-2.8-2.8l7.5-7.5',
   list: 'M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11',

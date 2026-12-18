@@ -133,6 +133,7 @@ for (const width of WIDTHS) {
         }
       }
       await inspect('all');
+      await all.locator('#allMemosFilterBtn').click();
       await all.getByRole('button', {name: '#여행', exact: true}).click();
       const memo = all.getByRole('button', {name: /메모 1.*열기/});
       await expect(all.locator('li[data-item-id]')).toHaveCount(1);
