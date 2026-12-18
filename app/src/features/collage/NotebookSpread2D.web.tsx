@@ -6,7 +6,7 @@ import { syncEngine } from '@/data/syncEngine';
 import { getSpread, type Point2D } from '@/desk/preview/collageLayout';
 import { useFileUrl } from '@/platform/media.web';
 import {
-  collageAlgoConfig, mergeCollageState, notebookPoint, notebookTarget, openBookCollage, pageSide, placeNewItemOnTop, rearrangeBookCollage, spillBookCollage,
+  collageAlgoConfig, filterBookCollage, mergeCollageState, notebookPoint, notebookTarget, openBookCollage, pageSide, placeNewItemOnTop, rearrangeBookCollage, spillBookCollage,
 } from './collageAlgo';
 // @ts-expect-error Expo web CSS module
 import rawStyles from './collage2d.module.css';
@@ -23,6 +23,14 @@ const pieceGeometry = {
   imageMargin: 45,
 };
 export const EMPTY_NOTEBOOK = '이 노트에 아직 끼워둔 조각이 없어요. + 버튼으로 첫 조각을 붙여보세요.';
+
+/** 필터 결과가 0개일 때 콜라주와 목록이 함께 쓰는 안내 */
+export function NoMatches({ onClear }: { onClear: () => void }) {
+  return <div className={styles.noMatches}>
+    <p>조건에 맞는 메모가 없어요.</p>
+    <button id="nbFilterClear" type="button" onClick={onClear}>조건 지우기</button>
+  </div>;
+}
 
 interface Gesture {
   pointerId: number;
@@ -125,9 +133,10 @@ function Scrap({ item, placement, layer, onOpen, onMove }: {
   </button>;
 }
 
-export default function NotebookSpread2D({ ref, book, items, stored, hidden, userId, onOpen, onError }: {
+export default function NotebookSpread2D({ ref, book, items, stored, hidden, userId, filter, onClearFilter, onOpen, onError }: {
   ref?: Ref<NotebookSpreadHandle>; book: Book; items: readonly Item[]; stored: CollageState | null;
   hidden: boolean; userId?: string;
+  filter: { key: string; ids: ReadonlySet<string> } | null; onClearFilter: () => void;
   onOpen: (id: string, trigger: HTMLButtonElement) => void; onError: () => void;
 }) {
   const bookId = book.id;
@@ -136,6 +145,8 @@ export default function NotebookSpread2D({ ref, book, items, stored, hidden, use
   const [openingTime] = useState(Date.now);
   const [optimistic, setOptimistic] = useState<CollageState | null>(null);
   const [shuffles, setShuffles] = useState(0);
+  // 필터 중에만 쓰는 임시 배치(FR-FLT-02). commit·saveCollageState로 보내지 않는다.
+  const [trial, setTrial] = useState<{ key: string; state: CollageState } | null>(null);
   const pending = useRef<CollageState | null>(null);
   const latestCommit = useRef<CollageState | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -149,7 +160,20 @@ export default function NotebookSpread2D({ ref, book, items, stored, hidden, use
     [optimistic, stored]);
   const state = useMemo(() => target ? openBookCollage(bookId, items, base, layoutSize, openingTime, undefined, target) : base,
     [base, bookId, items, openingTime, target]);
-  const visible = (state?.placements ?? []).filter(p => p.removedAt === null && byId.has(p.itemId))
+  const pool = filter ? items.filter(item => filter.ids.has(item.id)) : items;
+  const inPool = (p: Placement) => p.removedAt === null && byId.has(p.itemId) && (!filter || filter.ids.has(p.itemId));
+  const viewKey = filter && target ? `${filter.key}|${target}` : null;
+  let view = state;
+  if (viewKey && state) {
+    const kept = trial?.key === viewKey ? trial.state : null;
+    // 같은 조건에서는 조각을 다시 뽑지 않고, 맞는 메모가 늘거나 빠져 생긴 빈 자리만 채운다.
+    if (kept && kept.placements.filter(inPool).length >= Math.min(target, pool.length)) view = kept;
+    else {
+      view = filterBookCollage(kept ?? state, items, filter!.ids, layoutSize, openingTime, target);
+      setTrial({ key: viewKey, state: view });
+    }
+  } else if (trial) setTrial(null);
+  const visible = (view?.placements ?? []).filter(inPool)
     .sort((a, b) => a.z - b.z).slice(-Math.max(1, target));
 
   useEffect(() => {
@@ -201,7 +225,7 @@ export default function NotebookSpread2D({ ref, book, items, stored, hidden, use
   }, [base, commit, hidden, optimistic, state]);
 
   useEffect(() => {
-    if (!hidden) lastVisible.current = visible.map(p => p.itemId);
+    if (!hidden && !filter) lastVisible.current = visible.map(p => p.itemId);
   });
   useEffect(() => {
     const visited = counted.current;
@@ -241,30 +265,36 @@ export default function NotebookSpread2D({ ref, book, items, stored, hidden, use
     },
   }), [bookId, commit, items, state, target, userId]);
 
+  /** 필터 중에는 화면의 임시 배치만 바꾸고 저장하지 않는다. */
+  function apply(next: CollageState, debounce = false) {
+    if (!filter) commit(next, debounce);
+    else if (viewKey) setTrial({ key: viewKey, state: next });
+  }
+
   function shuffle() {
-    if (!state || !target) return;
+    if (!view || !target) return;
     const now = Date.now();
     const shown = new Set(visible.map(p => p.itemId));
-    const trimmed = { ...state, placements: state.placements.map(p => p.removedAt === null && !shown.has(p.itemId)
+    const trimmed = { ...view, placements: view.placements.map(p => p.removedAt === null && !shown.has(p.itemId)
       ? { ...p, removedAt: now, updatedAt: Math.max(now, p.updatedAt + 1) } : p) };
-    const { nextState, shook } = spillBookCollage(trimmed, items, layoutSize, now, Math.random, target);
-    commit(shook ? rearrangeBookCollage(trimmed, items, layoutSize, now, Math.random) : nextState);
+    const { nextState, shook } = spillBookCollage(trimmed, pool, layoutSize, now, Math.random, target);
+    apply(shook ? rearrangeBookCollage(trimmed, pool, layoutSize, now, Math.random) : nextState);
     setShuffles(value => value + 1);
   }
 
   function move(placement: Placement, point: Point2D) {
-    const current = state?.placements.find(p => p.itemId === placement.itemId && p.removedAt === null);
-    if (!state || !current || current.updatedAt !== placement.updatedAt || !byId.has(placement.itemId)) return;
+    const current = view?.placements.find(p => p.itemId === placement.itemId && p.removedAt === null);
+    if (!view || !current || current.updatedAt !== placement.updatedAt || !byId.has(placement.itemId)) return;
     const now = Date.now();
     const moved = { ...current, ...point, pageSide: pageSide(point, aspect), z: Math.max(...visible.map(p => p.z)) + 1,
       updatedAt: Math.max(now, current.updatedAt + 1), touchedAt: now };
-    commit({ ...state, placements: state.placements.map(p => p === current ? moved : p) }, true);
+    apply({ ...view, placements: view.placements.map(p => p === current ? moved : p) }, true);
   }
 
   return <section id="nbSpread" className={styles.spread} hidden={hidden} aria-label="콜라주">
     <div className={styles.pageHead}>
-      <span data-align-group="pageHead:center-y">{visible.length} / {items.length} IN VIEW · RANDOM</span>
-      {!!items.length && <button id="nbShuffleBtn" type="button" onClick={shuffle}
+      <span data-align-group={pool.length ? 'pageHead:center-y' : undefined}>{visible.length} / {pool.length} IN VIEW · {filter ? 'FILTERED' : 'RANDOM'}</span>
+      {!!pool.length && <button id="nbShuffleBtn" type="button" onClick={shuffle}
         data-align-group="pageHead:center-y" disabled={!target}>↻ 다른 조각 섞기</button>}
     </div>
     <div className={styles.paper} data-paper={paper}>
@@ -287,6 +317,7 @@ export default function NotebookSpread2D({ ref, book, items, stored, hidden, use
             }} />)}
         </div>
         {!items.length && <p className={styles.empty}>{EMPTY_NOTEBOOK}</p>}
+        {!hidden && filter && !pool.length && <NoMatches onClear={onClearFilter} />}
       </div>
     </div>
   </section>;

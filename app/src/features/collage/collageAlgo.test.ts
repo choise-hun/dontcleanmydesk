@@ -4,7 +4,7 @@ import { hashString, seededRng } from '@/core/random';
 import { collage, NOW, placement } from '@/data/notes.testSupport';
 import { getDensity, getSpread, placePieces } from '@/desk/preview/collageLayout';
 
-import { collageAlgoConfig, computeWeight, dailyBookSeed, mergeCollageState, notebookTarget, openBookCollage, pickWeightedItems,
+import { collageAlgoConfig, computeWeight, dailyBookSeed, filterBookCollage, mergeCollageState, notebookTarget, openBookCollage, pickWeightedItems,
   placeNewItemOnTop, spillBookCollage, toDegrees, toRadians } from './collageAlgo';
 
 const day = collageAlgoConfig.dayMs;
@@ -152,5 +152,54 @@ describe('WP-4-1 collage algorithm', () => {
     const remoteDeleted = collage('book', [placement('a')], { updatedAt: NOW + 5, deletedAt: NOW + 5 });
     expect(mergeCollageState(localActive, remoteDeleted, false).deletedAt).toBe(NOW + 5);
     expect(mergeCollageState(localActive, remoteDeleted, true).deletedAt).toBeNull();
+  });
+});
+
+describe('WP-6-2 filterBookCollage', () => {
+  const view = { width: 900, height: 600 };
+  const original = () => collage('book', [
+    ...onTable(6), placement('item-8', { removedAt: NOW - day, x: -0.4 }),
+  ]);
+  const freeze = (state: ReturnType<typeof collage>) => {
+    state.placements.forEach((p) => Object.freeze(p));
+    Object.freeze(state.placements);
+    return Object.freeze(state);
+  };
+
+  it('U-6-07 맞는 조각은 제자리에 두고 빈 자리만 나머지 맞는 조각으로 채운다', () => {
+    const state = original();
+    const ids = new Set(['item-1', 'item-4', 'item-6', 'item-7', 'item-8', 'item-9']);
+    const shown = visible(filterBookCollage(state, sample(12), ids, view, NOW, 5));
+    expect(shown).toHaveLength(5);
+    expect(new Set(shown.map((p) => p.itemId)).size).toBe(5);
+    expect(shown.every((p) => ids.has(p.itemId))).toBe(true);
+    for (const id of ['item-1', 'item-4']) {
+      expect(shown.find((p) => p.itemId === id)).toBe(state.placements.find((p) => p.itemId === id));
+    }
+    // 새로 들어온 조각은 서로와 기존 조각을 피해 놓인다
+    const entered = shown.filter((p) => !['item-1', 'item-4'].includes(p.itemId));
+    const spots = [...entered, shown[0]].map((p) => `${p.x},${p.y}`);
+    expect(new Set(spots).size).toBe(4);
+    // 자리보다 맞는 조각이 많으면 위에 있던 것부터 남긴다
+    const tight = visible(filterBookCollage(state, sample(12), new Set(sample(12).map(({ id }) => id)), view, NOW, 2));
+    expect(tight.map((p) => p.itemId)).toEqual(['item-4', 'item-5']);
+  });
+
+  it('U-6-08 같은 입력이면 결과가 같고 원본을 바꾸지 않는다', () => {
+    const state = freeze(original());
+    const before = structuredClone(state);
+    const ids = new Set(['item-2', 'item-7', 'item-9', 'item-10']);
+    const first = filterBookCollage(state, sample(12), ids, view, NOW, 3);
+    expect(filterBookCollage(state, [...sample(12)].reverse(), ids, view, NOW, 3)).toEqual(first);
+    expect(state).toEqual(before);
+  });
+
+  it('U-6-09 맞는 조각이 없거나 삭제·다른 노트의 메모면 넣지 않는다', () => {
+    const items = [...sample(6), { ...item('gone'), deletedAt: NOW }, item('other', NOW - day, 'other-book')];
+    const state = collage('book', [...onTable(6), placement('gone', { z: 20 }), placement('other', { z: 21 })]);
+    expect(filterBookCollage(state, items, new Set(), view, NOW, 6).placements).toEqual([]);
+    expect(filterBookCollage(state, items, new Set(['gone', 'other']), view, NOW, 6).placements).toEqual([]);
+    expect(filterBookCollage(state, items, new Set(['gone', 'item-3', 'other']), view, NOW, 6).placements.map((p) => p.itemId))
+      .toEqual(['item-3']);
   });
 });
