@@ -379,3 +379,259 @@ test('E-5R-10 링크 조각은 자동 수집한 대표 이미지를 보이고 �
   await expect(page.locator('#nbSpread button[data-item-id="link-og"] img')).toBeVisible();
   await expect(page.locator('#nbSpread button[data-item-id="text-plain"] img')).toHaveCount(0);
 });
+
+// ── WP-6-2 노트 안 검색·필터 ─────────────────────────────────────────────
+const FRUITS = ['사과', '바나나', '수박', '포도', '딸기', '참외', '자두', '앵두', '키위', '망고', '레몬', '체리'];
+const pieces = page => page.locator('#nbSpread button[data-item-id]');
+const nbToggle = page => page.locator('#nbFilterBtn');
+const nbBar = page => page.locator('#nbFilterBar');
+const nbSearch = page => page.locator('#nbSearch');
+const nbChip = (page, name) => nbBar(page).getByRole('button', { name, exact: true });
+/** 조각의 id와 화면 위치. 순서와 무관하게 비교한다. */
+const layoutOf = page => pieces(page).evaluateAll(els =>
+  els.map(el => [el.dataset.itemId, el.style.left, el.style.top, el.style.transform].join(' ')).sort());
+const idsOf = page => pieces(page).evaluateAll(els => els.map(el => el.dataset.itemId).sort());
+
+/** 글 12개. 앞의 8개에 #여행, 마지막 4개에 #생활. 390px 폭이라 6개씩 보인다. */
+async function openFruits(page, { extra = [], width = 390, height = 844 } = {}) {
+  await page.setViewportSize({ width, height });
+  await seedNotebook(page, {
+    books: [{ id: 'fruit', name: '과일 노트', themeId: 'plain' }],
+    items: [...FRUITS.map((name, i) => ({
+      id: `f-${i}`, bookId: 'fruit', title: name, content: `${name} 본문`, tags: [i < 8 ? '여행' : '생활'],
+      createdAt: 1_700_000_000_000 + i * 1000, updatedAt: 1_700_000_000_000 + i * 1000,
+    })), ...extra],
+  });
+  await page.goto(`${HOME}/book/fruit`);
+  await expect.poll(async () => (await readStoreRow(page, 'collageStates', 'fruit'))?.placements?.length || 0)
+    .toBeGreaterThan(0);
+}
+
+async function dragTop(page, dx, dy) {
+  const top = pieces(page).last();
+  const box = await top.boundingBox();
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + (x > 195 ? -dx : dx), y + (y > 400 ? -dy : dy), { steps: 5 });
+  await page.mouse.up();
+}
+
+test('E-6-06 필터 중 옮기고 섞어도 저장된 원래 배치는 그대로다', async ({ page }) => {
+  await openFruits(page);
+  await expect(pieces(page)).toHaveCount(6);
+  const row = await readStoreRow(page, 'collageStates', 'fruit');
+  const layout = await layoutOf(page);
+  await page.evaluate(() => {
+    window.__collagePuts = 0;
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'collageStates') window.__collagePuts++;
+      return put.apply(this, args);
+    };
+  });
+
+  await nbToggle(page).click();
+  await expect(nbSearch(page)).toBeFocused();
+  await nbChip(page, '#여행').click();
+  await expect(page.locator('#nbSpread')).toContainText('6 / 8 IN VIEW · FILTERED');
+  await expect(pieces(page)).toHaveCount(6);
+  expect((await idsOf(page)).every(id => Number(id.slice(2)) < 8)).toBe(true);
+  // 원래 보이던 조각은 자리를 지킨다
+  const filtered = await layoutOf(page);
+  const kept = layout.filter(line => Number(line.split(' ')[0].slice(2)) < 8);
+  expect(kept.length).toBeGreaterThan(0);
+  expect(filtered).toEqual(expect.arrayContaining(kept));
+
+  await dragTop(page, 70, 60);
+  await expect.poll(() => layoutOf(page)).not.toEqual(filtered);
+  await expect(page.locator('#memoDialog')).toHaveCount(0);
+  const dragged = await idsOf(page);
+  await page.locator('#nbShuffleBtn').click();
+  await expect.poll(() => idsOf(page)).not.toEqual(dragged);
+  expect((await idsOf(page)).every(id => Number(id.slice(2)) < 8)).toBe(true);
+
+  await nbChip(page, '전체').click();
+  await expect(page.locator('#nbSpread')).toContainText('6 / 12 IN VIEW · RANDOM');
+  expect(await layoutOf(page)).toEqual(layout);
+  // 같은 조건을 다시 켜면 임시 배치가 아니라 원래 배치에서 다시 시작한다
+  await nbChip(page, '#여행').click();
+  expect(await layoutOf(page)).toEqual(filtered);
+  await nbChip(page, '#여행').click();
+
+  await page.getByRole('button', { name: '노트 목록으로' }).click();
+  await expect(page.locator('#home')).toBeVisible();
+  // 떠날 때 남은 저장 예약을 먼저 비우고 본 조각을 기록한다. 기록이 끝났으면 잘못된 저장도 이미 드러난다.
+  const seen = layout[0].split(' ')[0];
+  await expect.poll(async () => (await readStoreRow(page, 'items', seen)).seenCount).toBe(1);
+  expect(await page.evaluate(() => window.__collagePuts)).toBe(0);
+  expect(await readStoreRow(page, 'collageStates', 'fruit')).toEqual(row);
+});
+
+test('E-6-07 조건은 막대를 접거나 목록으로 바꿔도 남는다', async ({ page }) => {
+  await openFruits(page);
+  await expect(nbToggle(page)).toHaveAccessibleName('검색·필터');
+  await expect(nbToggle(page)).toHaveAttribute('aria-expanded', 'false');
+  await nbToggle(page).click();
+  await nbChip(page, '#여행').click();
+  await nbToggle(page).click();
+  await expect(nbBar(page)).toHaveCount(0);
+  await expect(nbToggle(page)).toBeFocused();
+  await expect(nbToggle(page)).toHaveAccessibleName('검색·필터, 1개 적용');
+  await expect(page.locator('#nbFilterCount')).toHaveText('1');
+  const before = await layoutOf(page);
+
+  await page.locator('#nbToggleViewBtn').click();
+  await expect(page.locator('#nbList li[data-item-id]')).toHaveCount(8);
+  await expect(page.locator('#nbFilterCount')).toHaveText('1');
+  await nbToggle(page).click();
+  await nbSearch(page).fill('없는말');
+  await expect(page.locator('#nbList')).toContainText('조건에 맞는 메모가 없어요.');
+  await page.locator('#nbList #nbFilterClear').click();
+  await expect(nbSearch(page)).toBeFocused();
+  await expect(page.locator('#nbList li[data-item-id]')).toHaveCount(12);
+  await nbChip(page, '#여행').click();
+  await page.locator('#nbToggleViewBtn').click();
+  await expect(page.locator('#nbSpread')).toContainText('6 / 8 IN VIEW · FILTERED');
+  expect(await layoutOf(page)).toEqual(before);
+
+  await nbSearch(page).fill('없는말');
+  await expect(page.locator('#nbSpread')).toContainText('조건에 맞는 메모가 없어요.');
+  await expect(page.locator('#nbShuffleBtn')).toHaveCount(0);
+  await nbToggle(page).click();
+  await page.locator('#nbSpread #nbFilterClear').click();
+  await expect(nbToggle(page)).toBeFocused();
+  await expect(page.locator('#nbFilterCount')).toHaveCount(0);
+  await expect(pieces(page)).toHaveCount(6);
+
+  // 새로고침하면 조건이 남지 않는다(Q-43)
+  await nbToggle(page).click();
+  await nbChip(page, '#여행').click();
+  await page.reload();
+  await expect(page.locator('#nbSpread')).toContainText('6 / 12 IN VIEW · RANDOM');
+});
+
+test('E-6-08 필터 중 조각을 열고 닫아도 보이는 조각과 위치가 그대로다', async ({ page }) => {
+  await openFruits(page);
+  await nbToggle(page).click();
+  await nbChip(page, '#여행').click();
+  await page.locator('#nbShuffleBtn').click();
+  await dragTop(page, 70, 60);
+  const before = await layoutOf(page);
+  const top = pieces(page).last();
+  const id = await top.getAttribute('data-item-id');
+  await top.click();
+  await expect(page.locator('#memoDialog')).toBeVisible();
+  await expect.poll(async () => (await readStoreRow(page, 'items', id)).seenCount).toBe(1);
+  await page.locator('#editorBack').click();
+  await expect(page.locator('#memoDialog')).toBeHidden();
+  expect(await layoutOf(page)).toEqual(before);
+});
+
+test('E-6-08b 필터 중 맞는 메모가 늘면 빈 자리에 나타난다', async ({ page }) => {
+  await openFruits(page, { extra: [{ id: 'desk-kiwi', bookId: '__DESK__', title: '두리안', content: '두리안' }] });
+  await nbToggle(page).click();
+  await nbSearch(page).fill('두리안');
+  await expect(page.locator('#nbSpread')).toContainText('조건에 맞는 메모가 없어요.');
+  await page.locator('#nbMoreBtn').click();
+  await expect(nbBar(page)).toBeVisible();
+  await page.getByRole('menuitem', { name: '책상 위 메모 가져오기 (1)' }).click();
+  await expect(page.locator('#nbSpread')).toContainText('1 / 1 IN VIEW · FILTERED');
+  expect(await idsOf(page)).toEqual(['desk-kiwi']);
+});
+
+test('E-6-09 필터 중 새 메모를 저장하거나 파일을 놓으면 필터가 풀리고 새 조각이 남는다', async ({ page }) => {
+  await openFruits(page);
+  await nbToggle(page).click();
+  await nbChip(page, '#생활').click();
+  await expect(page.locator('#nbSpread')).toContainText('4 / 4 IN VIEW · FILTERED');
+  await page.locator('#nbQuickAddBtn').click();
+  await page.locator('#nbComposeDialog #typingInput').fill('방금 쓴 메모');
+  await page.locator('#nbComposeDialog #typingSaveBtn').click();
+  await expect(page.locator('#nbComposeDialog')).toHaveCount(0);
+  await expect(page.locator('#nbFilterCount')).toHaveCount(0);
+  await expect(page.locator('#nbSpread').getByRole('button', { name: '방금 쓴 메모' })).toBeVisible();
+  await expect(page.locator('#nbSpread')).toContainText('6 / 13 IN VIEW · RANDOM');
+
+  await nbChip(page, '#생활').click();
+  await expect(page.locator('#nbFilterCount')).toHaveText('1');
+  const box = await page.locator('#nbSpread [data-paper]').boundingBox();
+  const transfer = await page.evaluateHandle(base64 => {
+    const data = new DataTransfer();
+    const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0));
+    data.items.add(new File([bytes], 'dropped.png', { type: 'image/png' }));
+    return data;
+  }, PNG.toString('base64'));
+  await page.locator('#nbSpread [data-paper]').dispatchEvent('drop', {
+    dataTransfer: transfer, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2,
+  });
+  await expect(page.locator('#nbFilterCount')).toHaveCount(0);
+  await expect(page.locator('#nbSpread')).toContainText('6 / 14 IN VIEW · RANDOM');
+  const image = page.locator('#nbSpread button[data-kind="image"]');
+  await expect(image).toHaveCount(1);
+  const id = await image.getAttribute('data-item-id');
+  await expect.poll(async () => (await readStoreRow(page, 'collageStates', 'fruit'))
+    .placements.some(p => p.itemId === id && p.removedAt === null)).toBe(true);
+  await page.reload();
+  await expect(image).toHaveCount(1);
+  await expect(page.locator('#nbSpread').getByRole('button', { name: '방금 쓴 메모' })).toBeVisible();
+});
+
+test('E-6-10 필터로만 보인 조각은 본 것으로 세지 않는다', async ({ page }) => {
+  await openFruits(page);
+  await expect(pieces(page)).toHaveCount(6);
+  const shown = await idsOf(page);
+  const tuckedIndex = FRUITS.findIndex((_, i) => !shown.includes(`f-${i}`));
+  await nbToggle(page).click();
+  await nbSearch(page).fill(FRUITS[tuckedIndex]);
+  await expect(page.locator('#nbSpread')).toContainText('1 / 1 IN VIEW · FILTERED');
+  expect(await idsOf(page)).toEqual([`f-${tuckedIndex}`]);
+  await page.getByRole('button', { name: '노트 목록으로' }).click();
+  await expect(page.locator('#home')).toBeVisible();
+  await expect.poll(async () => (await readStoreRow(page, 'items', shown[0])).seenCount).toBe(1);
+  expect((await readStoreRow(page, 'items', `f-${tuckedIndex}`)).seenCount).toBe(0);
+});
+
+for (const width of WIDTHS) {
+  for (const colorScheme of ['light', 'dark']) {
+    test(`E-6-11 노트 검색·필터 배치 ${width} ${colorScheme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+      const tags = ['아주긴태그이름은말줄임표로줄여서보여줘야한다', '운동', '영화', '음악', '사진', '일기', '구상', '구매', '업무', '독서'];
+      await openFruits(page, {
+        width, height: width === 768 ? 600 : 900,
+        extra: [{ id: 'link', bookId: 'fruit', type: 'link', title: '링크 조각', content: 'https://example.org/a', sourceUrl: 'https://example.org/a', tags }],
+      });
+      async function inspect(name) {
+        const result = await checkLayout(page, { width });
+        expect([...result.fails, ...result.warns]).toEqual([]);
+        if (process.env.LAYOUT_SHOTS === '1') {
+          await page.screenshot({ path: path.join('test-results', 'layout-shots', `wp6-2-${name}-${width}-${colorScheme}.png`) });
+        }
+      }
+      await inspect('closed');
+      await nbToggle(page).click();
+      await inspect('open');
+      const forward = nbBar(page).getByRole('button', { name: '다음 필터 보기' });
+      if (width === 390) {
+        await forward.click();
+        await expect(nbBar(page).getByRole('button', { name: '이전 필터 보기' })).toBeVisible();
+      }
+      await nbChip(page, '#여행').click();
+      await expect(page.locator('#nbSpread')).toContainText('/ 8 IN VIEW · FILTERED');
+      // 배지는 돋보기 클릭을 가로채지 않는다
+      const badge = await page.locator('#nbFilterCount').boundingBox();
+      expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('button')?.id,
+        { x: badge.x + badge.width / 2, y: badge.y + badge.height / 2 })).toBe('nbFilterBtn');
+      await inspect('filtered');
+      await page.locator('#nbToggleViewBtn').click();
+      await inspect('filtered-list');
+      await nbSearch(page).fill('없는말');
+      await expect(page.locator('#nbFilterClear')).toBeVisible();
+      await inspect('empty-list');
+      await page.locator('#nbToggleViewBtn').click();
+      await expect(page.locator('#nbFilterClear')).toBeVisible();
+      await inspect('empty');
+    });
+  }
+}

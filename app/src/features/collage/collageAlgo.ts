@@ -311,6 +311,25 @@ export function rearrangeBookCollage(
   return { ...state, placements: updatePlacements(state.placements, moved, [], now), updatedAt: Math.max(state.updatedAt, now) };
 }
 
+/** 노트 필터용 임시 배치(WP-6-2). 맞는 조각은 제자리에 두고 빈 자리만 채운다. 화면 전용이라 결과를 저장하지 않는다. */
+export function filterBookCollage(
+  state: CollageState, items: readonly CollageItem[], ids: ReadonlySet<string>, size: CanvasSize, now: number,
+  target: number, rng = seededRng(dailyBookSeed(state.bookId, now)),
+): CollageState {
+  const matching = activeItems(state.bookId, items).filter((item) => ids.has(item.id));
+  const matchingIds = new Set(matching.map((item) => item.id));
+  const kept = state.placements.filter((p) => p.removedAt === null && matchingIds.has(p.itemId))
+    .sort((a, b) => a.z - b.z).slice(-Math.max(1, target));
+  const keptIds = new Set(kept.map((p) => p.itemId));
+  const spread = getSpread(size);
+  const aspectY = spread.height / spread.width;
+  const placements = [...kept];
+  for (const { id } of pickWeightedItems(matching.filter((item) => !keptIds.has(item.id)), target - kept.length, now, rng)) {
+    placements.push(createPlacement(id, notebookPoint(placements, size, rng), aspectY, nextZ(placements), now, rng));
+  }
+  return { ...state, placements };
+}
+
 export function mergeCollageState(local: CollageState, remote: CollageState, localDirty = false): CollageState {
   const placements = new Map(local.placements.map((p) => [p.itemId, p]));
   for (const p of remote.placements) {

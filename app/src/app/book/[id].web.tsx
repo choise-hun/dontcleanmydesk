@@ -8,8 +8,9 @@ import { syncEngine, useSyncStatus } from '@/data/syncEngine';
 import BookSheet from '@/features/books/BookSheet.web';
 import TypingDock, { type TypingDockHandle } from '@/features/capture/TypingDock.web';
 import { fileMessage, useCapture } from '@/features/capture/useCapture.web';
-import NotebookSpread2D, { EMPTY_NOTEBOOK, type NotebookSpreadHandle } from '@/features/collage/NotebookSpread2D.web';
+import NotebookSpread2D, { EMPTY_NOTEBOOK, NoMatches, type NotebookSpreadHandle } from '@/features/collage/NotebookSpread2D.web';
 import MemoEditor from '@/features/editor/MemoEditor.web';
+import MemoFilterBar, { FilterToggle, useMemoFilter } from '@/features/filter/MemoFilterBar.web';
 import IconButton from '@/ui/IconButton.web';
 import useUndoNotice, { handoffBookRemoval } from '@/ui/useUndoNotice.web';
 // @ts-expect-error Expo web CSS module
@@ -81,6 +82,9 @@ function OpenBook({ book, userId }: { book: Book; userId?: string }) {
   const active = useMemo(() => items.filter(item => item.bookId === book.id), [book.id, items]);
   const stored = collageStates.find(state => state.bookId === book.id) ?? null;
   const deskCount = items.filter(item => item.bookId === defaultBookId).length;
+  const memoFilter = useMemoFilter(active, attachments);
+  const filter = memoFilter.count > 0 && active.length > 0 ? { key: memoFilter.key, ids: memoFilter.matchedIds } : null;
+  const [filterOpen, setFilterOpen] = useState(false);
   const [list, setList] = useState(false);
   const [openedAt] = useState(Date.now);
   const [menu, setMenu] = useState(false);
@@ -118,6 +122,10 @@ function OpenBook({ book, userId }: { book: Book; userId?: string }) {
   function closeMenu() {
     setMenu(false);
     menuButton.current?.focus();
+  }
+  function clearFilter() {
+    memoFilter.clear();
+    document.getElementById(filterOpen ? 'nbSearch' : 'nbFilterBtn')?.focus();
   }
   function openEditor(id: string, trigger: HTMLButtonElement) {
     setEditor({ id, session: ++editorSeq.current, trigger });
@@ -186,6 +194,7 @@ function OpenBook({ book, userId }: { book: Book; userId?: string }) {
           const { item, attachment } = await notes.addFileItem(file, book.id);
           if (request !== operation.current || !currentUser()) return;
           spread.current?.place(item, point);
+          memoFilter.clear();
           capture.enqueueMedia(item.id, [file], [attachment]);
           saved++;
         } catch (cause) {
@@ -211,6 +220,9 @@ function OpenBook({ book, userId }: { book: Book; userId?: string }) {
     <header className={styles.header}>
       <IconButton icon="back" label="노트 목록으로" size="back" group="nbHead:center-y" onClick={() => router.dismissTo('/')} />
       <h1 data-align-group="nbHead:center-y" data-layout-ignore="G3: 긴 노트 이름 한 줄 말줄임">{book.isDefault ? '책상 위' : book.name}</h1>
+      <FilterToggle id="nbFilterBtn" barId="nbFilterBar" badgeId="nbFilterCount" group="nbHead:center-y"
+        open={filterOpen && active.length > 0} count={filter ? memoFilter.count : 0} disabled={!active.length}
+        onClick={() => setFilterOpen(!filterOpen)} />
       <IconButton id="nbToggleViewBtn" ref={toggle} icon={list ? 'grid' : 'list'} group="nbHead:center-y"
         label={list ? '콜라주로 전환' : '목록 보기로 전환'} onClick={() => { setList(!list); setMenu(false); }} />
       <IconButton id="nbMoreBtn" ref={menuButton} icon="more" label="더 보기" group="nbHead:center-y" ariaHasPopup="menu"
@@ -235,12 +247,16 @@ function OpenBook({ book, userId }: { book: Book; userId?: string }) {
         </>}
       </div>}
     </header>
+    {filterOpen && active.length > 0 && <div className={styles.filterBar}>
+      <MemoFilterBar idPrefix="nb" state={memoFilter} focusOnMount />
+    </div>}
     <div className={styles.stage}>
       <NotebookSpread2D ref={spread} book={book} items={active} stored={stored} hidden={list} userId={userId}
-        onOpen={openEditor} onError={onCollageError} />
+        filter={filter} onClearFilter={clearFilter} onOpen={openEditor} onError={onCollageError} />
       {list && <section id="nbList" className={styles.list} aria-label="전체 순서 목록">
         {!active.length && <p className={styles.empty}>{EMPTY_NOTEBOOK}</p>}
-        <ol>{active.map(item => {
+        {filter && !memoFilter.matched.length && <NoMatches onClear={clearFilter} />}
+        {!!memoFilter.matched.length && <ol>{memoFilter.matched.map(item => {
           const label = displayTitle(item);
           const summary = item.content.split('\n').map(line => line.trim())
             .filter(line => line && !line.startsWith('![[') && line !== label).join(' ');
@@ -264,7 +280,7 @@ function OpenBook({ book, userId }: { book: Book; userId?: string }) {
               </span>
             </button>
           </li>;
-        })}</ol>
+        })}</ol>}
       </section>}
       <div className={styles.fab}><IconButton icon="plus" id="nbQuickAddBtn" ref={addButton} label="이 노트에 메모 추가"
         ariaHasPopup="dialog" ariaControls="nbComposeDialog" onClick={() => setCompose(true)} /></div>
@@ -277,6 +293,7 @@ function OpenBook({ book, userId }: { book: Book; userId?: string }) {
       requestAnimationFrame(() => addButton.current?.focus());
     }} onSaved={item => {
       spread.current?.place(item);
+      memoFilter.clear();
       offerUndo('메모를 저장했어요', async () => { if (currentUser()) await notes.deleteItem(item.id); });
     }} />}
     {sheet && <BookSheet open book={book} books={books} showDelete={false} onClose={() => {
