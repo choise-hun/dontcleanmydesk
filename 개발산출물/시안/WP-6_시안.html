@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="명세" content="WP-6_구현명세.md">
+<title>dontcleanmydesk · WP-6 시안</title>
+<style>
+  :root { --bg:#ECEEF0; --paper:#F1F4F7; --cream:#EDF0F3; --surface2:#DCE0E5; --line:#C7CCD3; --ink:#1D1D1F; --muted:#61656C;
+    --fill1:#E64D01; --on-fill:#F1F4F7; --select-bg:rgba(29,29,31,.08); --select-line:rgba(97,101,108,.5); --scrim:rgba(22,24,27,.42);
+    --lift:0 6px 16px rgba(29,29,31,.12); --r-block:3px; --r-pill:9999px; --r-cover:5px 9px 9px 5px; }
+  .phone.dark { --bg:#141619; --paper:#1C1F24; --cream:#22262C; --surface2:#2A2F37; --line:#343A44; --ink:#ECEEF0; --muted:#9AA0A8;
+    --select-bg:rgba(236,238,240,.10); --select-line:rgba(154,160,168,.5); --scrim:rgba(0,0,0,.65); }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:Pretendard,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif; line-height:1.5; }
+  header.page, main { max-width:1180px; margin:0 auto; padding:0 16px 48px; }
+  header.page { padding-top:20px; padding-bottom:0; }
+  h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:17px; margin:0 0 4px; } h3 { font-size:15px; margin:0 0 8px; }
+  .how, .flow { background:var(--paper); border-radius:12px; padding:12px 16px; margin:10px 0 0; font-size:14px; }
+  section.element { margin-top:32px; }
+  .status { display:inline-block; font-size:12px; padding:2px 10px; border-radius:var(--r-pill); background:var(--surface2); margin-left:6px; font-weight:400; }
+  .pick { margin:8px 0 0; font-size:14px; } .pick select { font:inherit; padding:4px 8px; border-radius:8px; border:1px solid var(--line); background:var(--paper); }
+  .cands { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:16px; margin-top:12px; }
+  .cand { background:var(--paper); border-radius:12px; padding:14px; border:3px solid transparent; }
+  .cand.recommended { border-color:var(--fill1); } .cand.chosen { border-color:var(--ink); }
+  .badge { display:inline-block; font-size:12px; font-weight:700; padding:1px 9px; border-radius:var(--r-pill); background:var(--fill1); color:#fff; margin-left:6px; }
+  .badge.adopted { background:var(--ink); color:var(--paper); }
+  .cand p, .cand li { font-size:13.5px; margin:6px 0; } .cand ul { padding-left:18px; margin:4px 0; }
+  .lbl { font-weight:700; font-size:12.5px; color:var(--muted); margin-top:10px; display:block; }
+  .src { font-size:12px; color:var(--muted); }
+  #except, #fullflow, #spec { margin-top:32px; }
+  table { border-collapse:collapse; width:100%; font-size:13px; background:var(--paper); }
+  th, td { text-align:left; vertical-align:top; padding:8px 10px; border-bottom:1px solid var(--surface2); } th { background:var(--surface2); }
+  .wide { overflow-x:auto; }
+  .tabs button { font:inherit; font-size:13px; border:0; border-radius:var(--r-pill); padding:5px 12px; background:var(--surface2); color:var(--ink); cursor:pointer; margin:2px; }
+  .tabs button[aria-pressed=true] { background:var(--ink); color:var(--paper); }
+  .exrow { display:flex; flex-wrap:wrap; gap:16px; margin-top:10px; } .exrow figure { margin:0; } .exrow figcaption { font-size:13px; text-align:center; }
+
+  /* ---- 화면 틀 (실제 크기의 약 80%) ---- */
+  .phone { width:290px; height:500px; margin:0 auto 10px; background:var(--bg); color:var(--ink); border-radius:26px; border:5px solid #1D1D1F; position:relative; overflow:hidden; font-size:12px; line-height:1.4; }
+  .phone button, .phone input { font:inherit; color:inherit; }
+  .phone button { background:none; border:0; padding:0; cursor:pointer; }
+  .fill { position:absolute; inset:0; display:flex; flex-direction:column; }
+  .scrim { position:absolute; inset:0; background:var(--scrim); }
+  .modal { position:absolute; left:10px; right:10px; top:22px; bottom:22px; background:var(--paper); border:1px solid var(--line); border-radius:var(--r-block); box-shadow:var(--lift); display:flex; flex-direction:column; overflow:hidden; }
+  .head { flex:none; display:flex; align-items:center; gap:2px; min-height:40px; padding:0 4px 0 10px; border-bottom:1px solid var(--line); }
+  .head b { flex:1; font:700 11px ui-monospace,Menlo,monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .phone .ib { position:relative; flex:none; width:34px; height:34px; display:grid; place-items:center; border-radius:var(--r-block); }
+  .phone .ib[aria-expanded=true] { background:var(--surface2); }
+  .ib svg, .searchrow svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
+  .count { position:absolute; top:1px; right:0; min-width:14px; padding:0 3px; border-radius:var(--r-pill); background:var(--ink); color:var(--paper); font-size:9px; text-align:center; pointer-events:none; }
+  .bar { flex:none; border-bottom:1px solid var(--line); padding:4px 8px 6px; background:var(--paper); }
+  .searchrow { display:flex; align-items:center; gap:6px; }
+  .searchbox { flex:1; min-width:0; display:flex; align-items:center; gap:6px; border:1px solid var(--line); border-radius:var(--r-block); padding:0 2px 0 8px; height:34px; }
+  .searchbox input { flex:1; min-width:0; border:0; outline:0; background:transparent; }
+  .found { font-size:10px; color:var(--muted); white-space:nowrap; }
+  .rail { position:relative; margin-top:5px; }
+  .chips { display:flex; gap:5px; overflow-x:auto; scrollbar-width:none; } .chips::-webkit-scrollbar { display:none; }
+  .chips.wrap { flex-wrap:wrap; }
+  .phone .chip { flex:none; height:32px; min-width:36px; padding:0 11px; border:1px solid var(--line); border-radius:var(--r-pill); white-space:nowrap; max-width:150px; overflow:hidden; text-overflow:ellipsis; }
+  .phone .chip[aria-pressed=true] { background:var(--select-bg); border-color:var(--select-line); font-weight:700; }
+  .phone .arrow { position:absolute; top:3px; width:26px; height:26px; border-radius:50%; border:1px solid var(--line); background:color-mix(in srgb,var(--paper) 78%,transparent); backdrop-filter:blur(8px); display:grid; place-items:center; }
+  .arrow.l { left:0; } .arrow.r { right:0; } .phone .arrow[hidden] { display:none; }
+  .phone .textbtn { flex:none; height:34px; padding:0 8px; font-weight:700; border-radius:var(--r-block); white-space:nowrap; }
+  .phone .textbtn[aria-expanded=true] { background:var(--surface2); }
+  .panel { margin-top:6px; } .panel small { display:block; color:var(--muted); font-size:10px; margin:5px 0 3px; }
+  .body { flex:1; min-height:0; overflow-y:auto; padding:0 10px; scrollbar-width:none; }
+  .li { display:flex; gap:6px; align-items:center; min-height:36px; border-top:1px solid var(--line); }
+  .li:first-child { border-top:0; }
+  .li span:first-child { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .li span + span { font:10px ui-monospace,Menlo,monospace; color:var(--muted); }
+  .none { text-align:center; color:var(--muted); padding:34px 8px; } .phone .none button { display:block; margin:6px auto; font-weight:700; color:var(--ink); height:34px; }
+  .stage { flex:1; min-height:0; padding:8px; position:relative; display:flex; }
+  .spread { flex:1; min-width:0; display:flex; flex-direction:column; background:var(--paper); border:1px solid var(--line); border-radius:var(--r-cover); overflow:hidden; }
+  .phead { flex:none; display:flex; align-items:center; min-height:36px; padding:0 8px 0 14px; border-bottom:1px solid var(--line); font:700 10px ui-monospace,Menlo,monospace; color:var(--muted); }
+  .phead span { flex:1; } .phone .phead button { font-weight:700; min-height:32px; padding:0 5px; color:var(--ink); }
+  .canvas { flex:1; display:grid; grid-template-columns:1fr 1fr; gap:10px; align-content:start; padding:12px 12px 12px 16px; overflow:hidden; }
+  .scrap { background:var(--cream); border:1px solid var(--line); padding:7px 8px; min-height:66px; box-shadow:0 2px 6px rgba(29,29,31,.06); overflow:hidden; }
+  .scrap:nth-child(even) { margin-top:14px; } .scrap small { display:block; font:9px ui-monospace,Menlo,monospace; color:var(--muted); margin-top:5px; }
+  .phone .fab { position:absolute; right:18px; bottom:18px; width:40px; height:40px; border-radius:50%; border:1px solid var(--line); background:var(--paper); box-shadow:var(--lift); display:grid; place-items:center; font-size:20px; }
+  .menu { position:absolute; right:6px; top:40px; width:170px; background:var(--paper); border:1px solid var(--line); border-radius:var(--r-block); box-shadow:var(--lift); z-index:3; }
+  .phone .menu button { display:block; width:100%; text-align:left; padding:0 12px; height:36px; }
+</style>
+</head>
+<body>
+<header class="page">
+  <h1>dontcleanmydesk · WP-6 시안 — 검색·필터를 어디에 둘까 (Q-42)</h1>
+  <div class="how"><b>보는 법.</b> 정할 것은 2개(전체 메모, 노트 화면)이고 각각 후보 3개입니다. 화면 안의 검색칸·칩·버튼은 실제로 눌리고 샘플 메모가 걸러집니다. 주황 테두리가 <b>추천</b>입니다. 두 요소를 따로 골라 주세요(예: "전체 A, 노트 A").</div>
+</header>
+<main>
+
+<section class="element" id="el-all" data-chosen="B">
+  <h2>정할 것 1. 전체 메모에서 검색·필터를 어떻게 보여 줄까 <span class="status">확인</span></h2>
+  <div class="flow"><b>정해진 것.</b> 홈 <code>전체 보기</code>를 누르면 모달이 열립니다. 검색은 제목·본문·링크·태그, 필터는 유형(글·이미지·동영상·오디오·링크)과 태그입니다. 여러 개를 고를 수 있고 누르는 즉시 적용됩니다.</div>
+  <div class="pick">다시 보기: <select data-for="el-all"><option value="A">후보 A — 검색칸 + 칩 한 줄</option><option value="B">후보 B — 돋보기로 펼침</option><option value="C">후보 C — 검색칸 + 필터 버튼</option></select></div>
+  <div class="cands">
+    <article class="cand recommended" data-id="A">
+      <h3>후보 A — 검색칸 + 칩 한 줄 <span class="badge">추천</span></h3>
+      <div class="phone" data-v="all-A"></div>
+      <p>검색칸이 늘 보이고 그 아래 <code>전체 · 유형 · #태그</code> 칩이 한 줄로 가로 스크롤됩니다.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span><p>전체 보기 → 칩이나 검색어 → 목록이 바로 줄고 <code>N개 찾음</code> → 메모를 눌러 열기</p>
+      <span class="lbl">화면을 열어야 보이는 것</span><ul><li>머리 아래 2줄(검색, 칩). 목록만 세로 스크롤</li><li>칩이 넘치면 끝에 <code>‹ ›</code> 원형 버튼</li></ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span><p>한 번에 찾고 지금 조건이 그대로 보임 / 목록이 약 2줄 덜 보임</p>
+      <p><b>추천 이유:</b> 이 모달은 지난 메모를 찾으러 여는 곳이라 검색이 주 동작입니다.</p>
+      <p class="src">참조: iOS 메모 앱의 목록 상단 검색칸, Material 3 filter chips</p>
+    </article>
+    <article class="cand" data-id="B">
+      <h3>후보 B — 돋보기로 펼침</h3>
+      <div class="phone" data-v="all-B"></div>
+      <p>평소에는 지금과 같은 목록이고, 머리의 돋보기를 누르면 검색칸과 칩이 함께 펼쳐집니다.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span><p>전체 보기 → 돋보기 → 칩이나 검색어 → 목록이 줄어듦. 접어도 조건은 남고 돋보기에 개수 표시</p>
+      <span class="lbl">화면을 열어야 보이는 것</span><ul><li>처음에는 목록만</li><li>태그 필터도 한 번 눌러야 보임(지금보다 1번 더)</li></ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span><p>훑어볼 때 가장 넓고 조용함 / 태그 필터가 숨고 누름이 1번 늘어남</p>
+      <p class="src">참조: 모바일 서재 앱의 머리 돋보기 → 검색 펼침, Material 3 search</p>
+    </article>
+    <article class="cand" data-id="C">
+      <h3>후보 C — 검색칸 + 필터 버튼</h3>
+      <div class="phone" data-v="all-C"></div>
+      <p>검색칸은 늘 보이고, 유형·태그는 <code>필터</code> 글자 버튼을 눌러 여는 선택 영역에 모읍니다.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span><p>전체 보기 → <code>필터</code> → 유형·태그 선택(즉시 적용) → 버튼에 개수 표시 → 다시 누르면 접힘</p>
+      <span class="lbl">화면을 열어야 보이는 것</span><ul><li>머리 아래 1줄</li><li>펼치면 태그가 여러 줄로 한눈에</li></ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span><p>태그가 많아도 한눈에 고름 / 지금 무엇이 걸렸는지 접으면 숫자만 보이고, 누름이 1번 늘어남</p>
+      <p class="src">참조: 모바일 쇼핑·서재 앱의 필터 패널, NN/g 필터 배치</p>
+    </article>
+  </div>
+</section>
+
+<section class="element" id="el-nb" data-chosen="A">
+  <h2>정할 것 2. 노트 화면에서 검색·필터를 어디로 들어갈까 <span class="status">확인</span></h2>
+  <div class="flow"><b>정해진 것.</b> 필터는 보기만 바꾸고 원래 콜라주 배치는 저장하지 않고 보존합니다. 콜라주와 목록 모두에 적용됩니다. 구현은 다음 Step(<code>WP-6-2</code>)이고, 이번에는 모양만 정합니다.</div>
+  <div class="pick">다시 보기: <select data-for="el-nb"><option value="A">후보 A — 헤더 돋보기</option><option value="B">후보 B — ⋯ 메뉴 안</option><option value="C">후보 C — 내지 머리 글자 버튼</option></select></div>
+  <div class="cands">
+    <article class="cand recommended" data-id="A">
+      <h3>후보 A — 헤더 돋보기 <span class="badge">추천</span></h3>
+      <div class="phone" data-v="nb-A"></div>
+      <p>헤더에 돋보기 아이콘 하나를 더합니다. 누르면 헤더 아래에 전체 메모와 같은 막대가 펼쳐집니다.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span><p>돋보기 → 검색칸에 커서 → 조각이 걸러짐 → 다시 눌러 접어도 조건 유지, 돋보기에 개수</p>
+      <span class="lbl">화면을 열어야 보이는 것</span><ul><li>평소 헤더 오른쪽 아이콘 3개</li><li>펼치면 노트 높이가 약 2줄 줄어듦</li></ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span><p>한 번에 닿고 걸린 상태가 늘 보임 / 헤더 아이콘이 하나 늘어남</p>
+      <p><b>추천 이유:</b> 노트 안에서 좁혀 보기는 자주 쓰되, 평소에는 아이콘 하나만 남습니다.</p>
+      <p class="src">참조: iOS 메모·Google Keep의 검색 아이콘, frontend-ux.md §3-4</p>
+    </article>
+    <article class="cand" data-id="B">
+      <h3>후보 B — ⋯ 메뉴 안</h3>
+      <div class="phone" data-v="nb-B"></div>
+      <p>헤더는 지금 그대로 두고 <code>⋯</code> 메뉴 맨 위에 <code>검색·필터</code>를 넣습니다.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span><p>⋯ → 검색·필터 → 막대 펼침 → 막대의 X로 닫으면 조건 해제</p>
+      <span class="lbl">화면을 열어야 보이는 것</span><ul><li>헤더 변화 없음</li><li>막대가 열려 있는 동안에만 필터 적용</li></ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span><p>화면이 가장 덜 복잡함 / 매번 2번 눌러야 하고 기능이 잘 안 보임</p>
+      <p class="src">참조: iOS 메모 앱의 ⋯ 안 "노트에서 찾기"</p>
+    </article>
+    <article class="cand" data-id="C">
+      <h3>후보 C — 내지 머리 글자 버튼</h3>
+      <div class="phone" data-v="nb-C"></div>
+      <p>종이 윗줄 <code>↻ 다른 조각 섞기</code> 옆에 <code>검색·필터</code> 글자 버튼을 두고, 막대는 종이 안에서 펼칩니다.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span><p>검색·필터 → 종이 안에 막대 → 조각이 걸러짐 → 다시 누르면 접힘</p>
+      <span class="lbl">화면을 열어야 보이는 것</span><ul><li>콜라주의 조작이 한 줄에 모임</li><li>목록 보기에도 같은 줄이 새로 필요</li></ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span><p>거르는 대상 바로 위에 있어 관계가 분명함 / 좁은 폭에서 줄이 빽빽함</p>
+      <p class="src">참조: 사진·보드 앱의 콘텐츠 상단 도구 줄</p>
+    </article>
+  </div>
+</section>
+
+<section id="except">
+  <h2>잘 안 될 때 · 다른 상태 (추천안 기준)</h2>
+  <p class="src">로컬에 있는 내 메모만 거르므로 네트워크·서버 오류와 로그인 상태는 해당이 없습니다. 칩을 연달아 누르면 그때마다 켜고 끕니다.</p>
+  <div class="exrow">
+    <figure><div class="phone" data-v="all-A" data-state="empty"></div><figcaption>결과 0개</figcaption></figure>
+    <figure><div class="phone" data-v="all-A" data-state="notag"></div><figcaption>태그가 하나도 없음</figcaption></figure>
+    <figure><div class="phone" data-v="all-A" data-state="long"></div><figcaption>긴 태그·태그 12개</figcaption></figure>
+    <figure><div class="phone dark" data-v="nb-A" data-state="dark"></div><figcaption>다크 · 노트 필터 적용 중</figcaption></figure>
+    <figure><div class="phone" data-v="nb-A" data-state="nbempty"></div><figcaption>노트에서 결과 0개</figcaption></figure>
+  </div>
+</section>
+
+<section id="fullflow">
+  <h2>처음부터 끝까지 (확정안)</h2>
+  <ol>
+    <li>홈 <code>전체 보기</code> → 머리 돋보기 → 검색어를 치거나 칩을 누름 → 목록이 줄고 개수가 보임 → 메모를 열고 닫으면 같은 조건 유지 → 모달을 닫으면 조건 해제</li>
+    <li>노트 열기 → 헤더 돋보기 → <code>#태그</code> 선택 → 맞는 조각만 보임 → 조각을 옮겨도 원래 배치는 그대로 → <code>전체</code>를 누르면 원래 콜라주</li>
+  </ol>
+</section>
+
+<section id="spec">
+  <h2>명세</h2>
+  <div class="wide"><table>
+    <tr><th>요소</th><th>채택안</th><th>차선</th><th>탈락안</th><th>이유</th><th>값</th><th>유저 플로우</th><th>상태</th></tr>
+    <tr data-el="el-all"><td>1. 전체 메모 검색·필터</td><td>B 돋보기로 펼침 (추천은 A)</td><td>없음</td><td>A, C</td><td>사용자 결정</td><td>칩 높이 44px, 곡률 9999px, 선택 rgba(29,29,31,.08) + 테두리, 검색칸 곡률 3px, 모달 높이 min(720px, 100dvh−32px). 참조: iOS 메모 앱·Material 3</td><td>전체 보기 → 돋보기 → 검색·칩 → 메모 열기</td><td>확인</td></tr>
+    <tr data-el="el-nb"><td>2. 노트 화면 진입</td><td>A 헤더 돋보기 (추천)</td><td>없음</td><td>B, C</td><td>사용자 결정</td><td>아이콘 44×44 상자 없음, 배지 12px <code>--ink</code> 바탕, 막대 최대 폭 1220px. 참조: iOS 메모·Google Keep</td><td>돋보기 → 막대 → 해제</td><td>확인</td></tr>
+    <tr><td>문구·간격</td><td>placeholder "메모·태그 검색", "N개 찾음", "조건에 맞는 메모가 없어요." + "조건 지우기"</td><td>—</td><td>—</td><td>묻지 않음</td><td>—</td><td>—</td><td>기본값(AI)</td></tr>
+  </table></div>
+</section>
+</main>
+
+<script>
+(function () {
+  var TYPES = ['글', '이미지', '동영상', '링크'];
+  var BASE = [
+    ['제주 여행 숙소 후보', ['링크'], ['여행'], '2h'], ['장보기: 우유, 달걀', ['글'], ['생활'], '5h'],
+    ['노을 사진', ['이미지'], ['여행'], '1d'], ['읽을 책 목록', ['글'], ['책'], '2d'],
+    ['라면 끓이기 영상', ['동영상', '링크'], ['요리'], '3d'], ['회의 메모', ['글'], ['업무'], '4d'],
+    ['책상 배치 아이디어', ['이미지'], [], '6d'], ['여행 준비물', ['글'], ['여행'], '7d'],
+    ['디자인 참고 글', ['링크'], ['업무'], '9d']
+  ];
+  var ICON = {
+    search: 'M17 10a7 7 0 11-14 0 7 7 0 0114 0M15 15l6 6', close: 'M5 5l14 14M19 5L5 19', back: 'M15 5l-7 7 7 7',
+    list: 'M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11', grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z', more: 'M5 12h.5M12 12h.5M19 12h.5'
+  };
+  function svg(n) { return '<svg viewBox="0 0 24 24"><path d="' + ICON[n] + '"' + (n === 'more' ? ' style="stroke-width:3"' : '') + '/></svg>'; }
+  function esc(s) { return s.replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  document.querySelectorAll('.phone[data-v]').forEach(function (ph) {
+    var v = ph.dataset.v.split('-'), screen = v[0], kind = v[1], state = ph.dataset.state || '';
+    var memos = BASE.map(function (m) { return { t: m[0], k: m[1], g: m[2].slice(), d: m[3] }; });
+    if (state === 'notag') memos.forEach(function (m) { m.g = []; });
+    if (state === 'long') ['아주긴태그이름은이렇게말줄임표로줄여요', '운동', '영화', '음악', '사진', '일기', '아이디어', '구매'].forEach(function (g, i) { memos[i].g.push(g); });
+    var s = { q: '', types: [], tags: [], open: screen === 'all' && kind !== 'B' && kind !== 'C', list: false, menu: false, rail: 0 };
+    if (state === 'empty') s.q = '자전거';
+    if (state === 'dark') { s.open = true; s.tags = ['여행']; }
+    if (state === 'nbempty') { s.open = true; s.q = '자전거'; }
+
+    function tagList() {
+      var n = {};
+      memos.forEach(function (m) { m.g.forEach(function (g) { n[g] = (n[g] || 0) + 1; }); });
+      return Object.keys(n).sort(function (a, b) { return n[b] - n[a]; });
+    }
+    function matched() {
+      var words = s.q.toLowerCase().split(/\s+/).filter(Boolean);
+      return memos.filter(function (m) {
+        var text = (m.t + ' ' + m.g.map(function (g) { return '#' + g; }).join(' ')).toLowerCase();
+        return words.every(function (w) { return text.indexOf(w) >= 0; })
+          && (!s.types.length || m.k.some(function (k) { return s.types.indexOf(k) >= 0; }))
+          && (!s.tags.length || m.g.some(function (g) { return s.tags.indexOf(g) >= 0; }));
+      });
+    }
+    function count() { return s.types.length + s.tags.length + (s.q.trim() ? 1 : 0); }
+    function chip(label, on, act, val) {
+      return '<button class="chip" aria-pressed="' + on + '" data-act="' + act + '" data-val="' + esc(val) + '">' + esc(label) + '</button>';
+    }
+    function typeChips() { return TYPES.map(function (t) { return chip(t, s.types.indexOf(t) >= 0, 'type', t); }).join(''); }
+    function tagChips() { return tagList().map(function (t) { return chip('#' + t, s.tags.indexOf(t) >= 0, 'tag', t); }).join(''); }
+    function search(extra) {
+      return '<div class="searchrow"><div class="searchbox">' + svg('search') + '<input placeholder="메모·태그 검색" aria-label="메모 검색" value="' + esc(s.q) + '">'
+        + '<span class="found" data-found></span>'
+        + (s.q ? '<button class="ib" data-act="qclear" aria-label="검색어 지우기">' + svg('close') + '</button>' : '') + '</div>' + (extra || '') + '</div>';
+    }
+    function bar() {
+      if (screen === 'all' && kind === 'C') {
+        var n = s.types.length + s.tags.length;
+        return '<div class="bar">' + search('<button class="textbtn" data-act="panel" aria-expanded="' + s.open + '">필터' + (n ? ' ' + n : '') + '</button>')
+          + (s.open ? '<div class="panel"><small>유형</small><div class="chips wrap">' + typeChips() + '</div><small>태그</small><div class="chips wrap">' + tagChips() + '</div></div>' : '') + '</div>';
+      }
+      if (!s.open) return '';
+      var close = screen === 'nb' && kind === 'B' ? '<button class="ib" data-act="barclose" aria-label="검색·필터 닫기">' + svg('close') + '</button>' : '';
+      return '<div class="bar">' + search(close) + '<div class="rail"><div class="chips">'
+        + chip('전체', !s.types.length && !s.tags.length, 'all', '') + typeChips() + tagChips()
+        + '</div><button class="arrow l" data-act="prev" aria-label="이전 필터 보기">‹</button><button class="arrow r" data-act="next" aria-label="다음 필터 보기">›</button></div></div>';
+    }
+    function none() { return '<div class="none">조건에 맞는 메모가 없어요.<button data-act="reset">조건 지우기</button></div>'; }
+    function results() {
+      var rows = matched();
+      var found = ph.querySelector('[data-found]');
+      if (found) found.textContent = count() ? rows.length + '개 찾음' : '';
+      var box = ph.querySelector('[data-results]');
+      var list = rows.map(function (m) { return '<div class="li"><span>' + esc(m.t) + '</span><span>' + m.k.join(' ') + '</span><span>' + m.d + '</span></div>'; }).join('');
+      if (screen === 'all') box.innerHTML = rows.length ? list : none();
+      else {
+        var cards = rows.slice(0, 6).map(function (m) { return '<div class="scrap">' + esc(m.t) + '<small>' + m.g.map(function (g) { return '#' + g; }).join(' ') + '</small></div>'; }).join('');
+        if (!rows.length) box.innerHTML = none();
+        else box.innerHTML = s.list ? '<div class="body">' + list + '</div>' : '<div class="canvas">' + cards + '</div>';
+        ph.querySelector('[data-view]').textContent = count() ? Math.min(rows.length, 6) + ' / ' + rows.length + ' IN VIEW · FILTERED' : '6 / 9 IN VIEW · RANDOM';
+        ph.querySelector('[data-shuffle]').hidden = !rows.length;
+        var badge = ph.querySelector('.count');
+        if (badge) { badge.textContent = count(); badge.hidden = !count(); }
+      }
+    }
+    function draw() {
+      var head, html;
+      if (screen === 'all') {
+        head = '<div class="head"><b>전체 메모</b>'
+          + (kind === 'B' ? '<button class="ib" data-act="panel" aria-label="검색·필터" aria-expanded="' + s.open + '">' + svg('search') + '<span class="count"></span></button>' : '')
+          + '<button class="ib" aria-label="닫기">' + svg('close') + '</button></div>';
+        html = '<div class="scrim"></div><div class="modal">' + head + bar() + '<div class="body" data-results></div></div>';
+      } else {
+        head = '<div class="head" style="padding-left:2px"><button class="ib" aria-label="노트 목록으로">' + svg('back') + '</button><b>아이디어 노트</b>'
+          + (kind === 'A' ? '<button class="ib" data-act="panel" aria-label="검색·필터" aria-expanded="' + s.open + '">' + svg('search') + '<span class="count"></span></button>' : '')
+          + '<button class="ib" data-act="view" aria-label="보기 전환">' + svg(s.list ? 'grid' : 'list') + '</button>'
+          + '<button class="ib" data-act="menu" aria-label="더 보기">' + svg('more') + '</button></div>';
+        var menu = s.menu ? '<div class="menu">' + (kind === 'B' ? '<button data-act="open">검색·필터</button>' : '') + '<button>노트 정보·속지 변경</button><button>노트 삭제</button></div>' : '';
+        var phead = '<div class="phead"><span data-view></span>'
+          + (kind === 'C' ? '<button data-act="panel" aria-expanded="' + s.open + '">검색·필터</button>' : '')
+          + '<button data-shuffle>' + (kind === 'C' ? '↻ 섞기' : '↻ 다른 조각 섞기') + '</button></div>';
+        html = '<div class="fill">' + head + (kind === 'C' ? '' : bar()) + '<div class="stage"><div class="spread">' + phead + (kind === 'C' ? bar() : '')
+          + '<div data-results style="display:flex;flex-direction:column;flex:1;min-height:0"></div></div><button class="fab" aria-label="메모 추가">+</button></div></div>' + menu;
+      }
+      ph.innerHTML = html;
+      results();
+      var chips = ph.querySelector('.rail .chips');
+      if (chips) {
+        var arrows = function () {
+          ph.querySelector('.arrow.l').hidden = chips.scrollLeft < 2;
+          ph.querySelector('.arrow.r').hidden = chips.scrollLeft + chips.clientWidth > chips.scrollWidth - 2;
+        };
+        if (state === 'long' && !s.rail) s.rail = chips.querySelector('[data-val^="아주긴"]').offsetLeft - 70;
+        if (state === 'notag' && !s.rail) s.rail = chips.scrollWidth;
+        chips.scrollLeft = s.rail;
+        chips.addEventListener('scroll', function () { s.rail = chips.scrollLeft; arrows(); });
+        arrows();
+      }
+    }
+    ph.addEventListener('input', function (e) { if (e.target.tagName === 'INPUT') {
+      var had = !!s.q; s.q = e.target.value;
+      if (had !== !!s.q) { draw(); var i = ph.querySelector('input'); i.focus(); i.setSelectionRange(s.q.length, s.q.length); } else results();
+    } });
+    ph.addEventListener('click', function (e) {
+      var t = e.target.closest('[data-act]'); if (!t) return;
+      e.stopPropagation();
+      var a = t.dataset.act, val = t.dataset.val;
+      function toggle(list) { var i = list.indexOf(val); if (i < 0) list.push(val); else list.splice(i, 1); }
+      if (a === 'prev' || a === 'next') { ph.querySelector('.rail .chips').scrollLeft += a === 'next' ? 140 : -140; return; }
+      if (a === 'type') toggle(s.types);
+      if (a === 'tag') toggle(s.tags);
+      if (a === 'all') { s.types = []; s.tags = []; }
+      if (a === 'reset') { s.types = []; s.tags = []; s.q = ''; }
+      if (a === 'qclear') s.q = '';
+      if (a === 'panel') s.open = !s.open;
+      if (a === 'view') { s.list = !s.list; s.menu = false; }
+      if (a === 'menu') s.menu = !s.menu;
+      if (a === 'open') { s.open = true; s.menu = false; }
+      if (a === 'barclose') { s.open = false; s.types = []; s.tags = []; s.q = ''; }
+      draw();
+    });
+    draw();
+  });
+
+  function mark(el, id) {
+    el.querySelectorAll('.cand').forEach(function (c) {
+      c.classList.toggle('chosen', c.dataset.id === id);
+      var old = c.querySelector('.badge.adopted'); if (old) old.remove();
+      if (id && c.dataset.id === el.dataset.chosen) {
+        var sp = document.createElement('span'); sp.className = 'badge adopted'; sp.textContent = '채택';
+        c.querySelector('h3').appendChild(sp);
+      }
+    });
+    var sel = el.querySelector('select[data-for]'); if (id) sel.value = id;
+  }
+  document.querySelectorAll('section.element').forEach(function (el) {
+    var sel = el.querySelector('select[data-for]');
+    mark(el, el.dataset.chosen);
+    if (!el.dataset.chosen) { sel.insertAdjacentHTML('afterbegin', '<option value="">(아직 고르지 않음)</option>'); sel.value = ''; }
+    sel.addEventListener('change', function () { mark(el, sel.value || el.dataset.chosen); });
+  });
+})();
+</script>
+</body>
+</html>
