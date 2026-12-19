@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
+import { acceptFiles } from '@/features/capture/saveMessage';
+
 import {
-  checkFile, classifyMime, classifyText, classifyUrl, FILE_LIMIT_BYTES, LINK_HOSTS, proceduralFace, soleUrl,
+  checkFile, classifyMime, classifyText, classifyUrl, FILE_LIMIT_BYTES, LINK_HOSTS, mimeOf, proceduralFace, soleUrl,
 } from './capture';
 
 describe('WP-2-3 capture', () => {
@@ -98,5 +100,21 @@ describe('WP-2-3 capture', () => {
     }
     const elapsedMs = performance.now() - start;
     expect(elapsedMs).toBeLessThan(50);
+  });
+
+  it('MIME이 비거나 뭉뚱그려 오면 확장자로 보완하고, 모르는 파일은 그대로 거절된다', () => {
+    expect(mimeOf('', 'IMG_0001.HEIC')).toBe('image/heic');
+    expect(mimeOf(undefined, 'clip.mov')).toBe('video/quicktime');
+    expect(mimeOf('application/octet-stream', 'song.m4a')).toBe('audio/mp4');
+    expect(mimeOf('Image/JPEG', 'photo.png')).toBe('image/jpeg');
+    for (const name of ['doc.pdf', 'README', 'x.constructor']) expect(checkFile({ type: mimeOf('', name), size: 1 }).ok).toBe(false);
+  });
+
+  it('첨부는 남은 자리만큼만 받고 빠진 첫 이유를 알린다', () => {
+    const photo = (name: string, size = 1) => ({ name, type: 'image/png', size });
+    expect(acceptFiles([photo('a'), photo('b')], 2)).toEqual({ accepted: [photo('a'), photo('b')], rejected: '' });
+    expect(acceptFiles([photo('a'), photo('b')], 1)).toEqual({ accepted: [photo('a')], rejected: '첨부는 10개까지 담을 수 있어요.' });
+    const big = photo('큰 사진', FILE_LIMIT_BYTES.image + 1);
+    expect(acceptFiles([big, photo('a')], 1)).toEqual({ accepted: [photo('a')], rejected: '큰 사진: 이미지는 20MB까지 저장할 수 있어요.' });
   });
 });

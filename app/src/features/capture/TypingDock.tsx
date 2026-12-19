@@ -1,44 +1,111 @@
 import { type ComponentRef, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, Image, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { type Item, notes } from '@/data/notes';
-import { saveMessage } from '@/features/capture/saveMessage';
-import { tokens } from '@/styles/tokens';
+import { type Book, type Item, isValidLinkUrl, notes, QUICK_FILE_LIMIT } from '@/data/notes';
+import { coverIndex } from '@/features/books/cover';
+import { enqueueMedia } from '@/features/capture/mediaQueue';
+import { acceptFiles, LIMIT_MESSAGE, saveMessage } from '@/features/capture/saveMessage';
+import { discardTemp, pickAudio, pickMedia } from '@/platform/pickFiles';
+import { coverTints, tokens } from '@/styles/tokens';
+import BottomSheet from '@/ui/BottomSheet';
+import IconButton from '@/ui/IconButton';
 import PressBox from '@/ui/PressBox';
+import { useLateFocus } from '@/ui/useLateFocus';
+
+type DraftFile = Awaited<ReturnType<typeof pickMedia>>[number];
 
 interface TypingDockProps {
   disabled: boolean;
   focusOnReady: boolean;
   bottomInset: number;
+  /** 사용자 노트(책상 위 제외) */
+  books: readonly Book[];
+  defaultBookId: string;
+  selectedBookId: string;
+  onSelectBookId: (id: string) => void;
   onSaved: (item: Item) => void;
 }
 
-/** 하단 백지 연습장. 저장 위치와 첨부는 WP-7-2에서 붙인다. */
-export default function TypingDock({ disabled, focusOnReady, bottomInset, onSaved }: TypingDockProps) {
+function MenuRow({ label, onPress }: { label: string; onPress: () => void }) {
+  return <PressBox style={styles.menuRow} onPress={onPress}><Text style={styles.menuText}>{label}</Text></PressBox>;
+}
+
+/** 하단 백지 연습장. 저장 위치를 고르고 글·링크·파일을 함께 담는다. */
+export default function TypingDock({
+  disabled, focusOnReady, bottomInset, books, defaultBookId, selectedBookId, onSelectBookId, onSaved,
+}: TypingDockProps) {
   const [draft, setDraft] = useState('');
+  const [files, setFiles] = useState<readonly DraftFile[]>([]);
+  const [links, setLinks] = useState<readonly string[]>([]);
+  const [address, setAddress] = useState<string | null>(null);
+  const [menu, setMenu] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState('');
+  const [error, setError] = useState('');
   const [focused, setFocused] = useState(false);
   const savingRef = useRef(false);
+  const pickingRef = useRef(false);
   const input = useRef<ComponentRef<typeof TextInput>>(null);
+  const linkInput = useLateFocus(address !== null);
   useEffect(() => { if (focusOnReady) input.current?.focus(); }, [focusOnReady]);
+
+  function showError(message: string) {
+    setError(message);
+    // Android는 accessibilityLiveRegion이 읽어 준다.
+    if (message && Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(message);
+  }
+
+  const room = QUICK_FILE_LIMIT - files.length - links.length;
+
+  async function pick(open: () => Promise<DraftFile[]>) {
+    if (pickingRef.current) return;
+    if (room <= 0) { setMenu(false); showError(LIMIT_MESSAGE); return; }
+    pickingRef.current = true;
+    try {
+      const picked = await open();
+      const { accepted, rejected } = acceptFiles(picked, room);
+      picked.filter((file) => !accepted.includes(file)).forEach(discardTemp);
+      setFiles((current) => [...current, ...accepted]);
+      if (picked.length) showError(rejected);
+    } catch (cause) {
+      console.warn('[pick]', cause);
+      showError('파일을 불러오지 못했어요. 다시 골라 주세요.');
+    } finally {
+      pickingRef.current = false;
+      setMenu(false);
+    }
+  }
+
+  function addLink() {
+    const url = address?.trim() ?? '';
+    if (!isValidLinkUrl(url)) { showError('http:// 또는 https:// 주소를 입력해 주세요.'); return; }
+    if (room <= 0) { showError(LIMIT_MESSAGE); return; }
+    setLinks([...links, url]);
+    setAddress(null);
+    setError('');
+    input.current?.focus();
+  }
 
   async function submit() {
     if (savingRef.current || disabled) return;
-    if (!draft.trim()) { input.current?.focus(); return; }
+    const pendingUrl = address?.trim();
+    if (pendingUrl && (!isValidLinkUrl(pendingUrl) || room <= 0)) { addLink(); return; }
+    const allLinks = pendingUrl ? [...links, pendingUrl] : links;
+    if (!draft.trim() && !files.length && !allLinks.length) { input.current?.focus(); return; }
     savingRef.current = true;
     setSaving(true);
     try {
-      const { item } = await notes.addQuickItem({ content: draft, files: [] });
+      const content = [draft, ...allLinks.map((url) => `![[link:${url}]]`)].join('\n');
+      const { item, attachments } = await notes.addQuickItem({ content, files, bookId: selectedBookId });
+      void enqueueMedia(item.id, files, attachments);
       // 저장하는 동안 더 적은 글은 남긴다.
       setDraft((current) => current === draft ? '' : current);
-      setSaveError('');
+      setFiles([]);
+      setLinks([]);
+      setAddress((current) => current === address ? null : current);
+      setError('');
       onSaved(item);
-    } catch (error) {
-      const message = saveMessage(error);
-      setSaveError(message);
-      // Android는 accessibilityLiveRegion이 읽어 준다.
-      if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(message);
+    } catch (cause) {
+      showError(saveMessage(cause));
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -47,26 +114,78 @@ export default function TypingDock({ disabled, focusOnReady, bottomInset, onSave
 
   const off = disabled || saving;
   return <View style={[styles.dock, { paddingBottom: bottomInset }]}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" accessibilityRole="radiogroup"
+      accessibilityLabel="저장 위치" style={styles.bleed} contentContainerStyle={styles.chips}>
+      {[{ id: defaultBookId, name: '책상 위', coverPreset: null }, ...books].map((book) => {
+        const checked = book.id === selectedBookId;
+        return <PressBox key={book.id} testID="destChip" accessibilityRole="radio" accessibilityState={{ checked, disabled }} disabled={disabled}
+          style={[styles.chip, checked && styles.chipOn]} onPress={() => onSelectBookId(book.id)}>
+          {book.id !== defaultBookId && <View style={[styles.dot, { backgroundColor: coverTints[coverIndex(book.coverPreset)] }]} />}
+          <Text numberOfLines={1} style={[styles.chipText, checked && styles.chipTextOn]}>{book.name}</Text>
+        </PressBox>;
+      })}
+    </ScrollView>
     <View style={[styles.box, focused && styles.boxFocused]}>
       <TextInput ref={input} testID="typingInput" accessibilityLabel="빠른 메모" style={styles.input} multiline
         placeholder="아이디어를 적거나 붙여넣기" placeholderTextColor={tokens.muted} selectionColor={tokens.ink}
         editable={!disabled} value={draft} onChangeText={setDraft}
         onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} />
+      {files.length + links.length > 0 && <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+        accessibilityLabel="첨부" contentContainerStyle={styles.drafts}>
+        {files.map((file) => <View key={file.uri} testID="draftChip" style={styles.draft}>
+          {file.type.startsWith('image/') ? <Image source={{ uri: file.uri }} style={styles.thumb} />
+            : <View style={styles.thumb}><Text style={styles.thumbText}>{file.type.startsWith('video/') ? 'V' : 'M'}</Text></View>}
+          <Text numberOfLines={1} style={styles.draftName}>{file.name}</Text>
+          <IconButton icon="close" label={`${file.name} 제거`} disabled={saving} onPress={() => {
+            setFiles(files.filter((other) => other !== file));
+            discardTemp(file);
+          }} />
+        </View>)}
+        {links.map((url, index) => <View key={index} testID="draftChip" style={styles.draft}>
+          <Text numberOfLines={1} style={styles.draftName}>{url}</Text>
+          <IconButton icon="close" label="링크 제거" disabled={saving} onPress={() => setLinks(links.filter((_, other) => other !== index))} />
+        </View>)}
+      </ScrollView>}
+      {address !== null && <View style={styles.linkBar}>
+        <TextInput ref={linkInput} testID="linkInput" accessibilityLabel="링크 주소" placeholder="https://" placeholderTextColor={tokens.muted}
+          selectionColor={tokens.ink} style={styles.linkInput} autoCapitalize="none" autoCorrect={false} keyboardType="url"
+          submitBehavior="submit" value={address} editable={!saving} onChangeText={setAddress} onSubmitEditing={addLink} />
+        <PressBox disabled={saving} style={styles.linkAdd} onPress={addLink}><Text style={styles.linkAddText}>추가</Text></PressBox>
+        <IconButton icon="close" label="링크 입력 닫기" disabled={saving} onPress={() => { setAddress(null); setError(''); }} />
+      </View>}
       <View accessibilityLiveRegion="assertive">
-        {!!saveError && <Text testID="quickError" accessibilityRole="alert" style={styles.error}>{saveError}</Text>}
+        {!!error && <Text testID="quickError" accessibilityRole="alert" style={styles.error}>{error}</Text>}
       </View>
       <View style={styles.foot}>
-        <PressBox testID="typingSaveBtn" accessibilityState={{ disabled: off, busy: saving }}
+        <IconButton testID="mediaAddBtn" icon="paperclip" label="미디어 추가" disabled={off} onPress={() => setMenu(true)} />
+        {/* 이름을 직접 적지 않으면 Android에서 busy가 풀린 뒤에도 낭독 이름이 busy로 남는다. */}
+        <PressBox testID="typingSaveBtn" accessibilityLabel="저장" accessibilityState={{ disabled: off, busy: saving }}
           disabled={off} style={[styles.save, off && styles.saveOff]} onPress={() => void submit()}>
           <Text style={[styles.saveText, off && styles.saveTextOff]}>저장</Text>
         </PressBox>
       </View>
     </View>
+    {menu && <BottomSheet title="미디어 추가" onClose={() => setMenu(false)}>
+      <MenuRow label="링크 추가" onPress={() => { setAddress(address ?? ''); setMenu(false); }} />
+      <MenuRow label="사진·동영상 추가" onPress={() => void pick(() => pickMedia(room))} />
+      <MenuRow label="음성 추가" onPress={() => void pick(pickAudio)} />
+    </BottomSheet>}
   </View>;
 }
 
 const styles = StyleSheet.create({
   dock: { paddingTop: 8, paddingHorizontal: tokens.gutter, borderTopWidth: 1, borderTopColor: tokens.line },
+  // 가로 목록은 화면 끝까지 밀리고, 첫 항목만 본문 여백에 맞춘다.
+  bleed: { flexGrow: 0, marginHorizontal: -tokens.gutter },
+  chips: { gap: 8, paddingTop: 2, paddingBottom: 10, paddingHorizontal: tokens.gutter },
+  chip: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minWidth: 44, maxWidth: 180, minHeight: 44,
+    paddingHorizontal: 16, borderWidth: 1, borderColor: tokens.line, borderRadius: tokens.radiusPill,
+  },
+  chipOn: { backgroundColor: tokens.selectBg, borderColor: tokens.selectLine },
+  chipText: { flexShrink: 1, fontSize: 13, color: tokens.ink },
+  chipTextOn: { fontWeight: '700' },
+  dot: { width: 8, height: 8, borderRadius: 4 },
   box: {
     backgroundColor: tokens.paper, borderWidth: 1, borderColor: tokens.seamHairline, borderRadius: tokens.radiusBlock,
     boxShadow: tokens.shadowAmbient, paddingTop: 4, paddingHorizontal: 10, paddingBottom: 10,
@@ -76,8 +195,20 @@ const styles = StyleSheet.create({
     minHeight: 98, maxHeight: 150, paddingVertical: 10, paddingHorizontal: 4, textAlignVertical: 'top',
     fontSize: 15, lineHeight: 24, color: tokens.ink,
   },
+  drafts: { gap: 8, paddingTop: 2, paddingBottom: 10 },
+  draft: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: 210, backgroundColor: tokens.cream },
+  thumb: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  thumbText: { fontSize: 14, color: tokens.ink },
+  draftName: { flexShrink: 1, fontSize: 14, color: tokens.ink },
+  linkBar: { flexDirection: 'row', alignItems: 'center' },
+  linkInput: {
+    flex: 1, minHeight: 44, paddingHorizontal: 10, borderWidth: 1, borderColor: tokens.line, borderRadius: tokens.radiusBlock,
+    fontSize: 14, color: tokens.ink,
+  },
+  linkAdd: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  linkAddText: { fontSize: 14, fontWeight: '600', color: tokens.ink },
   error: { paddingVertical: 8, fontSize: 14, color: tokens.bad },
-  foot: { flexDirection: 'row', justifyContent: 'flex-end', borderTopWidth: 1, borderTopColor: tokens.line, paddingTop: 6 },
+  foot: { flexDirection: 'row', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: tokens.line, paddingTop: 6 },
   save: {
     minHeight: 44, justifyContent: 'center', paddingHorizontal: 26, borderRadius: tokens.radiusBlock,
     backgroundColor: tokens.fill1Solid,
@@ -85,4 +216,6 @@ const styles = StyleSheet.create({
   saveOff: { backgroundColor: tokens.surface2 },
   saveText: { fontSize: 15, fontWeight: '700', color: tokens.fill1Ink },
   saveTextOff: { color: tokens.ink },
+  menuRow: { minHeight: 48, justifyContent: 'center' },
+  menuText: { fontSize: 15, color: tokens.ink },
 });

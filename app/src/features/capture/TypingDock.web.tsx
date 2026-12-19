@@ -1,10 +1,9 @@
 import { type FormEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 
-import { checkFile } from '@/data/capture';
-import { type Book, type Item, isValidLinkUrl, notes, NotesError, QUICK_FILE_LIMIT } from '@/data/notes';
+import { type Book, type Item, isValidLinkUrl, notes, QUICK_FILE_LIMIT } from '@/data/notes';
 import { coverColor } from '@/features/books/BookSheet.web';
-import { saveMessage } from '@/features/capture/saveMessage';
-import { fileMessage, useCapture } from '@/features/capture/useCapture.web';
+import { acceptFiles, LIMIT_MESSAGE, saveMessage } from '@/features/capture/saveMessage';
+import { useCapture } from '@/features/capture/useCapture.web';
 // @ts-expect-error Expo web CSS Module import
 import rawStyles from '@/features/home/home.module.css';
 import IconButton from '@/ui/IconButton.web';
@@ -115,18 +114,7 @@ export default function TypingDock({ref, mode, books, defaultBookId, selectedBoo
   },[menu]);
   useLayoutEffect(() => { draftsRef.current = drafts; }, [drafts]);
   const addDraftFiles = useCallback((files: File[]) => {
-    const accepted: File[] = [];
-    let rejected = '';
-    for (const file of files) {
-      const check = checkFile(file);
-      if (!check.ok) {
-        rejected ||= fileMessage(file, new NotesError('invalid', check.reason));
-      } else if (draftsRef.current.length + linkCount.current + accepted.length >= QUICK_FILE_LIMIT) {
-        rejected ||= `첨부는 ${QUICK_FILE_LIMIT}개까지 담을 수 있어요.`;
-      } else {
-        accepted.push(file);
-      }
-    }
+    const { accepted, rejected } = acceptFiles(files, QUICK_FILE_LIMIT - draftsRef.current.length - linkCount.current);
     if (accepted.length) {
       const rows = accepted.map(file => ({ key: ++draftSeq.current, file }));
       draftsRef.current = [...draftsRef.current, ...rows];
@@ -147,7 +135,7 @@ export default function TypingDock({ref, mode, books, defaultBookId, selectedBoo
       return;
     }
     if (links.length + drafts.length >= QUICK_FILE_LIMIT) {
-      setSaveError(`첨부는 ${QUICK_FILE_LIMIT}개까지 담을 수 있어요.`);
+      setSaveError(LIMIT_MESSAGE);
       return;
     }
     setLinks(current => [...current,url]);

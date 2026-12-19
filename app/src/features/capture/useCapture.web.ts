@@ -2,25 +2,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { type Attachment, notes, NotesError } from '@/data/notes';
+import { fileMessage } from '@/features/capture/saveMessage';
 import { inspectMedia } from '@/platform/media.web';
 
-const TOAST_MS = 5000;
-const LIMIT_TEXT = { image: '이미지는 20MB', music: '음악은 50MB', video: '영상은 200MB' } as const;
+export { fileMessage };
 
-export function fileMessage(file: File, error: unknown): string {
-  const name = file.name || '파일';
-  if (error instanceof NotesError) {
-    if (error.message === 'file_unsupported') return `${name}: 사진·영상·음악 파일만 저장할 수 있어요.`;
-    if (error.message === 'file_empty') return `${name}: 빈 파일은 저장할 수 없어요.`;
-    if (error.message === 'file_too_large') {
-      const kind = file.type.startsWith('video/') ? 'video' : file.type.startsWith('audio/') ? 'music' : 'image';
-      return `${name}: ${LIMIT_TEXT[kind]}까지 저장할 수 있어요.`;
-    }
-    if (error.code === 'quota') return `저장 공간이 부족해 ${name}을(를) 저장하지 못했어요.`;
-    if (error.code === 'book_unavailable') return `노트를 찾지 못해 ${name}을(를) 저장하지 못했어요.`;
-  }
-  return `${name}을(를) 저장하지 못했어요. 다시 시도해 주세요.`;
-}
+const TOAST_MS = 5000;
 
 function editable(target: EventTarget | null): boolean {
   return target instanceof HTMLElement

@@ -11,7 +11,7 @@ interface UndoState {
   key: number;
   message: string;
   run: () => Promise<unknown>;
-  fresh: string;
+  fresh?: string;
   busy: boolean;
   failed: boolean;
 }
@@ -44,7 +44,7 @@ export default function useUndoNotice() {
     return () => clearTimeout(timer);
   }, [key, ticking, delay]);
 
-  const offerUndo = useCallback((message: string, run: UndoState['run'], fresh: string) => {
+  const offerUndo = useCallback((message: string, run: UndoState['run'], fresh?: string) => {
     setUndo({ key: ++seq.current, message, run, fresh, busy: false, failed: false });
   }, []);
 
