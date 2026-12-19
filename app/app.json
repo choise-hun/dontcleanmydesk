@@ -12,6 +12,10 @@
     },
     "android": {
       "package": "com.choisehun.dontcleanmydesk",
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -35,7 +39,18 @@
     },
     "plugins": [
       "expo-router",
-      "expo-sqlite"
+      "expo-sqlite",
+      "expo-video",
+      ["expo-audio", {
+        "microphonePermission": false,
+        "recordAudioAndroid": false,
+        "enableBackgroundPlayback": false
+      }],
+      ["expo-image-picker", {
+        "photosPermission": "메모와 표지에 쓸 사진·영상을 고를 때 사진 보관함을 엽니다.",
+        "cameraPermission": false,
+        "microphonePermission": false
+      }]
     ]
   }
 }

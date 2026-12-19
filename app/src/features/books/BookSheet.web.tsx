@@ -1,31 +1,23 @@
 import { type FormEvent, type JSX, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import {
-  type Book, type BookDeleteMode, type BookUndo, type PaperStyle, COVER_PRESET_IDS, LIMITS, notes, NotesError, pickCoverPreset, SOLID_COVER_IDS,
+  type Book, type BookDeleteMode, type BookUndo, type PaperStyle, COVER_PRESET_IDS, LIMITS, notes, pickCoverPreset, SOLID_COVER_IDS,
 } from '@/data/notes';
 import IconButton from '@/ui/IconButton.web';
 import { cropCover, useFileUrl } from '@/platform/media.web';
+import { type CoverKind, coverColor, IDS, KINDS, papers, writeMessage } from './cover';
 // @ts-expect-error Expo web CSS Module import
 import rawStyles from './books.module.css';
 
 const styles = rawStyles as Record<string, string>;
 
-type CoverKind = 'solid' | 'preset' | 'image';
-const KINDS: readonly { kind: CoverKind; label: string }[] = [
-  { kind: 'solid', label: '단색' }, { kind: 'preset', label: '기본' }, { kind: 'image', label: '이미지' },
-];
-const IDS = { solid: SOLID_COVER_IDS, preset: COVER_PRESET_IDS } as const;
+export { coverColor };
 
 export function coverClass(id: string | null) {
   const solid = SOLID_COVER_IDS.findIndex((preset) => preset === id);
   if (solid >= 0) return `${styles.cover} ${styles[`solid${solid + 1}`]}`;
   const index = COVER_PRESET_IDS.findIndex((preset) => preset === id);
   return `${styles.cover} ${styles[`preset${Math.max(0, index) + 1}`]}`;
-}
-
-export function coverColor(id: string | null) {
-  const index = Math.max(0, COVER_PRESET_IDS.findIndex(x => x === id), SOLID_COVER_IDS.findIndex(x => x === id));
-  return `var(--art-${index + 1})`;
 }
 
 function Art({ id }: { id: string | null }) {
@@ -58,22 +50,6 @@ export function CoverTitle({ name, count }: { name: string; count?: number }) {
     <strong data-layout-ignore="G3: 긴 표지 제목 한 줄 말줄임">{name}</strong>
     {count !== undefined && <small>{count} MEMOS</small>}
   </span>;
-}
-
-const papers = [['plain','무지'],['grid','모눈'],['ruled','줄노트']] as const;
-
-function writeMessage(error: unknown, deleting: boolean) {
-  if (error instanceof NotesError) {
-    if (error.code === 'quota') return '저장 공간이 부족해 노트를 저장하지 못했어요.';
-    if (error.code === 'book_unavailable') return '노트를 찾지 못했어요. 새로고침해 주세요.';
-    if (error.code === 'invalid') {
-      if (error.message === 'cover_invalid') return '표지 이미지를 쓸 수 없어요. 다른 사진을 골라 주세요.';
-      if (error.message === 'name_too_long') return '노트 이름은 40자까지 쓸 수 있어요.';
-      if (error.message === 'period_too_long') return '시기 설명은 80자까지 쓸 수 있어요.';
-    }
-  }
-  return deleting ? '노트를 삭제하지 못했어요. 다시 시도해 주세요.'
-    : '노트를 저장하지 못했어요. 이름과 표지를 유지했어요.';
 }
 
 export default function BookSheet({ open, book, books, onClose, showDelete = true }: {

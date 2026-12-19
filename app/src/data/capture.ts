@@ -58,6 +58,18 @@ export function classifyMime(mime: string): AttachmentKind | null {
   return null;
 }
 
+const EXTENSION_MIME = new Map(Object.entries({
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic', heif: 'image/heif',
+  mp4: 'video/mp4', m4v: 'video/x-m4v', mov: 'video/quicktime', webm: 'video/webm', '3gp': 'video/3gpp', mkv: 'video/x-matroska',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', flac: 'audio/flac',
+}));
+
+/** 앱 선택기가 MIME을 비우거나 뭉뚱그려 주면 확장자로 보완한다. */
+export function mimeOf(mime: string | null | undefined, name: string): string {
+  if (mime && classifyMime(mime)) return mime.toLowerCase();
+  return EXTENSION_MIME.get(name.slice(name.lastIndexOf('.') + 1).toLowerCase()) ?? mime ?? '';
+}
+
 export type FileCheck =
   | { ok: true; kind: AttachmentKind }
   | { ok: false; reason: 'file_unsupported' | 'file_empty' | 'file_too_large'; kind: AttachmentKind | null };
