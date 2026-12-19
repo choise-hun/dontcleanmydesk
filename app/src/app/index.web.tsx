@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 
 import {
-  type Book, displayTitle, extractLinkCards, formatMemoDate, type Item, notes, NotesError, shelfBooks, useNotes,
+  type Book, displayTitle, extractLinkCards, type Item, notes, NotesError, shelfBooks, useNotes,
 } from '@/data/notes';
 import { useSyncStatus } from '@/data/syncEngine';
 import BookSheet, { coverClass, coverColor, CoverFace } from '@/features/books/BookSheet.web';
@@ -18,19 +18,13 @@ import MemoFilterBar, { FilterToggle, useMemoFilter } from '@/features/filter/Me
 import AllMemosDialog from '@/features/home/AllMemosDialog.web';
 // @ts-expect-error Expo web CSS Module import (no global *.module.css d.ts in repo)
 import rawStyles from '@/features/home/home.module.css';
+import { relative } from '@/features/home/relativeTime';
 import IconButton from '@/ui/IconButton.web';
 import useUndoNotice, { takeBookRemoval } from '@/ui/useUndoNotice.web';
 
 const styles = rawStyles as Record<string, string>;
 // 정리는 페이지 로드당 1회다. 홈이 다시 마운트돼도 되풀이하지 않는다(WP-2C-1).
 let purgeStarted = false;
-
-function relative(time: number, now: number) {
-  const minutes = Math.floor((now-time)/60000);
-  if (minutes < 1) return '방금';
-  if (minutes < 60) return `${minutes}m`;
-  return minutes < 1440 ? `${Math.floor(minutes/60)}h` : formatMemoDate(time,now);
-}
 
 function initialize() {
   // The repository reports initialization errors through its snapshot.

@@ -1,15 +1,17 @@
 {
   "expo": {
-    "name": "어질러진 방",
-    "slug": "messy-room",
+    "name": "DON'T CLEAN MY DESK",
+    "slug": "dontcleanmydesk",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
+      "bundleIdentifier": "com.choisehun.dontcleanmydesk",
       "supportsTablet": true
     },
     "android": {
+      "package": "com.choisehun.dontcleanmydesk",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -27,7 +29,7 @@
       "themeColor": "#7a4a26",
       "backgroundColor": "#e9c99b"
     },
-    "scheme": "messyroom",
+    "scheme": "dontcleanmydesk",
     "experiments": {
       "chunking": { "mode": "granular" }
     },

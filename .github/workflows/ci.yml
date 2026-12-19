@@ -97,6 +97,8 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run export:web
+      # 네이티브 번들이 깨지면 여기서 드러난다. 동작 확인은 시뮬레이터에서 한다.
+      - run: npx expo export --platform ios --platform android --output-dir dist-native
       - uses: actions/upload-artifact@v4
         with:
           name: web-dist
