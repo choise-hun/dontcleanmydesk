@@ -225,3 +225,20 @@ for (const width of WIDTHS) {
     });
   }
 }
+
+test('D7 마지막 태그를 없앤 뒤 같은 이름을 다시 붙여도 해제된 조건은 돌아오지 않는다', async ({ page }) => {
+  await seed(page);
+  await openAll(page);
+  await toggle(page).click();
+  await chip(page, '#여행').click();
+  await expect(list(page)).toHaveCount(1);
+  await list(page).first().locator('button').click();
+  await page.getByRole('button', { name: '여행 태그 제거' }).click();
+  await page.locator('#editorSave').click();
+  await expect(chip(page, '#여행')).toHaveCount(0);
+  await expect(list(page)).toHaveCount(6);
+  await addTags(page, '바나나 메모', ['여행']);
+  await expect(chip(page, '#여행')).toHaveAttribute('aria-pressed', 'false');
+  await expect(list(page)).toHaveCount(6);
+  await expect(badge(page)).toHaveCount(0);
+});

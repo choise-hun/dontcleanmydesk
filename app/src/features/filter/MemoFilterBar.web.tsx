@@ -48,6 +48,11 @@ export function useMemoFilter(items: readonly Item[], attachments: readonly Atta
     };
   }, [index, draft, applied, types, tags]);
 
+  // 마지막 사용처가 사라진 조건은 같은 태그·유형이 다시 생겨도 복원하지 않는다(D7).
+  if (result.filter.tags.length !== draft.tags.length || result.filter.types.length !== draft.types.length) {
+    setDraft(result.filter);
+  }
+
   function change(next: MemoFilter) {
     clearTimeout(timer.current);
     setDraft(next);
