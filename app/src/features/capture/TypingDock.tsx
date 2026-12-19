@@ -9,6 +9,7 @@ import { discardTemp, pickAudio, pickMedia } from '@/platform/pickFiles';
 import { coverTints, tokens } from '@/styles/tokens';
 import BottomSheet from '@/ui/BottomSheet';
 import IconButton from '@/ui/IconButton';
+import MenuRow from '@/ui/MenuRow';
 import PressBox from '@/ui/PressBox';
 import { useLateFocus } from '@/ui/useLateFocus';
 
@@ -24,10 +25,6 @@ interface TypingDockProps {
   selectedBookId: string;
   onSelectBookId: (id: string) => void;
   onSaved: (item: Item) => void;
-}
-
-function MenuRow({ label, onPress }: { label: string; onPress: () => void }) {
-  return <PressBox style={styles.menuRow} onPress={onPress}><Text style={styles.menuText}>{label}</Text></PressBox>;
 }
 
 /** 하단 백지 연습장. 저장 위치를 고르고 글·링크·파일을 함께 담는다. */
@@ -216,6 +213,4 @@ const styles = StyleSheet.create({
   saveOff: { backgroundColor: tokens.surface2 },
   saveText: { fontSize: 15, fontWeight: '700', color: tokens.fill1Ink },
   saveTextOff: { color: tokens.ink },
-  menuRow: { minHeight: 48, justifyContent: 'center' },
-  menuText: { fontSize: 15, color: tokens.ink },
 });

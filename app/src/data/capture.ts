@@ -70,6 +70,16 @@ export function mimeOf(mime: string | null | undefined, name: string): string {
   return EXTENSION_MIME.get(name.slice(name.lastIndexOf('.') + 1).toLowerCase()) ?? mime ?? '';
 }
 
+const PLAYABLE_EXTENSION = new Map([
+  ...[...EXTENSION_MIME].map(([extension, mime]) => [mime, extension] as const),
+  ['audio/x-m4a', 'm4a'], ['audio/m4a', 'm4a'], ['audio/x-wav', 'wav'], ['audio/wave', 'wav'], ['audio/vnd.wave', 'wav'],
+]);
+
+/** iOS는 확장자로 영상·음성 형식을 정한다. 모르는 종류는 기기가 내용을 살펴 여는 mp4·mp3로 둔다. */
+export function playableExtension(mime: string): string {
+  return PLAYABLE_EXTENSION.get(mime.toLowerCase()) ?? (classifyMime(mime) === 'video' ? 'mp4' : 'mp3');
+}
+
 export type FileCheck =
   | { ok: true; kind: AttachmentKind }
   | { ok: false; reason: 'file_unsupported' | 'file_empty' | 'file_too_large'; kind: AttachmentKind | null };

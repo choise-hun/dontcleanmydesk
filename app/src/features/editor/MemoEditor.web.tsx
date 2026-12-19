@@ -8,168 +8,46 @@ import { checkFile } from '@/data/capture';
 import { fileMessage } from '@/features/capture/useCapture.web';
 import { encodeUserThumbnail, useFileUrl } from '@/platform/media.web';
 import IconButton from '@/ui/IconButton.web';
+
+import {
+  applyMarkdown, buildUpdate, contentOffset, type EditorBase, type EditorDraft, errorMessage, formatDuration, type FormatKind,
+  formatFullDate, insertTokens, isExplicitDraftDirty, isSafeHttpUrl, joinContentTokens, LIMIT_NOTICE, LINK_HINT, LINK_PREFIX,
+  linkDomain, moveToken, parseInline, parseSegment, type RemovedBlock, removeToken, RESTORE_LIMIT_NOTICE, restoreToken,
+  sameTagList, splitContentTokens, toLinkHref,
+} from './editorText';
 // @ts-expect-error Expo web CSS Module import (no global *.module.css d.ts in repo)
 import rawStyles from './editor.module.css';
 
 const styles = rawStyles as Record<string, string>;
 const AUTO_SAVE_MS = 500;
-const DAYS = ['일', '월', '화', '수', '목', '금', '토'] as const;
-const LIMIT_NOTICE = '첨부는 10개까지예요.';
-const LINK_PREFIX = 'link:';
-const LINK_HINT = 'http 또는 https 주소를 넣어 주세요';
 
-type FormatKind = 'bold' | 'italic' | 'ul' | 'ol';
-
-interface EditorDraft {
-  title: string;
-  content: string;
-  tags: string[];
-  bookId: string;
-}
-
-interface EditorBase {
-  title: string | null;
-  content: string;
-  tags: string[];
-  bookId: string;
-}
-
-function formatFullDate(ts: number): string {
-  const date = new Date(ts);
-  return `${date.getFullYear()}년 ${date.getMonth() + 1}월 ${date.getDate()}일 ${DAYS[date.getDay()]}요일`;
-}
-
-function isSafeHttpUrl(url: string | null): url is string {
-  if (!url) return false;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-  } catch {
-    return false;
-  }
-}
-
-function splitContentTokens(content: string): { texts: string[]; tokens: string[] } {
-  const texts: string[] = [];
-  const tokens: string[] = [];
-  // 링크 카드(`link:<url>`)는 `]]` 까지 읽어 저장소 extractBlocks 와 같은 경계로 나눈다.
-  const regex = /!\[\[(link:.*?|[^\]]*)\]\]/g;
-  let last = 0;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(content)) !== null) {
-    texts.push(content.slice(last, match.index));
-    tokens.push(match[1]);
-    last = match.index + match[0].length;
-  }
-  texts.push(content.slice(last));
-  return { texts, tokens };
-}
-
-function joinContentTokens(texts: readonly string[], tokens: readonly string[]): string {
-  let out = texts[0] ?? '';
-  for (let i = 0; i < tokens.length; i++) {
-    out += `![[${tokens[i]}]]${texts[i + 1] ?? ''}`;
-  }
-  return out;
-}
-
-function applyMarkdown(value: string, start: number, end: number, kind: FormatKind): { next: string; selStart: number; selEnd: number } {
-  if (kind === 'bold' || kind === 'italic') {
-    const mark = kind === 'bold' ? '**' : '*';
-    const selected = value.slice(start, end);
-    const next = `${value.slice(0, start)}${mark}${selected}${mark}${value.slice(end)}`;
-    return { next, selStart: start + mark.length, selEnd: end + mark.length };
-  }
-  const lineStart = value.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
-  const lineEndIndex = value.indexOf('\n', end);
-  const lineEnd = lineEndIndex === -1 ? value.length : lineEndIndex;
-  const block = value.slice(lineStart, lineEnd);
-  const lines = block.split('\n');
-  const prefixed = lines.map((line, idx) => `${kind === 'ul' ? '- ' : `${idx + 1}. `}${line}`).join('\n');
-  const next = `${value.slice(0, lineStart)}${prefixed}${value.slice(lineEnd)}`;
-  return { next, selStart: lineStart, selEnd: lineStart + prefixed.length };
-}
-
-function renderInlineMarkdown(line: string, keyPrefix: string): ReactNode[] {
-  const nodes: ReactNode[] = [];
-  const regex = /(\*\*[^*]+\*\*|\*[^*]+\*)/g;
-  let last = 0;
-  let index = 0;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(line)) !== null) {
-    if (match.index > last) nodes.push(line.slice(last, match.index));
-    const token = match[0];
-    if (token.startsWith('**')) nodes.push(<strong key={`${keyPrefix}-b-${index}`}>{token.slice(2, -2)}</strong>);
-    else nodes.push(<em key={`${keyPrefix}-i-${index}`}>{token.slice(1, -1)}</em>);
-    last = match.index + token.length;
-    index++;
-  }
-  if (last < line.length) nodes.push(line.slice(last));
-  return nodes;
+function renderInlineMarkdown(line: string): ReactNode[] {
+  return parseInline(line).map(({ text, mark }, index) => mark === 'bold' ? <strong key={index}>{text}</strong>
+    : mark === 'italic' ? <em key={index}>{text}</em> : text);
 }
 
 function MarkdownPreview({ texts, renderBlock }: { texts: readonly string[]; renderBlock(index: number): ReactNode }) {
   const blocks: ReactNode[] = [];
-  const lastIndex = texts.length - 1;
-  texts.forEach((segment, s) => {
-    // 글 조각과 블록 사이의 줄바꿈은 블록 경계이므로 빈 줄로 그리지 않는다(D-V5).
-    let seg = segment.replace(/\r\n?/g, '\n');
-    if (s > 0 && seg.startsWith('\n')) seg = seg.slice(1);
-    if (s < lastIndex && seg.endsWith('\n')) seg = seg.slice(0, -1);
-    if (seg !== '' || texts.length === 1) {
-      const lines = seg.split('\n');
-      let i = 0;
-      while (i < lines.length) {
-        const key = `${s}-${i}`;
-        if (/^- /.test(lines[i])) {
-          const items: ReactNode[] = [];
-          while (i < lines.length && /^- /.test(lines[i])) {
-            items.push(<li key={`ul-${s}-${i}`}>{renderInlineMarkdown(lines[i].slice(2), `ul-${s}-${i}`)}</li>);
-            i++;
-          }
-          blocks.push(<ul key={`ulg-${s}-${i}`}>{items}</ul>);
-        } else if (/^\d+\. /.test(lines[i])) {
-          const items: ReactNode[] = [];
-          while (i < lines.length && /^\d+\. /.test(lines[i])) {
-            items.push(<li key={`ol-${s}-${i}`}>{renderInlineMarkdown(lines[i].replace(/^\d+\. /, ''), `ol-${s}-${i}`)}</li>);
-            i++;
-          }
-          blocks.push(<ol key={`olg-${s}-${i}`}>{items}</ol>);
-        } else {
-          blocks.push(<p key={`p-${key}`}>{lines[i] ? renderInlineMarkdown(lines[i], `p-${key}`) : '\u00A0'}</p>);
-          i++;
-        }
-      }
-    }
-    const block = s < lastIndex ? renderBlock(s) : null;
+  texts.forEach((_, s) => {
+    parseSegment(texts, s).forEach(({ kind: Tag, lines }, i) => {
+      blocks.push(Tag === 'p' ? <p key={`${s}-${i}`}>{lines[0] ? renderInlineMarkdown(lines[0]) : '\u00A0'}</p>
+        : <Tag key={`${s}-${i}`}>{lines.map((line, n) => <li key={n}>{renderInlineMarkdown(line)}</li>)}</Tag>);
+    });
+    const block = s < texts.length - 1 ? renderBlock(s) : null;
     if (block) blocks.push(<div key={`blk-${s}`}>{block}</div>);
   });
   return <div className={styles.preview} aria-label="미리보기">{blocks}</div>;
 }
 
-function formatDuration(ms: number | null): string {
-  if (ms == null || ms < 0) return '';
-  const total = Math.round(ms / 1000);
-  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
-}
-
 function LinkCard({ token, url, title, actions }: { token: string; url: string; title: string | null; actions: ReactNode }) {
   const safe = isValidLinkUrl(url);
-  let domain = url;
-  if (safe) {
-    try {
-      domain = new URL(url).hostname.replace(/^www\./, '');
-    } catch {
-      domain = url;
-    }
-  }
   return (
     <div className={styles.mediaBlock} data-token-id={token}>
       {actions}
       {safe ? (
         <a className={styles.linkCard} data-block-kind="link" href={url} target="_blank" rel="noopener noreferrer">
           {title && <span className={styles.linkCardTitle}>{title}</span>}
-          <span className={styles.linkCardDomain}>{domain}</span>
+          <span className={styles.linkCardDomain}>{linkDomain(url)}</span>
           <span className={styles.linkCardUrl}>{url}</span>
         </a>
       ) : (
@@ -336,50 +214,11 @@ function BlockActions({ open, first, last, busy, onToggle, onOpen, onClose, onMo
   );
 }
 
-function errorMessage(error: unknown): { message: string; conflict?: boolean; missing?: boolean; bookMissing?: boolean } {
-  if (error instanceof NotesError) {
-    if (error.code === 'empty') return { message: '본문을 입력해 주세요.' };
-    if (error.code === 'quota') return { message: '저장 공간이 부족해 저장하지 못했어요.' };
-    if (error.code === 'book_unavailable') {
-      return { message: '선택한 노트를 찾을 수 없어요. 다른 노트를 고르거나 다시 열어 주세요.', bookMissing: true };
-    }
-    if (error.code === 'invalid') {
-      if (error.message === 'editor_conflict') {
-        return { message: '다른 곳에서 이 메모가 수정되었어요. 다시 열어 최신 내용을 확인해 주세요.', conflict: true };
-      }
-      if (error.message === 'item_unavailable') return { message: '이 메모를 찾을 수 없어요.', missing: true };
-      if (error.message === 'title_too_long') return { message: `제목은 ${LIMITS.itemTitle}자까지 쓸 수 있어요.` };
-      if (error.message === 'tag_too_long') return { message: `태그는 ${LIMITS.tagLength}자까지 쓸 수 있어요.` };
-      if (error.message === 'too_many_tags') return { message: `태그는 최대 ${LIMITS.tagCount}개까지 붙일 수 있어요.` };
-      if (error.message === 'attachment_token_invalid') return { message: '첨부 참조를 변경할 수 없어요.' };
-      if (error.message === 'too_many_attachments') return { message: LIMIT_NOTICE };
-      if (error.message === 'link_invalid') return { message: LINK_HINT };
-    }
-  }
-  return { message: '저장하지 못했어요. 다시 시도하거나 편집을 폐기할 수 있어요.' };
-}
-
 const MEMO_EDITOR_HISTORY_GUARD = '__memoEditorDirtyGuard';
 
 function readHistoryStateObject(): Record<string, unknown> | null {
   const state = window.history.state;
   return state && typeof state === 'object' ? state as Record<string, unknown> : null;
-}
-
-function sameTagList(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((v, i) => v === b[i]);
-}
-
-function isExplicitDraftDirty(
-  current: EditorDraft,
-  base: EditorBase,
-  pendingInput: string,
-): boolean {
-  return (current.title.trim() || null) !== base.title
-    || current.content !== base.content
-    || current.bookId !== base.bookId
-    || !sameTagList(current.tags, base.tags)
-    || Boolean(pendingInput);
 }
 
 export default function MemoEditor({
@@ -428,7 +267,7 @@ export default function MemoEditor({
   const [attaching, setAttaching] = useState(false);
   const [notice, setNotice] = useState('');
   // 뺀 블록의 자리표시. ordinal은 뺀 블록의 순번이며, 그 번호의 글 조각 바로 뒤에 보인다(에디터를 닫을 때까지 유지).
-  const [removed, setRemoved] = useState<{ token: string; ordinal: number; offset: number; trimmed: boolean }[]>([]);
+  const [removed, setRemoved] = useState<RemovedBlock[]>([]);
   const [blockMenu, setBlockMenu] = useState<number | null>(null);
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkValue, setLinkValue] = useState('');
@@ -623,30 +462,12 @@ export default function MemoEditor({
         }
       }
 
-      const base: EditorPatch = {};
-      const patch: EditorPatch = {};
-      const trimmedTitle = current.title.trim() || null;
-      const normalizedContent = current.content.replace(/\r\n?/g, '\n');
-      if (trimmedTitle !== baseRef.current.title) {
-        base.title = baseRef.current.title;
-        patch.title = current.title;
-      }
-      if (normalizedContent !== baseRef.current.content) {
-        base.content = baseRef.current.content;
-        patch.content = current.content;
-      }
-      if (!sameTagList(current.tags, baseRef.current.tags)) {
-        base.tags = baseRef.current.tags;
-        patch.tags = current.tags;
-      }
-      if (current.bookId !== baseRef.current.bookId) {
-        base.bookId = baseRef.current.bookId;
-        patch.bookId = current.bookId;
-      }
-      if (Object.keys(patch).length === 0) {
+      const update = buildUpdate(current, baseRef.current);
+      if (!update) {
         savedRevisionRef.current = targetRev;
         return true;
       }
+      const { base, patch } = update;
 
       setStatusText('저장 중…');
       try {
@@ -805,13 +626,9 @@ export default function MemoEditor({
 
   /** 마지막으로 포커스가 있던 본문 조각의 커서 위치(전체 본문 기준). 포커스가 없었으면 본문 끝(D-M2). */
   function currentInsertOffset(): number {
-    const parts = splitContentTokens(draftRef.current.content);
     const area = activeBodyRef.current?.isConnected ? activeBodyRef.current : null;
-    const seg = Math.min(activeSegmentRef.current, parts.texts.length - 1);
-    let offset = 0;
-    for (let i = 0; i < seg; i++) offset += parts.texts[i].length + parts.tokens[i].length + 5;
     return focusedOnceRef.current && area
-      ? offset + Math.min(area.selectionStart ?? parts.texts[seg].length, parts.texts[seg].length)
+      ? contentOffset(splitContentTokens(draftRef.current.content), activeSegmentRef.current, area.selectionStart ?? Infinity)
       : draftRef.current.content.length;
   }
 
@@ -839,14 +656,8 @@ export default function MemoEditor({
 
   // D-L2: 마지막 커서 위치에 링크 카드 토큰을 넣고 기존 자동 저장 흐름으로 저장한다.
   function submitLink(): boolean {
-    const raw = linkValue.trim();
-    let href = '';
-    try {
-      href = new URL(raw).href.replace(/\[/g, '%5B').replace(/\]/g, '%5D');
-    } catch {
-      href = '';
-    }
-    if (!raw || !isValidLinkUrl(href)) {
+    const href = toLinkHref(linkValue);
+    if (!href) {
       setLinkError(LINK_HINT);
       return false;
     }
@@ -854,12 +665,7 @@ export default function MemoEditor({
       setLinkError(LIMIT_NOTICE);
       return false;
     }
-    const content = draftRef.current.content;
-    const at = Math.min(Math.max(0, currentInsertOffset()), content.length);
-    const before = content.slice(0, at);
-    const after = content.slice(at);
-    const inserted = `${before}${before && !before.endsWith('\n') ? '\n' : ''}![[${LINK_PREFIX}${href}]]`
-      + `${after && !after.startsWith('\n') ? '\n' : ''}${after}`;
+    const inserted = insertTokens(draftRef.current.content, currentInsertOffset(), [LINK_PREFIX + href]);
     closeLinkBar(true);
     updateDraft({ ...draftRef.current, content: inserted });
     return true;
@@ -884,17 +690,13 @@ export default function MemoEditor({
         const url = URL.createObjectURL(file);
         stagedUrls.current.add(url);
         nextFiles.set(token, { file, url, kind: check.kind });
-        tokens.push(`![[${token}]]`);
+        tokens.push(token);
       }
       if (files.length > room) messages.push(`첨부는 10개까지예요 (${files.length - room}개 제외)`);
       setNotice(messages.join(' · '));
       if (tokens.length) {
         setStagedFiles(nextFiles);
-        const point = Math.min(insertAtRef.current, current.content.length);
-        const before = current.content.slice(0, point);
-        const after = current.content.slice(point);
-        const inserted = `${before}${before && !before.endsWith('\n') ? '\n' : ''}${tokens.join('\n')}`
-          + `${after && !after.startsWith('\n') ? '\n' : ''}${after}`;
+        const inserted = insertTokens(current.content, insertAtRef.current, tokens);
         updateDraft({ ...current, content: inserted });
       }
       return;
@@ -1138,49 +940,32 @@ export default function MemoEditor({
   }
 
   function removeBlock(index: number) {
-    const token = tokens[index];
-    const nextTexts = texts.slice();
-    const nextTokens = tokens.slice();
-    // 빈 줄이 두 겹이 되지 않게 앞 조각이 줄바꿈으로 끝나면 뒤 조각의 첫 줄바꿈을 하나 덜어 낸다.
-    const trimmed = texts[index].endsWith('\n') && texts[index + 1].startsWith('\n');
-    const tail = trimmed ? texts[index + 1].slice(1) : texts[index + 1];
-    nextTexts.splice(index, 2, texts[index] + tail);
-    nextTokens.splice(index, 1);
+    const { content, removed: row } = removeToken({ texts, tokens }, index);
     closeBlockMenu(false);
     setNotice('');
-    setRemoved((rows) => [...rows, { token, ordinal: index, offset: texts[index].length, trimmed }]);
-    pendingFocusRef.current = `[data-removed-token="${CSS.escape(token)}"]`;
-    updateDraft({ ...draftRef.current, content: joinContentTokens(nextTexts, nextTokens) });
+    setRemoved((rows) => [...rows, row]);
+    pendingFocusRef.current = `[data-removed-token="${CSS.escape(row.token)}"]`;
+    updateDraft({ ...draftRef.current, content });
   }
 
-  function restoreBlock(token: string, ordinal: number, offset: number, trimmed: boolean) {
+  function restoreBlock(block: RemovedBlock) {
     if (tokens.length >= QUICK_FILE_LIMIT) {
       // 그사이 빈 칸을 다른 첨부가 채웠다. 자리표시는 그대로 두고 안내만 한다(D-M6).
-      setNotice('첨부는 10개까지예요. 다른 첨부를 뺀 뒤 되돌려 주세요.');
+      setNotice(RESTORE_LIMIT_NOTICE);
       return;
     }
-    const at = Math.min(ordinal, tokens.length);
-    const nextTexts = texts.slice();
-    const nextTokens = tokens.slice();
-    nextTokens.splice(at, 0, token);
-    // 합쳐진 글을 뺀 자리에서 다시 둘로 가른다(앞뒤 글 사이 원래 위치 유지).
-    const merged = texts[at] ?? '';
-    const cut = Math.min(offset, merged.length);
-    nextTexts.splice(at, 1, merged.slice(0, cut), `${trimmed ? '\n' : ''}${merged.slice(cut)}`);
     setNotice('');
-    setRemoved((rows) => rows.filter((row) => row.token !== token));
-    pendingFocusRef.current = `[data-token-id="${CSS.escape(token)}"] [aria-label="첨부 제거"]`;
-    updateDraft({ ...draftRef.current, content: joinContentTokens(nextTexts, nextTokens) });
+    setRemoved((rows) => rows.filter((row) => row.token !== block.token));
+    pendingFocusRef.current = `[data-token-id="${CSS.escape(block.token)}"] [aria-label="첨부 제거"]`;
+    updateDraft({ ...draftRef.current, content: restoreToken({ texts, tokens }, block) });
   }
 
   function moveBlock(index: number, delta: -1 | 1) {
     const to = index + delta;
     if (to < 0 || to >= tokens.length) return;
-    const nextTokens = tokens.slice();
-    [nextTokens[index], nextTokens[to]] = [nextTokens[to], nextTokens[index]];
     closeBlockMenu(false);
     pendingFocusRef.current = `[data-token-id="${CSS.escape(tokens[index])}"] [data-block-more]`;
-    updateDraft({ ...draftRef.current, content: joinContentTokens(texts, nextTokens) });
+    updateDraft({ ...draftRef.current, content: moveToken({ texts, tokens }, index, delta) });
   }
 
   function linkTitleFor(token: string): string | null {
@@ -1356,7 +1141,7 @@ export default function MemoEditor({
                         <div key={row.token} className={styles.removedSlot}>
                           <span>첨부를 뺐어요</span>
                           <button type="button" data-removed-token={row.token} className={styles.actionBtn}
-                            onClick={() => restoreBlock(row.token, row.ordinal, row.offset, row.trimmed)}>되돌리기</button>
+                            onClick={() => restoreBlock(row)}>되돌리기</button>
                         </div>
                       ))}
                       {index < tokens.length && (

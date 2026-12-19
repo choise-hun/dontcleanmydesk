@@ -11,6 +11,7 @@ import CoverFace from '@/features/books/CoverFace';
 import TypingDock from '@/features/capture/TypingDock';
 import { saveMessage } from '@/features/capture/saveMessage';
 import { useClipboardSuggest } from '@/features/capture/useClipboardSuggest';
+import MemoEditor from '@/features/editor/MemoEditor';
 import { relative } from '@/features/home/relativeTime';
 import { coverTints, tokens } from '@/styles/tokens';
 import IconButton from '@/ui/IconButton';
@@ -33,6 +34,7 @@ export default function HomeScreen() {
   const { offerUndo, undoNotice, fresh } = useUndoNotice();
   const [now, setNow] = useState(Date.now);
   const [sheet, setSheet] = useState<{ book: Book | null } | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const [dest, setDest] = useState('');
   const [clipError, setClipError] = useState('');
   const clip = useClipboardSuggest(status === 'ready');
@@ -130,13 +132,13 @@ export default function HomeScreen() {
           : items.slice(0, RECENT_LIMIT).map((item) => {
             const meta = [styles.mono, fresh === item.id && styles.metaFresh];
             const book = shelf.find((row) => row.id === item.bookId);
-            return <View key={item.id} testID="recentRow" accessible
-              style={[styles.row, fresh === item.id && styles.rowFresh]}>
+            return <PressBox key={item.id} testID="recentRow" style={[styles.row, fresh === item.id && styles.rowFresh]}
+              onPress={() => setEditing(item.id)}>
               <View style={[styles.dot, book && { borderWidth: 0, backgroundColor: coverTints[coverIndex(book.coverPreset)] }]} />
               <Text numberOfLines={1} style={styles.rowTitle}>{displayTitle(item)}</Text>
               {codesOf(item).map((code) => <Text key={code} style={meta}>{code}</Text>)}
               <Text style={meta}>{relative(item.createdAt, now)}</Text>
-            </View>;
+            </PressBox>;
           })}
         {clip.offered && <View accessibilityLiveRegion="polite" style={styles.clip}>
           <Text style={styles.clipText}>복사한 링크를 저장할까요?</Text>
@@ -150,6 +152,10 @@ export default function HomeScreen() {
     <TypingDock disabled={status !== 'ready'} focusOnReady={status === 'ready' && items.length === 0}
       bottomInset={bottomInset} books={shelf} defaultBookId={defaultBookId ?? ''} selectedBookId={selected} onSelectBookId={setDest} onSaved={saved} />
     {sheet && <BookSheet book={sheet.book} books={books} onClose={closeSheet} />}
+    {editing && <MemoEditor key={editing} itemId={editing} books={books} items={items} attachments={attachments}
+      onSaved={() => offerUndo('메모를 저장했어요')}
+      onDeleted={(id, revision) => offerUndo('메모를 삭제했어요', () => notes.restoreItem(id, revision))}
+      onClose={() => { setEditing(null); setNow(Date.now()); }} />}
   </KeyboardAvoidingView>;
 }
 
