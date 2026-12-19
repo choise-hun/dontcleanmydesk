@@ -1,4 +1,4 @@
-import { DefaultTheme, Stack, ThemeProvider, usePathname } from 'expo-router';
+import { DefaultTheme, Redirect, Stack, ThemeProvider, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, View } from 'react-native';
@@ -6,23 +6,25 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { setupPwa } from '@/pwa';
 import { store } from '@/store/store';
+import { tokens } from '@/styles/tokens';
 import { startAutoSync } from '@/sync/sync';
 
 const LEGACY_ROUTES = new Set(['legacy', 'desk', 'list', 'legacy-settings']);
 const WEB_SETTINGS_ROUTES = new Set(['index', 'settings', 'login', 'capture']);
 const WEB_SETTINGS_THEME = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: 'var(--bg)' } };
+const NATIVE_THEME = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: tokens.bg } };
 
+// 구 화면은 웹에만 남긴다(Q-50). 앱은 주소로 들어와도 홈으로 보낸다.
 function isLegacyRoute(name: string) {
-  return LEGACY_ROUTES.has(name) || (Platform.OS !== 'web' && (name === 'index' || name === 'settings'));
+  return Platform.OS === 'web' && LEGACY_ROUTES.has(name);
 }
 
 export default function RootLayout() {
   const pathname = usePathname();
   const routeName = pathname === '/' ? 'index' : pathname.slice(1);
   const isLegacy = isLegacyRoute(routeName);
-  const theme = Platform.OS === 'web' && (WEB_SETTINGS_ROUTES.has(routeName) || routeName.startsWith('book/'))
-    ? WEB_SETTINGS_THEME
-    : DefaultTheme;
+  const theme = Platform.OS !== 'web' ? NATIVE_THEME
+    : WEB_SETTINGS_ROUTES.has(routeName) || routeName.startsWith('book/') ? WEB_SETTINGS_THEME : DefaultTheme;
   const [legacyWanted, setLegacyWanted] = useState(isLegacy);
   const [ready, setReady] = useState(store.ready);
   if (isLegacy && !legacyWanted) setLegacyWanted(true);
@@ -53,7 +55,7 @@ export default function RootLayout() {
         <Stack
           screenOptions={{ headerShown: false, animation: 'fade' }}
           screenLayout={({ route, children }) => (
-            !ready && isLegacyRoute(route.name) ? (
+            Platform.OS !== 'web' && LEGACY_ROUTES.has(route.name) ? <Redirect href="/" /> : !ready && isLegacyRoute(route.name) ? (
               <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#e9c99b' }}>
                 <ActivityIndicator color="#7a4a26" />
               </View>

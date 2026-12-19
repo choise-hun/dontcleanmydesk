@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 import type { ItemType } from '@/core/types';
 import { mergeCollageState } from '@/features/collage/collageAlgo';
+import { fillRandom } from '@/platform/random';
 
 import { type AttachmentKind, checkFile, classifyText, classifyUrl } from './capture';
 import { localDb } from './localDb';
@@ -1775,7 +1776,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
   };
 }
 
-export const notes = createNotesRepo(localDb, { now: Date.now, random: (bytes) => globalThis.crypto.getRandomValues(bytes) });
+export const notes = createNotesRepo(localDb, { now: Date.now, random: fillRandom });
 
 export function useNotes(): NotesSnapshot {
   return useSyncExternalStore(notes.subscribe, notes.getSnapshot, notes.getSnapshot);
