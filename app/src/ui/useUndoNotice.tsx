@@ -10,7 +10,8 @@ const UNDO_FAIL_MS = 2000;
 interface UndoState {
   key: number;
   message: string;
-  run: () => Promise<unknown>;
+  /** 없으면 되돌리기 없이 안내만 한다. */
+  run?: () => Promise<unknown>;
   fresh?: string;
   busy: boolean;
   failed: boolean;
@@ -44,12 +45,12 @@ export default function useUndoNotice() {
     return () => clearTimeout(timer);
   }, [key, ticking, delay]);
 
-  const offerUndo = useCallback((message: string, run: UndoState['run'], fresh?: string) => {
+  const offerUndo = useCallback((message: string, run?: UndoState['run'], fresh?: string) => {
     setUndo({ key: ++seq.current, message, run, fresh, busy: false, failed: false });
   }, []);
 
   async function runUndo(target: UndoState) {
-    if (running.current === target.key) return;
+    if (!target.run || running.current === target.key) return;
     running.current = target.key;
     setUndo({ ...target, busy: true });
     let failed = false;
@@ -61,7 +62,7 @@ export default function useUndoNotice() {
   const undoNotice = <View accessibilityLiveRegion="polite">
     {undo && <View style={styles.bar}>
       <Text style={styles.text}>{text}</Text>
-      {!undo.failed && <PressBox testID="itemUndoAction" disabled={undo.busy}
+      {undo.run && !undo.failed && <PressBox testID="itemUndoAction" disabled={undo.busy}
         accessibilityState={{ busy: undo.busy }} style={[styles.action, undo.busy && styles.busy]}
         onPress={() => void runUndo(undo)}>
         <Text style={styles.actionText}>되돌리기</Text>

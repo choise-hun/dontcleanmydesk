@@ -112,7 +112,7 @@ export interface InsertAttachmentsInput { baseContent: string; at: number; files
 export interface EditorUpdateInput {
   base: EditorPatch;
   patch: EditorPatch;
-  draftFiles?: ReadonlyMap<string, File>;
+  draftFiles?: ReadonlyMap<string, Blob & { name?: string }>;
 }
 
 export class NotesError extends Error {
