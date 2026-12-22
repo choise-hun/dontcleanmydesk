@@ -52,10 +52,8 @@ const rootsA = [];
 const rootsB = [];
 for (const f of routeFiles) {
   const name = path.basename(f).replace(/\.(web\.)?tsx$/, '');
-  const isWebVariant = /\.web\.tsx$/.test(f);
   if (LEGACY_NAMES.has(name)) rootsB.push(f);
-  else if ((name === 'index' || name === 'settings') && !isWebVariant) rootsB.push(f); // 네이티브의 index/settings 는 레거시
-  else rootsA.push(f);
+  else rootsA.push(f); // 웹/네이티브 현재 메모앱 라우트(index.tsx, settings.tsx 포함)는 모두 유지 루트
 }
 
 function reach(roots) {
