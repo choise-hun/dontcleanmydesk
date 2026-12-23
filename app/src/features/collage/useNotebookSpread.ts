@@ -134,7 +134,8 @@ export function useNotebookSpread({ bookId, items, stored, hidden, userId, filte
       const now = Date.now();
       const moved = { ...current, ...point, pageSide: pageSide(point, aspect), z: Math.max(...visible.map(p => p.z)) + 1,
         updatedAt: Math.max(now, current.updatedAt + 1), touchedAt: now };
-      apply({ ...view, placements: view.placements.map(p => p === current ? moved : p) }, true);
+      // Android에서는 홈 전환 뒤 onStop 전에 프로세스가 종료될 수 있어 손을 떼자마자 저장한다.
+      apply({ ...view, placements: view.placements.map(p => p === current ? moved : p) }, process.env.EXPO_OS !== 'android');
     },
     /** 연 조각의 본 횟수를 센다. 옮긴 배치가 먼저 저장된 뒤에 기록한다. */
     markOpened(id: string) {

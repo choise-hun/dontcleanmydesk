@@ -165,7 +165,7 @@ const styles = StyleSheet.create({
   seamDash: { position: 'absolute', top: -2, bottom: -2, left: 0, width: 8, borderWidth: 1, borderStyle: 'dashed', borderColor: tokens.seamHairline },
   pageEdge: { position: 'absolute', top: 5, bottom: 5, right: 3, width: 1, backgroundColor: tokens.seamHairline },
   pageHead: {
-    minHeight: 46, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 4, paddingLeft: 26, paddingRight: 12,
+    minHeight: 46, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', alignContent: 'center', columnGap: 4, paddingLeft: 26, paddingRight: 12,
     borderBottomWidth: 1, borderBottomColor: tokens.line,
   },
   // 큰 글자에서는 섞기 버튼이 다음 줄로 내려간다.
