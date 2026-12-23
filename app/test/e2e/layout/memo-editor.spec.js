@@ -15,6 +15,12 @@ async function start(page) {
   await expect(page.locator('#memoEmpty')).toBeVisible();
 }
 
+// 서식 뒤 선택은 다음 프레임에 잡히므로 두 프레임을 기다린 뒤 다음 조작을 한다.
+async function clickFormat(page, name) {
+  await page.getByRole('button', { name }).click();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+}
+
 async function saveQuick(page, text) {
   await quickInput(page).fill(text);
   await page.locator('#typingSaveBtn').click();
@@ -149,6 +155,31 @@ test('E-23b 저장 실패 재시도·편집 폐기·충돌', async ({ page }) =>
   await expect(rows(page)).toHaveCount(2);
 });
 
+test('E-24b 목록 서식 뒤 이어 치면 고른 줄이 지워지지 않고 줄 끝에 붙는다', async ({ page }) => {
+  await start(page);
+  await saveQuick(page, '목록 메모');
+  await rows(page).first().locator('button').click();
+  const body = page.locator('#editorBody');
+
+  for (const [name, expected] of [['글머리 목록', '- 첫째\n- 둘째'], ['번호 목록', '1. 첫째\n2. 둘째']]) {
+    await body.fill('첫째\n둘째');
+    await body.evaluate((el) => el.setSelectionRange(0, el.value.length));
+    await clickFormat(page, name);
+    await expect(body).toBeFocused();
+    await expect.poll(() => body.evaluate((el) => [el.selectionStart, el.selectionEnd])).toEqual([expected.length, expected.length]);
+    await page.keyboard.type(' 추가');
+    await expect(body).toHaveValue(`${expected} 추가`);
+  }
+
+  // 커서가 줄 가운데에 있어도 그 줄 끝으로 간다.
+  await body.fill('첫째\n둘째');
+  await body.evaluate((el) => el.setSelectionRange(1, 1));
+  await clickFormat(page, '글머리 목록');
+  await expect.poll(() => body.evaluate((el) => el.selectionStart)).toBe('- 첫째'.length);
+  await page.keyboard.type('!');
+  await expect(body).toHaveValue('- 첫째!\n둘째');
+});
+
 test('E-24 키보드 진입·서식·태그 필터·노트 이동·첨부/URL·포커스 복귀', async ({ page }) => {
   await start(page);
 
@@ -185,7 +216,7 @@ test('E-24 키보드 진입·서식·태그 필터·노트 이동·첨부/URL·�
   await page.getByRole('button', { name: '기울임' }).click();
   await expect(body).toHaveValue('***굵게***');
 
-  await page.getByRole('button', { name: '글머리 목록' }).click();
+  await clickFormat(page, '글머리 목록');
   await expect(body).toHaveValue('- ***굵게***');
 
   await body.fill('첫째\n둘째');
