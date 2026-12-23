@@ -3,8 +3,8 @@
 - **계획 ID:** [상용 서비스 계획](../계획/상용_서비스_계획.md)의 `WP-7` (선행 `WP-6` 관문 PR #34 머지 확인)
 - **근거:** [WP-7 구현 명세](명세/WP-7_구현명세.md), [요구사항](../docs/requirements.md) FR-CAP-10·11·NFR-08·09·12, [DESIGN.md](../DESIGN.md), [완료/진행_WP-6](완료/진행_WP-6.md)
 - **승인 범위:** 2026-12-19 사용자가 명세·진행 파일·인수인계 현행화만 요청했다. 같은 날 `Q-45`~`Q-51`을 추천안대로 확정하고 모든 Step의 계약·불변식·새 의존성을 승인했다. 구현은 `WP-7-1` 세션부터 시작하고, 커밋·push·PR은 주니어 4단계 몫이다.
-- **현재 상태:** `WP-7-1`(PR #35)·`WP-7-2`(PR #36, `05460b1`) 머지. `WP-7-3` PR #37·웹 목록 서식 수정 PR #39 머지(`64a08e0`). `WP-7-4`는 구현·iOS 조작 확인·전체 회귀를 마치고 PR #40(`step/WP-7-4`)은 CI 통과, 사용자 머지를 기다린다(자동 리뷰는 Codex 한도로 미실행). **Android 조작 확인은 못 했다**(§4.8).
-- **담당·충돌 파일:** 열린 PR 0건, 다른 활성 진행 파일 없음(2026-12-23 확인)
+- **현재 상태:** WP-7-4 PR #40 머지 완료. Android 후속 [PR #41](https://github.com/choise-hun/dontcleanmydesk/pull/41)의 플랫폼 분리와 전체 회귀 결과는 §4.12에 있다. 사용자 머지 확인 후 WP-7 관문을 진행한다.
+- **담당·충돌 파일:** `진행_레거시제거.md` 및 `server/bin/`의 기존 로컬 변경은 별도 작업으로 보존한다.
 
 ## 1. 전제 확인
 
@@ -44,7 +44,7 @@
 | `WP-7-1` | 앱 골격·SQLite·홈 빠른 메모 | **[시니어]** + [주니어] 4단계 | 명세 §0~§4 | [결과](결과/WP-7-1_앱골격_저장소.md) | 강제 종료 뒤 메모 유지, 어댑터 계약 시험 | 높음 / Claude | 완료(PR #35 머지 2026-12-19) |
 | `WP-7-2` | 노트·첨부·썸네일 | **[시니어]** + [주니어] 4단계 | 명세 §3·§5 | [결과](결과/WP-7-2_노트_첨부.md) | 노트 생성, 사진·영상·음악 저장 | 높음 / Claude | 완료(PR #36 머지 2026-12-19) |
 | `WP-7-3` | 메모 편집 | **[시니어]** + [주니어] 4단계 | 명세 §3·§6 | [결과](결과/WP-7-3_메모_편집.md) | 웹 본문 무손실, 버림 확인, 되돌리기 | 높음 / Claude | 완료(PR #37, 후속 웹 수정 PR #39 머지 2026-12-23) |
-| `WP-7-4` | 노트 펼침·목록·검색 | **[시니어]** + [주니어] 4단계 | 명세 §3·§7 | [결과](결과/WP-7-4_노트_펼침.md) | 배치 유지, 웹 E2E 단언 무변경 | 높음 / Claude | 리뷰 대기 — PR #40, CI 통과; 머지 시 구현 완료. Android 조작 미확인 |
+| `WP-7-4` | 노트 펼침·목록·검색 | **[시니어]** + [주니어] 4단계 | 명세 §3·§7 | [결과](결과/WP-7-4_노트_펼침.md) | 배치 유지, 기존 웹 E2E 단언 유지 | 높음 / Claude | PR #40 머지, Android 후속 PR #41 사용자 머지 대기(§4.12) |
 | `WP-7` 관문 | 적대적 리뷰(하네스 §5) | 다른 회사 모델 | 위 결과·PR | `결과/WP-7_관문.md` | S1 0건, S2 처리 | 높음 / Codex·GPT | 대기 |
 | `WP-7B-1` | 로그인·동기화·설정 | **[시니어]** + [주니어] 4단계 | 명세 §3·§8 | `결과/WP-7B-1_동기화_설정.md` | 실제 서버로 웹↔앱 왕복, A↔B 격리 | 높음 / Claude | 대기 |
 | `WP-7B-2` | 공유·위젯(시안 먼저) | **[시니어]** + [주니어] 4단계 | 명세 §3·§9, 시안 | `결과/WP-7B-2_공유_위젯.md` | 공유한 링크가 고른 노트에 저장, 위젯 탭으로 포커스 | 높음 / Claude | 대기 |
@@ -153,6 +153,37 @@
 - **에뮬레이터 정리(사용자 지시):** 켜져 있는 iOS 시뮬레이터·Android 에뮬레이터는 없었다. 직전 세션이 남긴 임시 기기 폴더·`idb` 도구·캡처와 빈 `DerivedData/DONTCLEANMYDESK-*`를 지웠다. 외장 디스크 안은 확인하지 못했다.
 - **Git:** 기능 커밋 `722155a`, 문서 커밋 분리.
 
+### 4.10 WP-7-4 Android 후속 수정 (2026-12-23 / Windows / Claude → Codex)
+
+- 시니어 인계 당시 main·origin/main·작업 기준은 PR #40 머지 커밋 `5aad57d`였고 `step/WP-7-4-android`에는 미커밋 변경이 있었다. 서버·WP-7B·기존 `진행_레거시제거.md` 및 `server/bin/` 변경은 제외했다.
+- `app/src/features/collage/NotebookSpread2D.tsx:168`에서 빈 헤더의 줄 정렬을 가운데로 맞췄다. `app/src/features/collage/useNotebookSpread.ts:138`에서 Android 이동 완료 시 지연 없이 저장한다. 계약·스키마 변경 없음.
+- 작업 폴더에서 `npm exec -- vitest run src/features/collage --maxWorkers=1` 4파일 26건 통과. `npm exec -- eslint src/features/collage/useNotebookSpread.ts src/features/collage/NotebookSpread2D.tsx` 진단 없음. `npm run typecheck`는 로컬 expo-audio·expo-video·expo-image-manipulator 미설치로 실패. 동일 package-lock.json과 수정 소스를 갖춘 C:\dmd\app에서 통과.
+- 임시 Windows 빌드 사본에만 Metro worker 1개, CMake 경로·동시성 조정, DB 확인용 debuggable=true 적용. `gradlew.bat -I C:\dmd\tools\limit.gradle :app:assembleRelease -PreactNativeArchitectures=x86_64 -x lintVitalRelease -x lintVitalAnalyzeRelease -x lintVitalReportRelease --max-workers=1 --no-parallel --no-daemon` 성공(397 tasks). 배포용 서명·lintVital 검증 아님.
+- 재현 절차는 노트 조각이 보일 때까지 기다린 후 중심에서 300ms swipe → KEYCODE_HOME → sleep 0.3 → am force-stop → SQLite collageStates에서 같은 itemId의 x/y·z 비교. 재진입 시 로딩 화면에 보낸 자동 입력은 제외했다. 명세 §7.5에 조작별 증거 및 한계를 기록했다.
+- 에뮬레이터 종료 확인. 자동 승인 검토가 작업 폴더 밖 임시 경로 삭제를 정책으로 차단해 C:\dmd\avd의 wp74_tmp·wp74_a14와 C:\dmd\app\android는 남았다. 생성한 ios/ 없음. 저장소 app/ 아래 생성물 없음.
+- 이번 수정 후 전체 회귀·iOS·실기기·Git 게시·CI·리뷰는 미실행. 주니어 4단계에 인계한다.
+- 사용자 지시로 명세 §7.5·결과 §7·이 진행 파일·인수인계 메모를 갱신했다.
+- 4단계 게시 승인 근거는 2026-12-23 사용자 지시다. `step/WP-7-4-android`의 앱 두 파일과 이 작업의 문서 네 파일만 커밋·push하고 `main` 대상 PR의 CI·리뷰를 확인한다. 머지·배포, 서버·WP-7B 변경은 제외한다.
+- 4단계 명령·결과·미실행 범위는 [결과 §7.1](결과/WP-7-4_노트_펼침.md#71-주니어-4단계-검증)에 집계했다. `C:\dmd\avd`의 임시 AVD 두 개와 `C:\dmd\app\android`가 남아 있고 실행 중인 에뮬레이터는 없었다.
+- Draft PR #41의 제품 커밋 `27a50da`는 CI 통과, 자동 리뷰 없음이다. [결과 §7.2](결과/WP-7-4_노트_펼침.md#72-android-후속-pr의-ci리뷰)에 확인 기록을 남겼다.
+- 공용 훅의 `EXPO_OS` 분기가 `CLAUDE.md` 불변식 5와 충돌한다. 기존 저장 정책을 플랫폼 파일로 옮기는 계약 또는 파일 범위 판단은 3-P로 넘긴다. Android 후속 PR이 머지되면 §6의 WP-7 관문을 진행한다.
+
+### 4.11 WP-7-4 Android 후속 3-P 판정 (2026-12-23 / Windows / Codex)
+
+- **기준:** PR #41의 최신 HEAD와 로컬 HEAD는 `cda1c9a6a986d426d6307afd973bd282f2345c2d`로 일치한다. 원격 `main`은 선행 PR #40 머지 커밋 `5aad57d`다. 제품 커밋 `27a50da`에서 [앱 CI 통과](https://github.com/choise-hun/dontcleanmydesk/actions/runs/51289384389), 문서 HEAD에서는 [감지·CI ok 통과, 앱·서버 job 생략](https://github.com/choise-hun/dontcleanmydesk/actions/runs/51290236528)을 확인했다.
+- **판정:** 공용 훅의 `EXPO_OS` 분기가 `CLAUDE.md` 불변식 5와 충돌해 수정했다. `notebookMoveSave.native.ts`에서 Android 즉시 저장·iOS 지연 저장을 정한다. `NotebookSpread2D.web.tsx`는 지연 저장을 지정하고, 공용 훅은 두 화면이 넘기는 내부 인자 `debounceMoveSave`를 사용한다. 명세 §7.3~§7.5의 좌표·저장 큐·필터·취소·화면 이탈 동작과 저장소 계약을 유지한다.
+- **Red/Green:** `npm exec -- vitest run src/features/collage/useNotebookSpread.test.ts --maxWorkers=1`으로 기존 훅에서 Android 0ms 저장 호출이 0건이라 실패하는 것을 확인했다(1 실패·5 통과). 수정 후 `npm exec -- vitest run src/features/collage --maxWorkers=1`에서 5파일 32건 통과. 새 6건은 Android 큐 즉시 진입, 웹·iOS 299ms까지 0건·300ms에 1건, 세 플랫폼의 필터 이동·섞기 저장 0건을 확인한다.
+- **빌드·웹:** `npm run typecheck`와 변경 소스·단위 테스트의 `npm exec -- eslint …` 종료 0. `expo export --platform web` 및 `node scripts/build-sw.mjs` 성공. `expo export --platform ios --platform android --dump-sourcemap` 성공, 양쪽 번들 소스맵에 네이티브 정책 포함. Chromium의 `notebook-view.spec.js` 타깃 6건 통과(E-5R-06·09·드래그 직후 같은 조각 열기, E-6-06, `pointercancel`, `lostpointercapture`). 취소 뒤 표시 위치 복귀와 IndexedDB 배치 불변을 새 두 케이스로 확인했다.
+- **Android API 34 AVD:** 새 Android Hermes 번들을 기존 검증용 Release APK에 넣고 테스트 키로 다시 서명한 뒤 읽기 전용 AVD에서 설치·조작했다. 이동 뒤 HOME → 0.3초 뒤 강제 종료에서 같은 조각의 좌표·z 갱신 3/3. 끄는 중 시스템 설정으로 전환하면 원위치로 돌아갔고 SQLite 배치는 그대로였다. 글 필터에서 이동·섞기 후 SQLite 행이 같았고 필터를 풀자 원위치로 복원됐다. 정식 APK 빌드·DB 쓰기 지연 계측·iOS 시뮬레이터 조작은 미실행이다.
+- **미커밋 파일:** `app/src/features/collage/`의 `useNotebookSpread.ts`, `NotebookSpread2D.tsx`, `NotebookSpread2D.web.tsx`, `notebookMoveSave.native.ts`, `useNotebookSpread.test.js`와 `app/test/e2e/layout/notebook-view.spec.js`, 이 진행 파일. 기존 `진행_레거시제거.md`와 `server/bin/` 변경을 보존했다.
+- **4단계 범위:** 이번 사용자 요청의 4단계 인계에 따라 위 파일과 해당 작업 결과·인수인계 문서를 정리해 기존 PR #41에 게시한다. 전체 회귀는 `WP-7-4` 마감에서 최종 제품 코드 기준으로 한 번 실행하고 최신 HEAD의 CI·리뷰를 확인한다. 3-P에서는 그 검증과 WP-7-4의 나머지 경로, WP-7B, 서버, 실기기를 검증하지 않았다.
+
+### 4.12 WP-7-4 Android 후속 4단계 마무리 (2026-12-23 / Windows)
+
+- 사용자가 이 세션에서 §4.11 변경과 진행·결과·인수인계 문서를 커밋·push하여 기존 main 대상 PR #41을 갱신하도록 승인했다. `진행_레거시제거.md`와 `server/bin/`은 게시에서 제외했다.
+- 최종 제품 커밋 `d8d225276c480847c92e1520fdcbe87db9200002`에 앱 소스 4개와 테스트 2개를 반영했다. 앱 타입·린트·Vitest 225건·Node 15건, 서버 32건, 웹 E2E 239건과 웹·Android·iOS 번들 생성을 통과했다. 명령·계측·미실행 범위와 CI·리뷰 판정은 [결과 §7.3](결과/WP-7-4_노트_펼침.md)에 기록했다.
+- 3-P 판정 반영 후 PR #41을 리뷰 가능 상태로 전환했다. WP-7 관문은 사용자 머지 확인과 main 안전 동기화 뒤 §6의 멘트로 착수한다.
+
 ## 5. 겪은 문제
 
 | 날짜 | 문제 | 원인 | 처리 | 연결 |
@@ -173,13 +204,15 @@
 ## 6. 다음 세션 시작 지시
 
 ```text
-# 시니어 (Claude) — WP-7-4 Android 조작 확인
-먼저 읽어: 개발산출물/인수인계_메모.md, 개발산출물/결과/WP-7-4_노트_펼침.md, 개발산출물/명세/WP-7_구현명세.md §7.5.
-- 선행 조건: WP-7-4 PR이 머지된 뒤 main을 pull한다. 외장 디스크(/Volumes/External)를 연결한다.
-- 범위: Android Release 빌드에서 명세 §7.5 표의 조작을 확인한다. 결함은 새 브랜치 step/WP-7-4-android에서 고친다. 서버·WP-7B 코드는 건드리지 않는다.
-- 시작하기 전에 확인: 시험용 AVD는 새로 만든다(기존 UXN_Native_API_35는 adb unauthorized).
-- 끝나면: 명세 §7.5·결과 파일·진행 파일·인수인계 메모를 맞추고, 만든 AVD·ios/·android/를 지운다.
-- 아직 하지 말 것: WP-7B 착수, PR 머지.
+5단계(관문) — 적대적 리뷰어 대기능 경계 리뷰 템플릿을 사용한다.
+이번 목표: WP-7 모바일 앱화 관문을 판정한다.
+선행 조건: PR #41의 사용자 머지와 머지 커밋을 확인한다. 브랜치·HEAD·작업 트리·diff를 확인한 뒤 git fetch origin과 main의 fast-forward 동기화를 수행한다. 기존 변경과 충돌하면 별도 작업 트리에서 동기화된 main을 확인한다.
+작업 범위: PR #35·#36·#37·#39·#40·#41의 머지 커밋, WP-7 요구사항·구현 명세·진행 및 결과 파일. 진행_레거시제거.md와 server/bin/을 보존한다.
+Git 처리: 커밋·push·PR·머지·배포 없이 검증하고 관문 결과를 기록한다.
+완료 기준: .team_docs/하네스_엔지니어링_규칙.md §5·§5.1에 따라 개발산출물/결과/WP-7_관문.md에 발견 사항과 판정 근거를 남긴다.
+권장 effort / 추천 모델: 높음 / 구현과 다른 회사 모델(Codex·GPT), 새 세션
+인수인계_메모.md에서 현재 상태와 작업 충돌을 확인한다.
+개발산출물/진행_WP-7.md §4.12와 결과 §7.3에서 선행 검증을 확인한다.
+해당 요구사항·상세 명세를 실제 코드와 대조하고,
+실행 결과와 미실행 범위를 구분해 기록한다.
 ```
-
-Android 조작 확인까지 끝나면 `WP-7` 관문(다른 회사 모델의 적대적 리뷰)을 시작한다.

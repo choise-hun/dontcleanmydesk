@@ -31,8 +31,9 @@ export interface NotebookSpreadProps {
  * 노트 콜라주의 배치·저장·임시 배치·본 횟수. 웹과 앱이 함께 쓴다.
  * 노트나 계정이 바뀌면 부르는 화면을 key로 새로 만든다. subscribeLeave와 onError는 바뀌지 않는 함수여야 한다.
  */
-export function useNotebookSpread({ bookId, items, stored, hidden, userId, filter, onError, subscribeLeave }: NotebookSpreadProps & {
+export function useNotebookSpread({ bookId, items, stored, hidden, userId, filter, onError, subscribeLeave, debounceMoveSave }: NotebookSpreadProps & {
   subscribeLeave: (leave: () => void) => () => void;
+  debounceMoveSave: boolean;
 }) {
   const [target, setTarget] = useState(0);
   const [openingTime] = useState(Date.now);
@@ -134,7 +135,7 @@ export function useNotebookSpread({ bookId, items, stored, hidden, userId, filte
       const now = Date.now();
       const moved = { ...current, ...point, pageSide: pageSide(point, aspect), z: Math.max(...visible.map(p => p.z)) + 1,
         updatedAt: Math.max(now, current.updatedAt + 1), touchedAt: now };
-      apply({ ...view, placements: view.placements.map(p => p === current ? moved : p) }, true);
+      apply({ ...view, placements: view.placements.map(p => p === current ? moved : p) }, debounceMoveSave);
     },
     /** 연 조각의 본 횟수를 센다. 옮긴 배치가 먼저 저장된 뒤에 기록한다. */
     markOpened(id: string) {

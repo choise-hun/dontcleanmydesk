@@ -11,6 +11,7 @@ import { tokens } from '@/styles/tokens';
 import PressBox from '@/ui/PressBox';
 
 import { collageAlgoConfig } from './collageAlgo';
+import { debounceNotebookMoveSave } from './notebookMoveSave.native';
 import { type Area, pieceFrame, pieceKind, toPoint } from './pieceLayout';
 import { EMPTY_NOTEBOOK, type NotebookSpreadProps, useNotebookSpread } from './useNotebookSpread';
 
@@ -112,7 +113,9 @@ export default function NotebookSpread2D({ ref, themeId, onOpen, onClearFilter, 
   ref?: Ref<NotebookSpreadHandle>; themeId: string | null; onOpen: (id: string) => void; onClearFilter: () => void;
 }) {
   const { items, filter, hidden } = props;
-  const { target, visible, byId, pool, setWidth, place, shuffle, move, markOpened } = useNotebookSpread({ ...props, subscribeLeave });
+  const { target, visible, byId, pool, setWidth, place, shuffle, move, markOpened } = useNotebookSpread({
+    ...props, subscribeLeave, debounceMoveSave: debounceNotebookMoveSave(),
+  });
   const [area, setArea] = useState<Area | null>(null);
   const [sheet, setSheet] = useState<Area>({ width: 0, height: 0 });
   const [opacity] = useState(() => new Animated.Value(1));
@@ -165,7 +168,7 @@ const styles = StyleSheet.create({
   seamDash: { position: 'absolute', top: -2, bottom: -2, left: 0, width: 8, borderWidth: 1, borderStyle: 'dashed', borderColor: tokens.seamHairline },
   pageEdge: { position: 'absolute', top: 5, bottom: 5, right: 3, width: 1, backgroundColor: tokens.seamHairline },
   pageHead: {
-    minHeight: 46, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 4, paddingLeft: 26, paddingRight: 12,
+    minHeight: 46, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', alignContent: 'center', columnGap: 4, paddingLeft: 26, paddingRight: 12,
     borderBottomWidth: 1, borderBottomColor: tokens.line,
   },
   // 큰 글자에서는 섞기 버튼이 다음 줄로 내려간다.

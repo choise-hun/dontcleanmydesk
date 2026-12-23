@@ -139,7 +139,7 @@ export default function NotebookSpread2D({ ref, book, items, stored, hidden, use
 }) {
   const canvas = useRef<HTMLDivElement>(null);
   const { target, visible, byId, pool, shuffles, setWidth, place, shuffle, move, markOpened } = useNotebookSpread({
-    bookId: book.id, items, stored, hidden, userId, filter, onError, subscribeLeave,
+    bookId: book.id, items, stored, hidden, userId, filter, onError, subscribeLeave, debounceMoveSave: true,
   });
   const paper = book.themeId === 'plain' || book.themeId === 'ruled' ? book.themeId : 'grid';
 

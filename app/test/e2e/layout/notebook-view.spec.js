@@ -469,6 +469,36 @@ test('E-6-06 필터 중 옮기고 섞어도 저장된 원래 배치는 그대로
   expect(await readStoreRow(page, 'collageStates', 'fruit')).toEqual(row);
 });
 
+for (const eventName of ['pointercancel', 'lostpointercapture']) {
+  test(`끌기 중 ${eventName} 뒤에는 조각이 원래 위치로 돌아오고 배치가 저장되지 않는다`, async ({ page }) => {
+    await openFruits(page);
+    const layout = await layoutOf(page);
+    const row = await readStoreRow(page, 'collageStates', 'fruit');
+    const top = pieces(page).last();
+    await top.evaluate(el => el.addEventListener('pointerdown', event => {
+      el.dataset.testPointerId = String(event.pointerId);
+    }, { once: true }));
+    const { x, y, width, height } = await top.boundingBox();
+    const cx = x + width / 2;
+    const cy = y + height / 2;
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx + (cx > 195 ? -70 : 70), cy + (cy > 400 ? -60 : 60), { steps: 5 });
+    await expect(top).toHaveAttribute('data-dragging', 'true');
+    const pointerId = Number(await top.getAttribute('data-test-pointer-id'));
+    await top.dispatchEvent(eventName, { pointerId, bubbles: true });
+    await expect(top).toHaveAttribute('data-dragging', 'false');
+    await page.mouse.up();
+    expect(await layoutOf(page)).toEqual(layout);
+
+    await page.getByRole('button', { name: '노트 목록으로' }).click();
+    await expect(page.locator('#home')).toBeVisible();
+    const seen = layout[0].split(' ')[0];
+    await expect.poll(async () => (await readStoreRow(page, 'items', seen)).seenCount).toBe(1);
+    expect(await readStoreRow(page, 'collageStates', 'fruit')).toEqual(row);
+  });
+}
+
 test('E-6-07 조건은 막대를 접거나 목록으로 바꿔도 남는다', async ({ page }) => {
   await openFruits(page);
   await expect(nbToggle(page)).toHaveAccessibleName('검색·필터');
