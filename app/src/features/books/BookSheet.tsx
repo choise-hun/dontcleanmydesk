@@ -28,8 +28,8 @@ function Segment<T extends string>({ label, options, value, disabled, onChange }
 const kindOptions = KINDS.map(({ kind, label }) => [kind, label] as const);
 
 /** 웹 BookSheet의 네이티브 짝. 새로 만들 때는 book이 null이다. */
-export default function BookSheet({ book, books, onClose }: {
-  book: Book | null; books: readonly Book[]; onClose: (undo?: BookUndo) => void;
+export default function BookSheet({ book, books, showDelete = true, onClose }: {
+  book: Book | null; books: readonly Book[]; showDelete?: boolean; onClose: (undo?: BookUndo) => void;
 }) {
   const fallbackId = book?.coverPreset ?? pickCoverPreset(books);
   const firstBase = fallbackId.startsWith('solid-') ? 'solid' : 'preset';
@@ -139,7 +139,7 @@ export default function BookSheet({ book, books, onClose }: {
         {!!error && <Text testID="bookSheetError" accessibilityRole="alert" style={[styles.error, styles.footError]}>{error}</Text>}
       </View>
       <View style={[styles.bar, styles.foot]}>
-        {book && !book.isDefault && <PressBox testID="bookDelete" disabled={pending} style={styles.textButton} onPress={() => void write(true)}>
+        {showDelete && book && !book.isDefault && <PressBox testID="bookDelete" disabled={pending} style={styles.textButton} onPress={() => void write(true)}>
           <Text style={[styles.textButtonText, styles.bad]}>삭제</Text>
         </PressBox>}
         <PressBox testID="bookSave" disabled={pending || cropping} accessibilityLabel={book ? '저장' : '만들기'}

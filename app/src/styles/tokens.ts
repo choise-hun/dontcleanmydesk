@@ -7,6 +7,7 @@ export const tokens = {
   surface2: '#DCE0E5',
   line: '#C7CCD3',
   seamHairline: '#C7CCD3',
+  panelFrosted: 'rgba(241, 244, 247, 0.76)',
   ink: '#1D1D1F',
   muted: '#61656C',
   fill1Ink: '#F1F4F7',
@@ -17,8 +18,10 @@ export const tokens = {
   scrim: 'rgba(22, 24, 27, 0.42)',
   shadowCover: '0 8px 18px rgba(29, 29, 31, 0.10), 0 2px 4px rgba(29, 29, 31, 0.06)',
   shadowAmbient: '0 2px 6px rgba(29, 29, 31, 0.06)',
+  shadowLift: '0 6px 16px rgba(29, 29, 31, 0.12)',
   gutter: 18,
   radiusBlock: 3,
+  radiusCard: 0,
   radiusPill: 9999,
   radiusCover: '5px 9px 9px 5px',
 } as const;
