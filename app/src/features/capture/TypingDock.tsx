@@ -1,4 +1,4 @@
-import { type ComponentRef, useEffect, useRef, useState } from 'react';
+import { type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { AccessibilityInfo, Image, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { type Book, type Item, isValidLinkUrl, notes, QUICK_FILE_LIMIT } from '@/data/notes';
@@ -15,21 +15,31 @@ import { useLateFocus } from '@/ui/useLateFocus';
 
 type DraftFile = Awaited<ReturnType<typeof pickMedia>>[number];
 
+export interface TypingDockHandle {
+  closeStatus(): 'saving' | 'dirty' | 'clean';
+  /** 고른 파일의 임시 사본을 지운다. 초안을 버리고 닫을 때 부른다. */
+  discard(): void;
+}
+
 interface TypingDockProps {
-  disabled: boolean;
-  focusOnReady: boolean;
-  bottomInset: number;
+  ref?: Ref<TypingDockHandle>;
+  disabled?: boolean;
+  focusOnReady?: boolean;
+  bottomInset?: number;
   /** 사용자 노트(책상 위 제외) */
-  books: readonly Book[];
-  defaultBookId: string;
+  books?: readonly Book[];
+  defaultBookId?: string;
   selectedBookId: string;
-  onSelectBookId: (id: string) => void;
-  onSaved: (item: Item) => void;
+  onSelectBookId?: (id: string) => void;
+  /** 노트 화면의 작성 시트에서 쓴다. 저장 위치 칩 없이 이 노트에만 적는다. */
+  notebookName?: string;
+  /** remainingDraft: 저장하는 동안 더 적은 글이 남아 있다. */
+  onSaved: (item: Item, remainingDraft: boolean) => void;
 }
 
 /** 하단 백지 연습장. 저장 위치를 고르고 글·링크·파일을 함께 담는다. */
 export default function TypingDock({
-  disabled, focusOnReady, bottomInset, books, defaultBookId, selectedBookId, onSelectBookId, onSaved,
+  ref, disabled = false, focusOnReady = false, bottomInset = 0, books = [], defaultBookId = '', selectedBookId, onSelectBookId, notebookName, onSaved,
 }: TypingDockProps) {
   const [draft, setDraft] = useState('');
   const [files, setFiles] = useState<readonly DraftFile[]>([]);
@@ -41,9 +51,19 @@ export default function TypingDock({
   const [focused, setFocused] = useState(false);
   const savingRef = useRef(false);
   const pickingRef = useRef(false);
-  const input = useRef<ComponentRef<typeof TextInput>>(null);
+  const draftRef = useRef('');
+  const input = useLateFocus(notebookName !== undefined);
   const linkInput = useLateFocus(address !== null);
-  useEffect(() => { if (focusOnReady) input.current?.focus(); }, [focusOnReady]);
+  useEffect(() => { if (focusOnReady) input.current?.focus(); }, [focusOnReady, input]);
+  useImperativeHandle(ref, () => ({
+    closeStatus: () => savingRef.current ? 'saving' : draft || files.length || links.length || address ? 'dirty' : 'clean',
+    discard: () => files.forEach(discardTemp),
+  }), [draft, files, links, address]);
+
+  function changeDraft(text: string) {
+    draftRef.current = text;
+    setDraft(text);
+  }
 
   function showError(message: string) {
     setError(message);
@@ -95,12 +115,13 @@ export default function TypingDock({
       const { item, attachments } = await notes.addQuickItem({ content, files, bookId: selectedBookId });
       void enqueueMedia(item.id, files, attachments);
       // 저장하는 동안 더 적은 글은 남긴다.
-      setDraft((current) => current === draft ? '' : current);
+      const remainingDraft = draftRef.current !== draft;
+      if (!remainingDraft) changeDraft('');
       setFiles([]);
       setLinks([]);
       setAddress((current) => current === address ? null : current);
       setError('');
-      onSaved(item);
+      onSaved(item, remainingDraft);
     } catch (cause) {
       showError(saveMessage(cause));
     } finally {
@@ -110,22 +131,22 @@ export default function TypingDock({
   }
 
   const off = disabled || saving;
-  return <View style={[styles.dock, { paddingBottom: bottomInset }]}>
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" accessibilityRole="radiogroup"
+  return <View style={notebookName === undefined && [styles.dock, { paddingBottom: bottomInset }]}>
+    {notebookName === undefined && <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" accessibilityRole="radiogroup"
       accessibilityLabel="저장 위치" style={styles.bleed} contentContainerStyle={styles.chips}>
       {[{ id: defaultBookId, name: '책상 위', coverPreset: null }, ...books].map((book) => {
         const checked = book.id === selectedBookId;
         return <PressBox key={book.id} testID="destChip" accessibilityRole="radio" accessibilityState={{ checked, disabled }} disabled={disabled}
-          style={[styles.chip, checked && styles.chipOn]} onPress={() => onSelectBookId(book.id)}>
+          style={[styles.chip, checked && styles.chipOn]} onPress={() => onSelectBookId?.(book.id)}>
           {book.id !== defaultBookId && <View style={[styles.dot, { backgroundColor: coverTints[coverIndex(book.coverPreset)] }]} />}
           <Text numberOfLines={1} style={[styles.chipText, checked && styles.chipTextOn]}>{book.name}</Text>
         </PressBox>;
       })}
-    </ScrollView>
+    </ScrollView>}
     <View style={[styles.box, focused && styles.boxFocused]}>
       <TextInput ref={input} testID="typingInput" accessibilityLabel="빠른 메모" style={styles.input} multiline
-        placeholder="아이디어를 적거나 붙여넣기" placeholderTextColor={tokens.muted} selectionColor={tokens.ink}
-        editable={!disabled} value={draft} onChangeText={setDraft}
+        placeholder={notebookName ? `${notebookName}에 적기` : '아이디어를 적거나 붙여넣기'} placeholderTextColor={tokens.muted} selectionColor={tokens.ink}
+        editable={!disabled} value={draft} onChangeText={changeDraft}
         onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} />
       {files.length + links.length > 0 && <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
         accessibilityLabel="첨부" contentContainerStyle={styles.drafts}>

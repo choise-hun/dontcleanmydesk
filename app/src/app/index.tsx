@@ -1,10 +1,12 @@
-import { type ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   type Book, type BookUndo, displayTitle, extractLinkCards, type Item, notes, NotesError, shelfBooks, useNotes,
 } from '@/data/notes';
+import { syncEngine } from '@/data/syncEngine';
 import BookSheet from '@/features/books/BookSheet';
 import { coverIndex } from '@/features/books/cover';
 import CoverFace from '@/features/books/CoverFace';
@@ -12,11 +14,12 @@ import TypingDock from '@/features/capture/TypingDock';
 import { saveMessage } from '@/features/capture/saveMessage';
 import { useClipboardSuggest } from '@/features/capture/useClipboardSuggest';
 import MemoEditor from '@/features/editor/MemoEditor';
+import AllMemos from '@/features/home/AllMemos';
 import { relative } from '@/features/home/relativeTime';
 import { coverTints, tokens } from '@/styles/tokens';
 import IconButton from '@/ui/IconButton';
 import PressBox from '@/ui/PressBox';
-import useUndoNotice from '@/ui/useUndoNotice';
+import useUndoNotice, { takeBookRemoval } from '@/ui/useUndoNotice';
 
 const RECENT_LIMIT = 4;
 const KIND_CODE = { image: 'IMG', video: 'VID', music: 'AUD' } as const;
@@ -30,11 +33,13 @@ function initialize() {
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const { status, books, items, attachments, defaultBookId } = useNotes();
   const { offerUndo, undoNotice, fresh } = useUndoNotice();
   const [now, setNow] = useState(Date.now);
   const [sheet, setSheet] = useState<{ book: Book | null } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
   const [dest, setDest] = useState('');
   const [clipError, setClipError] = useState('');
   const clip = useClipboardSuggest(status === 'ready');
@@ -45,6 +50,12 @@ export default function HomeScreen() {
   const bottomInset = Math.max(16, insets.bottom);
 
   useEffect(initialize, []);
+  // 노트 화면에서 노트를 지우고 돌아오면 되돌리기를 여기서 잇는다.
+  useFocusEffect(useCallback(() => {
+    setNow(Date.now());
+    const removal = takeBookRemoval(syncEngine.getStatus().user?.id);
+    if (removal) offerUndo(removal.message, removal.undo);
+  }, [offerUndo]));
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60000);
     return () => clearInterval(timer);
@@ -89,6 +100,23 @@ export default function HomeScreen() {
     return [...codes];
   }
 
+  function renderRow(item: Item) {
+    const meta = [styles.mono, fresh === item.id && styles.metaFresh];
+    const book = shelf.find((row) => row.id === item.bookId);
+    return <PressBox key={item.id} testID="recentRow" style={[styles.row, fresh === item.id && styles.rowFresh]}
+      onPress={() => setEditing(item.id)}>
+      <View style={[styles.dot, book && { borderWidth: 0, backgroundColor: coverTints[coverIndex(book.coverPreset)] }]} />
+      <Text numberOfLines={1} style={styles.rowTitle}>{displayTitle(item)}</Text>
+      {codesOf(item).map((code) => <Text key={code} style={meta}>{code}</Text>)}
+      <Text style={meta}>{relative(item.createdAt, now)}</Text>
+    </PressBox>;
+  }
+
+  const editor = editing && <MemoEditor key={editing} itemId={editing} books={books} items={items} attachments={attachments}
+    onSaved={() => offerUndo('메모를 저장했어요')}
+    onDeleted={(id, revision) => offerUndo('메모를 삭제했어요', () => notes.restoreItem(id, revision))}
+    onClose={() => { setEditing(null); setNow(Date.now()); }} />;
+
   return <KeyboardAvoidingView behavior="padding"
     style={[styles.root, { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }]}
     // 키보드가 홈 표시줄을 덮는 만큼 아래 여백을 줄인다.
@@ -117,29 +145,22 @@ export default function HomeScreen() {
               return <View key={book.id} testID="bookCover">
                 <View style={[styles.tab, styles.tabLow]} />
                 <View style={styles.tab} />
-                <View accessible accessibilityLabel={`${book.name}, 메모 ${count}개`}>
+                <PressBox testID="openBook" accessibilityLabel={`${book.name}, 메모 ${count}개`}
+                  onPress={() => router.navigate({ pathname: '/book/[id]', params: { id: book.id } })}>
                   <CoverFace preset={book.coverPreset} uri={book.coverLocalUri} name={book.name} count={count} />
-                </View>
+                </PressBox>
                 <View style={styles.coverMore}><IconButton icon="more" label={`${book.name} 편집`} onPress={() => setSheet({ book })} /></View>
               </View>;
             })}
           </ScrollView>}
         <View style={styles.heading}>
           <Text accessibilityRole="header" style={[styles.mono, styles.headingText]}>RECENT</Text>
-          <Text style={styles.mono}>{items.length}</Text>
+          {items.length > RECENT_LIMIT ? <PressBox testID="openAll" style={styles.openAll} onPress={() => setAll(true)}>
+            <Text style={styles.mono}>{`전체 보기 (${items.length}) →`}</Text>
+          </PressBox> : <Text style={styles.mono}>{items.length}</Text>}
         </View>
         {!items.length ? <Text style={styles.empty}>아직 쌓인 메모가 없어요. 아래 연습장에 바로 적어보세요.</Text>
-          : items.slice(0, RECENT_LIMIT).map((item) => {
-            const meta = [styles.mono, fresh === item.id && styles.metaFresh];
-            const book = shelf.find((row) => row.id === item.bookId);
-            return <PressBox key={item.id} testID="recentRow" style={[styles.row, fresh === item.id && styles.rowFresh]}
-              onPress={() => setEditing(item.id)}>
-              <View style={[styles.dot, book && { borderWidth: 0, backgroundColor: coverTints[coverIndex(book.coverPreset)] }]} />
-              <Text numberOfLines={1} style={styles.rowTitle}>{displayTitle(item)}</Text>
-              {codesOf(item).map((code) => <Text key={code} style={meta}>{code}</Text>)}
-              <Text style={meta}>{relative(item.createdAt, now)}</Text>
-            </PressBox>;
-          })}
+          : items.slice(0, RECENT_LIMIT).map(renderRow)}
         {clip.offered && <View accessibilityLiveRegion="polite" style={styles.clip}>
           <Text style={styles.clipText}>복사한 링크를 저장할까요?</Text>
           <PressBox testID="clipSave" style={styles.clipSave} onPress={() => void saveSuggested()}><Text style={styles.retryText}>저장</Text></PressBox>
@@ -148,14 +169,12 @@ export default function HomeScreen() {
         {!!clipError && <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.clipError}>{clipError}</Text>}
       </>}
     </ScrollView>
-    {undoNotice}
+    {!all && undoNotice}
     <TypingDock disabled={status !== 'ready'} focusOnReady={status === 'ready' && items.length === 0}
       bottomInset={bottomInset} books={shelf} defaultBookId={defaultBookId ?? ''} selectedBookId={selected} onSelectBookId={setDest} onSaved={saved} />
     {sheet && <BookSheet book={sheet.book} books={books} onClose={closeSheet} />}
-    {editing && <MemoEditor key={editing} itemId={editing} books={books} items={items} attachments={attachments}
-      onSaved={() => offerUndo('메모를 저장했어요')}
-      onDeleted={(id, revision) => offerUndo('메모를 삭제했어요', () => notes.restoreItem(id, revision))}
-      onClose={() => { setEditing(null); setNow(Date.now()); }} />}
+    {all ? <AllMemos items={items} attachments={attachments} renderRow={renderRow} footer={undoNotice} onClose={() => setAll(false)}>{editor}</AllMemos>
+      : editor}
   </KeyboardAvoidingView>;
 }
 
@@ -180,6 +199,7 @@ const styles = StyleSheet.create({
     position: 'absolute', top: 26, right: -6, width: 8, height: 30, borderWidth: 1, borderColor: tokens.line, backgroundColor: tokens.surface,
   },
   tabLow: { top: 64, right: -8, backgroundColor: tokens.surface2 },
+  openAll: { minHeight: 44, justifyContent: 'center' },
   clip: { flexDirection: 'row', alignItems: 'center', paddingLeft: 8, backgroundColor: tokens.surface },
   clipText: { flex: 1, fontSize: 14, color: tokens.ink },
   clipSave: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },

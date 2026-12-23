@@ -73,3 +73,7 @@ export function filterCount(filter: MemoFilter): number {
 export function filterKey(filter: MemoFilter): string {
   return JSON.stringify([words(filter.query), [...filter.types].sort(), [...filter.tags].sort()]);
 }
+
+export function toggled<T>(list: readonly T[], value: T): T[] {
+  return list.includes(value) ? list.filter((entry) => entry !== value) : [...list, value];
+}
