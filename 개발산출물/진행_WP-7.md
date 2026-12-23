@@ -3,7 +3,7 @@
 - **계획 ID:** [상용 서비스 계획](../계획/상용_서비스_계획.md)의 `WP-7` (선행 `WP-6` 관문 PR #34 머지 확인)
 - **근거:** [WP-7 구현 명세](명세/WP-7_구현명세.md), [요구사항](../docs/requirements.md) FR-CAP-10·11·NFR-08·09·12, [DESIGN.md](../DESIGN.md), [완료/진행_WP-6](완료/진행_WP-6.md)
 - **승인 범위:** 2026-12-19 사용자가 명세·진행 파일·인수인계 현행화만 요청했다. 같은 날 `Q-45`~`Q-51`을 추천안대로 확정하고 모든 Step의 계약·불변식·새 의존성을 승인했다. 구현은 `WP-7-1` 세션부터 시작하고, 커밋·push·PR은 주니어 4단계 몫이다.
-- **현재 상태:** `WP-7-1`(PR #35)·`WP-7-2`(PR #36, `05460b1`) 머지. `WP-7-3` PR #37 머지(`e9291bd`). 웹 목록 서식 커서 수정은 시니어 구현·타깃 테스트 완료, 주니어 4단계 대기(`step/WP-7-3-web-list`).
+- **현재 상태:** `WP-7-1`(PR #35)·`WP-7-2`(PR #36, `05460b1`) 머지. `WP-7-3` PR #37 머지(`e9291bd`). 웹 목록 서식 커서 수정은 PR #39 CI 통과·머지 대기(Codex 사용량 한도로 자동 리뷰 미실행).
 - **담당·충돌 파일:** 열린 PR 0건, 다른 활성 진행 파일 없음(2026-12-19 확인)
 
 ## 1. 전제 확인
@@ -128,7 +128,8 @@
 - **수정:** `app/src/features/editor/MemoEditor.web.tsx` — 목록 서식 뒤 커서를 고친 줄 끝에 둔다. 굵게·기울임은 그대로.
 - **시험:** `app/test/e2e/layout/memo-editor.spec.js` — `E-24b` 추가. 서식 클릭 뒤 두 프레임을 기다리는 `clickFormat`을 `E-24`의 글머리 클릭에도 적용(늦게 실행된 커서 이동이 다음 `fill`·전체 선택을 접어 실패했다). 기존 단언은 무변경.
 - **실행 결과:** `npm run typecheck`·`npm run lint` 통과, `npm test` 실패 0, `npm run export:web` 성공, `memo-editor.spec.js` 38건 통과(`LAYOUT_STRICT=1`, `http://127.0.0.1:18766` 정적 서버), `-g "E-24" --repeat-each=5` 15건 통과, 390px 화면 캡처 확인.
-- **미실행:** 다른 E2E spec, 서버 테스트, CI, 리뷰, Safari·실제 모바일 브라우저.
+- **미실행:** 다른 E2E spec, 서버 테스트, Safari·실제 모바일 브라우저.
+- **PR·CI·리뷰(주니어 4단계, Claude Sonnet 5.6):** [PR #39](https://github.com/choise-hun/dontcleanmydesk/pull/39), `5eba95f` CI 통과, 리뷰 지적 0건(Codex 사용량 한도로 자동 리뷰 미실행).
 
 ## 5. 겪은 문제
 
