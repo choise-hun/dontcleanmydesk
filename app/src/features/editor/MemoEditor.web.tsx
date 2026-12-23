@@ -994,7 +994,8 @@ export default function MemoEditor({
     requestAnimationFrame(() => {
       if (!target) return;
       target.focus();
-      target.setSelectionRange(selStart, selEnd);
+      // 목록은 커서를 줄 끝에 둔다. 줄 전체를 고른 채로 두면 이어서 친 글자가 본문을 지운다.
+      target.setSelectionRange(kind === 'ul' || kind === 'ol' ? selEnd : selStart, selEnd);
     });
   }
 
