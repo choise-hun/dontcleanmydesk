@@ -95,6 +95,7 @@ function Scrap({ page, item, placement, layer, area, onOpen, onMove }: {
       {(kind === 'media' || image) && <View style={[styles.preview, { height: clamp(windowWidth * 0.09, 52, 86) }]}>
         {image ? <View style={[StyleSheet.absoluteFill, item.type === 'image' && styles.photo]}>
           <Image source={{ uri: image }} onError={() => setFailed(image)} resizeMode="cover" style={StyleSheet.absoluteFill} />
+          {item.type === 'image' && Platform.OS === 'ios' && <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.desaturate]} />}
         </View>
           : item.type !== 'text' && item.type !== 'link' && <Text style={styles.previewText}>{MEDIA_LABELS[item.type]}</Text>}
       </View>}
@@ -196,7 +197,9 @@ const useStyles = themed((tokens, fonts) => StyleSheet.create({
   rule: { position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: tokens.line },
   gridLine: { backgroundColor: tokens.grid },
   ruleDown: { position: 'absolute', top: 0, bottom: 0, width: 1, backgroundColor: tokens.line },
-  photo: { filter: [{ grayscale: 1 }] },
+  // iOS의 grayscale 필터는 RN 기본(Stable) 빌드에서 꺼져 있어, 채도 없는 판을 saturation으로 겹쳐 흑백을 만든다. 회전한 가장자리에 판이 비치므로 조각 바탕색을 쓴다.
+  photo: Platform.OS === 'ios' ? { isolation: 'isolate' } : { filter: [{ grayscale: 1 }] },
+  desaturate: { backgroundColor: tokens.surface, mixBlendMode: 'saturation' },
   folios: { position: 'absolute', left: 0, right: 0, bottom: 12, flexDirection: 'row' },
   folio: { flex: 1, marginHorizontal: 18, paddingTop: 4, borderTopWidth: 1, borderTopColor: tokens.line, flexDirection: 'row', alignItems: 'center' },
   imprint: { flex: 1, fontFamily: mono, fontSize: 12, color: tokens.muted },
