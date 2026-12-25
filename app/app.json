@@ -38,6 +38,7 @@
       "chunking": { "mode": "granular" }
     },
     "plugins": [
+      "./scripts/withExtensionPlists",
       "expo-router",
       "expo-sqlite",
       ["expo-secure-store", { "faceIDPermission": false }],
@@ -51,7 +52,68 @@
         "photosPermission": "메모와 표지에 쓸 사진·영상을 고를 때 사진 보관함을 엽니다.",
         "cameraPermission": false,
         "microphonePermission": false
-      }]
+      }],
+      [
+        "expo-widgets",
+        {
+          "enableAndroid": true,
+          "groupIdentifier": "group.com.choisehun.dontcleanmydesk",
+          "widgets": [
+            {
+              "name": "QuickMemo",
+              "displayName": "메모 쓰기",
+              "description": "연습장에서 바로 메모 쓰기",
+              "android": {
+                "minWidth": 110,
+                "minHeight": 110,
+                "targetCellWidth": 2,
+                "targetCellHeight": 2,
+                "resizeMode": "none",
+                "initialLayout": "./src/widgets/QuickMemo.android.tsx"
+              },
+              "ios": {
+                "supportedFamilies": [
+                  "systemSmall"
+                ],
+                "initialLayout": "./src/widgets/QuickMemo.ios.tsx"
+              }
+            }
+          ]
+        }
+      ],
+      [
+        "expo-sharing",
+        {
+          "ios": {
+            "enabled": true,
+            "appGroupId": "group.com.choisehun.dontcleanmydesk",
+            "activationRule": {
+              "supportsText": true,
+              "supportsWebUrlWithMaxCount": 10,
+              "supportsImageWithMaxCount": 10,
+              "supportsMovieWithMaxCount": 10,
+              "supportsFileWithMaxCount": 10,
+              "supportsAttachmentsWithMaxCount": 10
+            }
+          },
+          "android": {
+            "enabled": true,
+            "singleShareMimeTypes": [
+              "text/plain",
+              "image/*",
+              "audio/*",
+              "video/*"
+            ],
+            "multipleShareMimeTypes": [
+              "text/plain",
+              "image/*",
+              "audio/*",
+              "video/*",
+              "*/*"
+            ]
+          }
+        }
+      ]
     ]
   }
 }

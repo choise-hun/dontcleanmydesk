@@ -1,3 +1,4 @@
+import { cancelWidget, useEntryGuard } from '@/features/incoming/entry';
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Platform, StyleSheet, Text, View } from 'react-native';
@@ -31,6 +32,8 @@ function Compose({ bookId, name, onClose, onSaved }: { bookId: string; name: str
   const dock = useRef<TypingDockHandle>(null);
   const [confirm, setConfirm] = useState(false);
 
+  useEntryGuard(attemptClose);
+
   function attemptClose() {
     const status = dock.current?.closeStatus();
     if (status === 'saving') return;
@@ -41,7 +44,7 @@ function Compose({ bookId, name, onClose, onSaved }: { bookId: string; name: str
   return <BottomSheet title="빠른 작성" onClose={attemptClose}
     notice={confirm && <View accessibilityLiveRegion="assertive" style={styles.confirm}>
       <Text accessibilityRole="alert" style={styles.confirmText}>수정 중인 내용을 버릴까요?</Text>
-      <TextButton testID="composeKeep" label="계속 작성" onPress={() => setConfirm(false)} />
+      <TextButton testID="composeKeep" label="계속 작성" onPress={() => { cancelWidget(); setConfirm(false); }} />
       <TextButton testID="composeDiscard" label="버리기" bad onPress={() => {
         if (dock.current?.closeStatus() === 'saving') return;
         dock.current?.discard();

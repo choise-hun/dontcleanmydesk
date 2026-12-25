@@ -4,6 +4,7 @@
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/metro-runtime": "~58.0.14",
+    "@expo/ui": "58.2.1",
     "@shopify/react-native-skia": "^2.14.0",
     "expo": "~58.0.16",
     "expo-audio": "58.0.9",
@@ -22,6 +23,7 @@
     "expo-sqlite": "~58.0.13",
     "expo-status-bar": "~58.0.3",
     "expo-video": "58.0.12",
+    "expo-widgets": "58.0.34",
     "matter-js": "^0.20.0",
     "react": "19.3.0",
     "react-dom": "^19.3.0",
@@ -47,7 +49,7 @@
     "ios": "expo start --ios",
     "export:web": "expo export --platform web && node scripts/build-sw.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run src && node --test test/design_rules.test.js test/guardrail_checklist.test.js test/build_sw.test.js test/api_url_guard.test.js",
+    "test": "vitest run src && node --test test/design_rules.test.js test/guardrail_checklist.test.js test/build_sw.test.js test/api_url_guard.test.js test/quick_memo.test.js",
     "postinstall": "setup-skia-web public",
     "lint": "expo lint"
   },
