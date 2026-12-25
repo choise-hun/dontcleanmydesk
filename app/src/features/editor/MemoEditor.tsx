@@ -477,10 +477,11 @@ export default function MemoEditor({ itemId, books, items, attachments, onSaved,
   </Modal>;
 }
 
+const mono = Platform.select({ ios: 'Menlo', default: 'monospace' });
 const useStyles = themed((theme, fonts) => StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.surface },
   head: { flexDirection: 'row', alignItems: 'center', minHeight: 52, borderBottomWidth: 1, borderBottomColor: theme.line },
-  heading: { fontFamily: fonts ? 'Pretendard' : undefined, flex: 1, fontSize: 18, fontWeight: '700', color: theme.ink },
+  heading: { fontFamily: mono, flex: 1, fontSize: 12, fontWeight: '700', color: theme.ink },
   unavailable: { fontFamily: fonts ? 'Pretendard' : undefined, paddingTop: 24, fontSize: 14, lineHeight: 22, color: theme.ink },
   bar: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, backgroundColor: theme.cream },
   barText: { fontFamily: fonts ? 'Pretendard' : undefined, flexGrow: 1, flexShrink: 1, fontSize: 14, color: theme.ink },
@@ -490,7 +491,7 @@ const useStyles = themed((theme, fonts) => StyleSheet.create({
   bad: { color: theme.bad },
   scroll: { flex: 1 },
   content: { paddingVertical: 16, gap: 12 },
-  date: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 13, color: theme.muted },
+  date: { fontFamily: mono, fontSize: 12, color: theme.muted },
   title: { fontFamily: fonts ? 'Pretendard' : undefined, minHeight: 44, paddingVertical: 8, paddingHorizontal: 0, borderBottomWidth: 1, borderBottomColor: theme.line, fontSize: 18, fontWeight: '700', color: inputInk(theme) },
   source: { minHeight: 44, justifyContent: 'center' },
   sourceText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, fontWeight: '700', color: theme.ink },

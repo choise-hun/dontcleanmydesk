@@ -1,3 +1,4 @@
+import { contents, issueNumbers } from '@/features/home/zine';
 import { useOpenedBook } from '@/features/home/recent';
 import { cancelWidget, useEntryGuard } from '@/features/incoming/entry';
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
@@ -62,7 +63,7 @@ function Compose({ bookId, name, onClose, onSaved }: { bookId: string; name: str
   </BottomSheet>;
 }
 
-function MemoRow({ item, attachments, openedAt, onPress }: { item: Item; attachments: readonly Attachment[]; openedAt: number; onPress: () => void }) {
+function MemoRow({ item, page, attachments, openedAt, onPress }: { item: Item; page: string; attachments: readonly Attachment[]; openedAt: number; onPress: () => void }) {
   const styles = useStyles();
   const label = displayTitle(item);
   const summary = item.content.split('\n').map((line) => line.trim())
@@ -77,6 +78,7 @@ function MemoRow({ item, attachments, openedAt, onPress }: { item: Item; attachm
     </View>
     <View style={styles.rowMeta}>
       {[...badges].map((badge) => <Text key={badge} style={styles.rowSub}>{badge}</Text>)}
+      <Text style={styles.rowDate}>p.{page}</Text>
       <Text style={styles.rowDate}>{formatMemoDate(item.createdAt, openedAt)}</Text>
     </View>
   </PressBox>;
@@ -88,6 +90,8 @@ function OpenBook({ book, userId, onRemoving }: { book: Book; userId?: string; o
   const navigation = useNavigation();
   const { books, items, attachments, collageStates, defaultBookId } = useNotes();
   const active = useMemo(() => items.filter((item) => item.bookId === book.id), [book.id, items]);
+  const issue = useMemo(() => issueNumbers(books).get(book.id), [book.id, books]);
+  const pages = useMemo(() => contents(active).pages, [active]);
   const stored = collageStates.find((state) => state.bookId === book.id) ?? null;
   const deskCount = items.filter((item) => item.bookId === defaultBookId).length;
   const memoFilter = useMemoFilter(active, attachments);
@@ -137,24 +141,33 @@ function OpenBook({ book, userId, onRemoving }: { book: Book; userId?: string; o
     }
   }
 
-  return <Frame title={name} actions={<>
+  return <Frame title={issue ? `No.${issue}  ${name}` : name} actions={<>
     <FilterToggle open={filterOpen && active.length > 0} count={filter ? memoFilter.count : 0} disabled={!active.length}
       onPress={() => setFilterOpen(!filterOpen)} />
-    <IconButton testID="toggleView" icon={list ? 'grid' : 'list'} label={list ? '콜라주로 전환' : '목록 보기로 전환'} onPress={() => setList(!list)} />
     <IconButton testID="bookMore" icon="more" label="더 보기" disabled={busy} onPress={() => setPanel('menu')} />
   </>}>
     {/* 콜라주에서는 조각 끌기가 iOS의 쓸어서 뒤로가기와 겹친다. */}
     <Stack.Screen options={{ gestureEnabled: list }} />
+    <View style={styles.tools}>
+      {[false, true].map(isList => <PressBox key={String(isList)} testID={list !== isList ? 'toggleView' : undefined}
+        accessibilityState={{ selected: list === isList }} onPress={() => setList(isList)}
+        style={[styles.tool, list === isList && styles.selected]}>
+        <Text style={[styles.toolText, list === isList && styles.strong]}>{isList ? '목차' : '스프레드'}</Text>
+      </PressBox>)}
+      <PressBox testID="bookEdit" disabled={busy} style={[styles.tool, styles.edit]} onPress={() => setPanel('sheet')}>
+        <Text style={styles.toolText}>편집</Text>
+      </PressBox>
+    </View>
     {filterOpen && active.length > 0 && <MemoFilterBar state={memoFilter} />}
     <View style={styles.stage}>
-      <NotebookSpread2D ref={spread} bookId={book.id} themeId={book.themeId} items={active} stored={stored} hidden={list} userId={userId}
+      <NotebookSpread2D ref={spread} issue={issue} pages={pages} bookId={book.id} themeId={book.themeId} items={active} stored={stored} hidden={list} userId={userId}
         filter={filter} onClearFilter={memoFilter.clear} onOpen={setEditing} onError={onCollageError} />
       {list && <View style={styles.list}>
         {!active.length ? <Text style={styles.empty}>{EMPTY_NOTEBOOK}</Text>
           : !memoFilter.matched.length ? <NoMatches onClear={memoFilter.clear} />
             : <FlatList testID="bookList" data={memoFilter.matched} keyExtractor={(item) => item.id} contentContainerStyle={styles.listContent}
               keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" renderItem={({ item }) =>
-                <MemoRow item={item} attachments={attachments} openedAt={openedAt} onPress={() => {
+                <MemoRow item={item} page={pages.get(item.id)!} attachments={attachments} openedAt={openedAt} onPress={() => {
                   void notes.recordItemSeen([item.id], { touchBookId: book.id }).catch(onCollageError);
                   setEditing(item.id);
                 }} />} />}
@@ -224,6 +237,12 @@ const useStyles = themed((tokens, fonts) => StyleSheet.create({
     minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, borderBottomWidth: 1, borderBottomColor: tokens.line,
   },
   title: { flex: 1, fontFamily: mono, fontSize: 12, fontWeight: '700', letterSpacing: 0.96, color: tokens.ink },
+  tools: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 10, borderBottomWidth: 1, borderBottomColor: tokens.line },
+  tool: { minHeight: 44, minWidth: 44, paddingHorizontal: 12, justifyContent: 'center' },
+  toolText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, color: tokens.ink },
+  strong: { fontWeight: '700' },
+  selected: { backgroundColor: tokens.selectBg },
+  edit: { marginLeft: 'auto' },
   stage: { flex: 1, paddingTop: 12, paddingHorizontal: 10, paddingBottom: 14 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
   empty: { fontFamily: fonts ? 'Pretendard' : undefined, padding: 16, fontSize: 14, lineHeight: 22, textAlign: 'center', color: tokens.muted },

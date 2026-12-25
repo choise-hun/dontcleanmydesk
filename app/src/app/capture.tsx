@@ -142,14 +142,14 @@ export default function Capture() {
 const useStyles = themed((tokens, fonts) => StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end', backgroundColor: tokens.bg },
   sheet: { maxHeight: '100%', padding: 16, gap: 10, backgroundColor: tokens.paper, borderRadius: tokens.radiusBlock },
-  title: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 19, fontWeight: '700', color: tokens.ink },
+  title: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 16, fontWeight: '700', color: tokens.ink },
   text: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 15, color: tokens.ink },
   name: { flexShrink: 1 },
   contents: { gap: 10, paddingVertical: 12 },
   row: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   button: { minHeight: 44, minWidth: 44, paddingHorizontal: 12, justifyContent: 'center', flexShrink: 1 },
   primary: { backgroundColor: tokens.fill1Solid, borderRadius: tokens.radiusBlock },
-  primaryText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 15, color: tokens.fill1Ink, fontWeight: '700' },
+  primaryText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, color: tokens.fill1Ink, fontWeight: '700' },
   disabled: { backgroundColor: tokens.muted },
   error: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 15, color: tokens.bad },
 }));

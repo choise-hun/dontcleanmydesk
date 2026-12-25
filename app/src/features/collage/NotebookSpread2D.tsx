@@ -35,17 +35,20 @@ export interface NotebookSpreadHandle { place(item: Item): void }
 
 interface Gesture { touch: string | number; pageX: number; pageY: number; x: number; y: number; placement: Placement; point: Point2D | null }
 
-function Scrap({ item, placement, layer, area, onOpen, onMove }: {
-  item: Item; placement: Placement; layer: number; area: Area;
+function Scrap({ page, item, placement, layer, area, onOpen, onMove }: {
+  page: string; item: Item; placement: Placement; layer: number; area: Area;
   onOpen: (id: string) => void; onMove: (placement: Placement, point: Point2D) => void;
 }) {
   const styles = useStyles();
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const gesture = useRef<Gesture | null>(null);
   const [drag, setDrag] = useState<Point2D | null>(null);
+  const caption = `fig. ${String(layer + 1).padStart(2, '0')} p.${page}`;
+  const [failed, setFailed] = useState<string | null>(null);
   const kind = pieceKind(item.type);
   // 글 조각은 글자만 그리되, 링크 대표 이미지(FR-THM-05)와 사용자가 직접 고른 썸네일은 보인다(FR-THM-06, DEF-030).
-  const image = useFileUrl(kind === 'media' || item.type === 'link' || item.thumbnailSource === 'user' ? item.thumbnailLocalUri : null);
+  const source = useFileUrl(kind === 'media' || item.type === 'link' || item.thumbnailSource === 'user' ? item.thumbnailLocalUri : null);
+  const image = source === failed ? null : source;
   const label = displayTitle(item);
   const url = item.sourceUrl ?? extractLinkCards(item.content)[0];
   const domain = item.type === 'link' && url && isValidLinkUrl(url) ? new URL(url).hostname : null;
@@ -90,9 +93,13 @@ function Scrap({ item, placement, layer, area, onOpen, onMove }: {
     <PressBox accessibilityLabel={label} style={[styles.scrap, item.type !== 'text' && styles.scrapPlain, kind === 'media' && styles.scrapMedia, drag && styles.scrapLifted]}
       onPress={() => onOpen(item.id)}>
       {(kind === 'media' || image) && <View style={[styles.preview, { height: clamp(windowWidth * 0.09, 52, 86) }]}>
-        {image ? <Image source={{ uri: image }} resizeMode="cover" style={StyleSheet.absoluteFill} />
+        {image ? <View style={[StyleSheet.absoluteFill, item.type === 'image' && styles.photo]}>
+          <Image source={{ uri: image }} onError={() => setFailed(image)} resizeMode="cover" style={StyleSheet.absoluteFill} />
+          {item.type === 'image' && Platform.OS === 'ios' && <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.desaturate]} />}
+        </View>
           : item.type !== 'text' && item.type !== 'link' && <Text style={styles.previewText}>{MEDIA_LABELS[item.type]}</Text>}
       </View>}
+      <Text style={styles.caption}>{caption}</Text>
       {domain && <Text numberOfLines={1} style={styles.domain}>{domain}</Text>}
       <Text numberOfLines={2} style={styles.scrapTitle}>{label}</Text>
     </PressBox>
@@ -112,11 +119,13 @@ const Paper = memo(function Paper({ paper, width, height }: Area & { paper: Pape
   </View>;
 });
 
-export default function NotebookSpread2D({ ref, themeId, onOpen, onClearFilter, ...props }: NotebookSpreadProps & {
+export default function NotebookSpread2D({ ref, issue, pages, themeId, onOpen, onClearFilter, ...props }: NotebookSpreadProps & {
+  issue: string | undefined; pages: ReadonlyMap<string, string>;
   ref?: Ref<NotebookSpreadHandle>; themeId: string | null; onOpen: (id: string) => void; onClearFilter: () => void;
 }) {
   const styles = useStyles();
   const { items, filter, hidden } = props;
+  const wide = useWindowDimensions().width >= 960;
   const { target, visible, byId, pool, setWidth, place, shuffle, move, markOpened } = useNotebookSpread({ ...props, subscribeLeave });
   const [area, setArea] = useState<Area | null>(null);
   const [sheet, setSheet] = useState<Area>({ width: 0, height: 0 });
@@ -134,19 +143,26 @@ export default function NotebookSpread2D({ ref, themeId, onOpen, onClearFilter, 
   return <View testID="spread" accessibilityLabel="콜라주" style={[styles.spread, hidden && styles.hidden]}>
     <View style={styles.pageHead}>
       <Text maxFontSizeMultiplier={2} style={styles.count}>{visible.length} / {pool.length} IN VIEW · {filter ? 'FILTERED' : 'RANDOM'}</Text>
-      {pool.length > 0 && <PressBox testID="shuffleBtn" accessibilityLabel="다른 조각 섞기" disabled={!target} style={styles.shuffle} onPress={mix}>
-        <Text style={styles.shuffleText}>↻ 다른 조각 섞기</Text>
+      {pool.length > 0 && <PressBox testID="shuffleBtn" accessibilityLabel="다음 장 넘기기" disabled={!target} style={styles.shuffle} onPress={mix}>
+        <Text style={styles.shuffleText}>다음 장 넘기기</Text>
       </PressBox>}
     </View>
     <View style={styles.paper} onLayout={({ nativeEvent: { layout } }) => { if (layout.width > 0) setSheet({ width: layout.width, height: layout.height }); }}>
       <Paper paper={themeId === 'plain' || themeId === 'ruled' ? themeId : 'grid'} width={sheet.width} height={sheet.height} />
+      <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.folios}>
+        {(wide ? ['01', '02'] : ['01']).map(side => <View key={side} style={styles.folio}>
+          <Text maxFontSizeMultiplier={2} numberOfLines={1} style={styles.imprint}>DON’T CLEAN MY DESK{issue && ` — No.${issue}`}</Text>
+          <Text maxFontSizeMultiplier={2} style={styles.side}>{side}</Text>
+        </View>)}
+      </View>
+      {wide && <View pointerEvents="none" style={styles.fold} />}
       <View style={styles.canvas} onLayout={({ nativeEvent: { layout } }) => {
         if (layout.width <= 0) return;
         setArea({ width: layout.width, height: layout.height });
         setWidth(layout.width);
       }}>
         {area && <Animated.View style={[StyleSheet.absoluteFill, { opacity }]}>
-          {visible.map((placement, layer) => <Scrap key={placement.itemId} item={byId.get(placement.itemId)!} layer={layer}
+          {visible.map((placement, layer) => <Scrap key={placement.itemId} page={pages.get(placement.itemId)!} item={byId.get(placement.itemId)!} layer={layer}
             placement={placement} area={area} onMove={move} onOpen={(id) => { markOpened(id); onOpen(id); }} />)}
         </Animated.View>}
         {!items.length && <View pointerEvents="none" style={styles.center}><Text style={styles.empty}>{EMPTY_NOTEBOOK}</Text></View>}
@@ -175,16 +191,25 @@ const useStyles = themed((tokens, fonts) => StyleSheet.create({
   },
   // 큰 글자에서는 섞기 버튼이 다음 줄로 내려간다.
   count: { flexGrow: 1, flexShrink: 1, fontFamily: mono, fontSize: 12, fontWeight: '700', color: tokens.muted },
-  shuffle: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 6 },
-  shuffleText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 12, fontWeight: '700', color: tokens.ink },
-  paper: { flex: 1, paddingLeft: 22, paddingRight: 10, paddingBottom: 58 },
+  shuffle: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 10, backgroundColor: tokens.fill1Solid },
+  shuffleText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 12, fontWeight: '700', color: tokens.fill1Ink },
+  paper: { flex: 1, paddingHorizontal: 18, paddingBottom: 58 },
   rule: { position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: tokens.line },
   gridLine: { backgroundColor: tokens.grid },
   ruleDown: { position: 'absolute', top: 0, bottom: 0, width: 1, backgroundColor: tokens.line },
+  // iOS의 grayscale 필터는 RN 기본(Stable) 빌드에서 꺼져 있어, 채도 없는 판을 saturation으로 겹쳐 흑백을 만든다. 회전한 가장자리에 판이 비치므로 조각 바탕색을 쓴다.
+  photo: Platform.OS === 'ios' ? { isolation: 'isolate' } : { filter: [{ grayscale: 1 }] },
+  desaturate: { backgroundColor: tokens.surface, mixBlendMode: 'saturation' },
+  folios: { position: 'absolute', left: 0, right: 0, bottom: 12, flexDirection: 'row' },
+  folio: { flex: 1, marginHorizontal: 18, paddingTop: 4, borderTopWidth: 1, borderTopColor: tokens.line, flexDirection: 'row', alignItems: 'center' },
+  imprint: { flex: 1, fontFamily: mono, fontSize: 12, color: tokens.muted },
+  side: { marginRight: 56, fontFamily: mono, fontSize: 14, fontWeight: '700', color: tokens.ink },
+  fold: { position: 'absolute', left: '50%', top: 0, bottom: 0, width: 1, backgroundColor: tokens.muted },
+  caption: { fontFamily: mono, fontSize: 12, lineHeight: 16, color: tokens.ink },
   canvas: { flex: 1 },
   scrapBox: { position: 'absolute' },
   scrap: {
-    minHeight: 44, gap: 4, paddingVertical: 8, paddingHorizontal: 10, borderWidth: 1, borderColor: tokens.line, borderRadius: tokens.radiusCard,
+    minHeight: 44, gap: 4, paddingVertical: 8, paddingHorizontal: 10, borderWidth: 1, borderColor: tokens.seamHairline, borderRadius: tokens.radiusCard,
     backgroundColor: tokens.cream, boxShadow: tokens.shadowAmbient,
   },
   scrapPlain: { backgroundColor: tokens.surface },

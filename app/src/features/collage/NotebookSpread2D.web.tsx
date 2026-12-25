@@ -11,9 +11,9 @@ import rawStyles from './collage2d.module.css';
 
 const styles = rawStyles as Record<string, string>;
 const pieceGeometry = {
-  text: { width: 'clamp(118px, 18vw, 194px)', verticalMargin: 39 },
-  link: { width: 'clamp(134px, 19vw, 208px)', verticalMargin: 39 },
-  media: { width: 'clamp(108px, 16vw, 176px)', verticalMargin: 68 },
+  text: { width: 'clamp(118px, 18vw, 194px)', verticalMargin: 46 },
+  link: { width: 'clamp(134px, 19vw, 208px)', verticalMargin: 58 },
+  media: { width: 'clamp(108px, 16vw, 176px)', verticalMargin: 90 },
   imageMargin: 45,
 };
 
@@ -47,8 +47,8 @@ function bounded({ x, y }: Point2D): Point2D {
   return { x: clamp(x, -0.5, 0.5), y: clamp(y, -aspect / 2, aspect / 2) };
 }
 
-function Scrap({ item, placement, layer, onOpen, onMove }: {
-  item: Item; placement: Placement; layer: number;
+function Scrap({ page, item, placement, layer, onOpen, onMove }: {
+  page: string; item: Item; placement: Placement; layer: number;
   onOpen: (id: string, trigger: HTMLButtonElement) => void;
   onMove: (placement: Placement, point: Point2D) => void;
 }) {
@@ -56,9 +56,12 @@ function Scrap({ item, placement, layer, onOpen, onMove }: {
   const preventClick = useRef(false);
   const [drag, setDrag] = useState<Point2D | null>(null);
   const [focused, setFocused] = useState(false);
+  const caption = `fig. ${String(layer + 1).padStart(2, '0')} p.${page}`;
+  const [failed, setFailed] = useState<string | null>(null);
   const kind = item.type === 'text' || item.type === 'link' ? item.type : 'media';
   // 글 조각은 글자만 그리되, 링크 대표 이미지(FR-THM-05)와 사용자가 직접 고른 썸네일은 보인다(FR-THM-06, DEF-030).
-  const image = useFileUrl(kind === 'media' || item.type === 'link' || item.thumbnailSource === 'user' ? item.thumbnailLocalUri : null);
+  const source = useFileUrl(kind === 'media' || item.type === 'link' || item.thumbnailSource === 'user' ? item.thumbnailLocalUri : null);
+  const image = source === failed ? null : source;
   const label = displayTitle(item);
   const url = item.sourceUrl ?? extractLinkCards(item.content)[0];
   const domain = item.type === 'link' && url && isValidLinkUrl(url) ? new URL(url).hostname : null;
@@ -123,15 +126,17 @@ function Scrap({ item, placement, layer, onOpen, onMove }: {
       onOpen(item.id, event.currentTarget);
     }}>
     {(kind === 'media' || image) && <span className={styles.preview} aria-hidden="true">
-      {image ? <img src={image} alt="" draggable={false} />
+      {image ? <img src={image} onError={() => setFailed(image)} alt="" draggable={false} />
         : { text: '', link: '', image: '이미지', video: '동영상', music: '오디오' }[item.type]}
     </span>}
+    <span className={styles.caption}>{caption}</span>
     {domain && <span className={styles.domain}>{domain}</span>}
     <span className={styles.scrapTitle}>{label}</span>
   </button>;
 }
 
-export default function NotebookSpread2D({ ref, book, items, stored, hidden, userId, filter, onClearFilter, onOpen, onError }: {
+export default function NotebookSpread2D({ ref, issue, pages, book, items, stored, hidden, userId, filter, onClearFilter, onOpen, onError }: {
+  issue: string | undefined; pages: ReadonlyMap<string, string>;
   ref?: Ref<NotebookSpreadHandle>; book: Book; items: readonly Item[]; stored: CollageState | null;
   hidden: boolean; userId?: string;
   filter: SpreadFilter | null; onClearFilter: () => void;
@@ -163,12 +168,18 @@ export default function NotebookSpread2D({ ref, book, items, stored, hidden, use
     <div className={styles.pageHead}>
       <span data-align-group={pool.length ? 'pageHead:center-y' : undefined}>{visible.length} / {pool.length} IN VIEW · {filter ? 'FILTERED' : 'RANDOM'}</span>
       {!!pool.length && <button id="nbShuffleBtn" type="button" onClick={shuffle}
-        data-align-group="pageHead:center-y" disabled={!target}>↻ 다른 조각 섞기</button>}
+        data-align-group="pageHead:center-y" disabled={!target}>다음 장 넘기기</button>}
     </div>
     <div className={styles.paper} data-paper={paper}>
+      <footer className={styles.folios} aria-hidden="true">
+        {['01', '02'].map(side => <div key={side}>
+          <span>DON’T CLEAN MY DESK{issue && ` — No.${issue}`}</span><b>{side}</b>
+        </div>)}
+      </footer>
+      <span id="nbFold" aria-hidden="true" className={styles.fold} />
       <div className={styles.canvas} ref={canvas}>
         <div key={shuffles} className={styles.pieces} data-shuffled={shuffles > 0}>
-          {visible.map((placement, layer) => <Scrap key={placement.itemId} item={byId.get(placement.itemId)!} layer={layer}
+          {visible.map((placement, layer) => <Scrap key={placement.itemId} page={pages.get(placement.itemId)!} item={byId.get(placement.itemId)!} layer={layer}
             placement={placement} onMove={move} onOpen={(id, trigger) => {
               markOpened(id);
               onOpen(id, trigger);

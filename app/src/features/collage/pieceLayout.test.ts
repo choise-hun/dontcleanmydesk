@@ -22,9 +22,9 @@ describe('pieceLayout', () => {
     expect(pieceFrame('image', { x: 0, y: 0 }, area, { ...phone, windowWidth: 2000 }).width).toBe(176);
     const corner = pieceFrame('text', { x: 0.5, y: aspect / 2 }, area, phone);
     expect(corner.x).toBe(area.width - 118 / 2 - 5);
-    expect(corner.y).toBe(area.height - 39);
-    expect(pieceFrame('text', { x: -0.5, y: -aspect / 2 }, area, { ...phone, hasImage: true }).y).toBe(84);
-    expect(pieceFrame('text', { x: -0.5, y: -aspect / 2 }, area, { ...phone, fontScale: 2 }).y).toBe(78);
+    expect(corner.y).toBe(area.height - 46);
+    expect(pieceFrame('text', { x: -0.5, y: -aspect / 2 }, area, { ...phone, hasImage: true }).y).toBe(91);
+    expect(pieceFrame('text', { x: -0.5, y: -aspect / 2 }, area, { ...phone, fontScale: 2 }).y).toBe(92);
   });
 
   it('판이 조각보다 낮으면 가운데에 둔다', () => {
