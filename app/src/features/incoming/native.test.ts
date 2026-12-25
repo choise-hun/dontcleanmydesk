@@ -92,3 +92,15 @@ it('Android에서 앱이 뜨기 전에 놓친 공유는 첫 진입 때 연다', 
   const ios = await import('@/app/+native-intent');
   expect(await ios.redirectSystemPath({ path: 'dontcleanmydesk:///', initial: true })).toBe('dontcleanmydesk:///');
 });
+
+it('Android 시작 때 이미 받은 공유는 다시 열지 않고 새 공유만 연다', async () => {
+  const incoming = await coldShare(null);
+  const { redirectSystemPath } = await import('@/app/+native-intent');
+  const start = { path: 'dontcleanmydesk:///', initial: true };
+  expect(await redirectSystemPath(start)).toBe(start.path);
+  world.raw = [{ shareType: 'text', value: 'B' }];
+  expect(await redirectSystemPath(start)).toBe('/capture');
+  expect(incoming.snapshot().draft?.content).toBe('B');
+  incoming.discard(incoming.snapshot().id);
+  expect(await redirectSystemPath(start)).toBe(start.path);
+});

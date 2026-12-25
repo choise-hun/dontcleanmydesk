@@ -6,6 +6,9 @@ import { fillRandom } from '@/platform/random';
 
 import { type AttachmentKind, checkFile, classifyText, classifyUrl } from './capture';
 import { localDb } from './localDb';
+import { NotesError } from './notesError';
+
+export { NotesError, type NotesErrorCode } from './notesError';
 
 export type { ItemType } from '@/core/types';
 export type ThumbnailSource =
@@ -95,7 +98,6 @@ export const CONTENT_COLORS: readonly string[] = [
   '#c8a88b', '#aab1a0', '#c5ac95', '#ac99a0', '#a9b8bd', '#cebb87', '#c5a29a', '#b2a9a0',
 ];
 
-export type NotesErrorCode = 'unavailable' | 'quota' | 'book_unavailable' | 'empty' | 'write_failed' | 'invalid' | 'default_book';
 export type CoverPresetId = typeof COVER_PRESET_IDS[number];
 /** coverImage: Blob이면 교체, null이면 제거, 생략이면 유지(D-B5). coverPreset은 이미지가 없을 때·읽기 실패 때의 대체 표지다. */
 export type PaperStyle = 'plain' | 'grid' | 'ruled';
@@ -113,13 +115,6 @@ export interface EditorUpdateInput {
   base: EditorPatch;
   patch: EditorPatch;
   draftFiles?: ReadonlyMap<string, Blob & { name?: string }>;
-}
-
-export class NotesError extends Error {
-  constructor(readonly code: NotesErrorCode, message: string = code, readonly cause?: unknown) {
-    super(message, { cause });
-    this.name = 'NotesError';
-  }
 }
 
 export type PageSide = 'left' | 'right' | 'desk';

@@ -1,6 +1,5 @@
-import {
-  NotesError, type LocalDb, type NotesErrorCode, type StoredFile, type TxGot, type TxRead, type TxWrite,
-} from './notes';
+import type { LocalDb, StoredFile, TxGot, TxRead, TxWrite } from './notes';
+import { NotesError, type NotesErrorCode } from './notesError';
 
 export interface SqlDriver {
   exec(sql: string): Promise<unknown>;

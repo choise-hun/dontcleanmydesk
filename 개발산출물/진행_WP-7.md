@@ -3,7 +3,7 @@
 - **계획 ID:** [상용 서비스 계획](../계획/상용_서비스_계획.md)의 `WP-7` (선행 `WP-6` 관문 PR #34 머지 확인)
 - **근거:** [WP-7 구현 명세](명세/WP-7_구현명세.md), [요구사항](../docs/requirements.md) FR-CAP-10·11·NFR-08·09·12, [DESIGN.md](../DESIGN.md), [완료/진행_WP-6](완료/진행_WP-6.md)
 - **승인 범위:** 2026-12-19 사용자가 명세·진행 파일·인수인계 현행화만 요청했다. 같은 날 `Q-45`~`Q-51`을 추천안대로 확정하고 모든 Step의 계약·불변식·새 의존성을 승인했다. 구현은 `WP-7-1` 세션부터 시작하고, 커밋·push·PR은 주니어 4단계 몫이다.
-- **현재 상태:** WP-7-4 PR #40 머지 완료. Android 후속 [PR #41](https://github.com/choise-hun/dontcleanmydesk/pull/41)의 플랫폼 분리와 전체 회귀 결과는 §4.12에 있다. PR #41 머지 확인(978d3e7). [WP-7 관문](결과/WP-7_관문.md) 조건부 통과(§4.13), [PR #42](https://github.com/choise-hun/dontcleanmydesk/pull/42) 머지 확인(f75d2b6). 관문이 기한을 정한 DEF-035·036을 수정했다(§4.15). [PR #43](https://github.com/choise-hun/dontcleanmydesk/pull/43) 머지 확인(b2f655e). WP-7B-1 PR #44 머지 확인(5652b2c). WP-7B-2 구현(§4.19)과 주니어 4단계(§4.20) 완료, [PR #45](https://github.com/choise-hun/dontcleanmydesk/pull/45) 사용자 머지 대기.
+- **현재 상태:** WP-7-4 PR #40 머지 완료. Android 후속 [PR #41](https://github.com/choise-hun/dontcleanmydesk/pull/41)의 플랫폼 분리와 전체 회귀 결과는 §4.12에 있다. PR #41 머지 확인(978d3e7). [WP-7 관문](결과/WP-7_관문.md) 조건부 통과(§4.13), [PR #42](https://github.com/choise-hun/dontcleanmydesk/pull/42) 머지 확인(f75d2b6). 관문이 기한을 정한 DEF-035·036을 수정했다(§4.15). [PR #43](https://github.com/choise-hun/dontcleanmydesk/pull/43) 머지 확인(b2f655e). WP-7B-1 PR #44 머지 확인(5652b2c). WP-7B-2 구현(§4.19)과 주니어 4단계(§4.20) 완료, [PR #45](https://github.com/choise-hun/dontcleanmydesk/pull/45) 머지 확인(107c919). [WP-7B 관문](결과/WP-7B_관문.md) 조건부 통과(§4.22).
 - **담당·충돌 파일:** `진행_레거시제거.md` 및 `server/bin/`의 기존 로컬 변경은 별도 작업으로 보존한다.
 
 ## 1. 전제 확인
@@ -48,8 +48,8 @@
 | `WP-7-4` | 노트 펼침·목록·검색 | **[시니어]** + [주니어] 4단계 | 명세 §3·§7 | [결과](결과/WP-7-4_노트_펼침.md) | 배치 유지, 기존 웹 E2E 단언 유지 | 높음 / Claude | 완료(PR #40·#41 머지, 978d3e7) |
 | `WP-7` 관문 | 적대적 리뷰(하네스 §5) | 다른 회사 모델 | 위 결과·PR | `결과/WP-7_관문.md` | S1 0건, S2 처리 | 높음 / Codex·GPT | 조건부 통과(§4.13, PR #42 머지). DEF-035·036 수정(§4.15) |
 | `WP-7B-1` | 로그인·동기화·설정 | **[시니어]** + [주니어] 4단계 | 명세 §3·§8 | `결과/WP-7B-1_동기화_설정.md` | 실제 서버로 웹↔앱 왕복, A↔B 격리 | 높음 / Claude | 완료(PR #44 머지 2026-12-25) |
-| `WP-7B-2` | 공유·위젯(시안 먼저) | **[시니어]** + [주니어] 4단계 | 명세 §3·§9, 시안 | `결과/WP-7B-2_공유_위젯.md` | 공유한 링크가 고른 노트에 저장, 위젯 탭으로 포커스 | 높음 / Claude | 4단계 완료·머지 대기(PR #45) |
-| `WP-7B` 관문 | 적대적 리뷰 | 다른 회사 모델 | 위 결과·PR | `결과/WP-7B_관문.md` | S1 0건, S2 처리 | 높음 / Codex·GPT | 대기 |
+| `WP-7B-2` | 공유·위젯(시안 먼저) | **[시니어]** + [주니어] 4단계 | 명세 §3·§9, 시안 | `결과/WP-7B-2_공유_위젯.md` | 공유한 링크가 고른 노트에 저장, 위젯 탭으로 포커스 | 높음 / Claude | 완료(PR #45 머지) |
+| `WP-7B` 관문 | 적대적 리뷰 | 다른 회사 모델 | 위 결과·PR | `결과/WP-7B_관문.md` | S1 0건, S2 처리 | 높음 / Codex·GPT | 조건부 통과(§4.22) |
 
 **담당 판정 근거:** 여섯 Step 모두 웹과 같은 저장소 계약을 공유하고(②), 동시성·파일 수명·토큰 회전처럼 표로 다 적기 어려운 계약에 기댄다(③).
 
@@ -284,6 +284,21 @@
 - iOS App Group에 공유 사본이 남는 문제는 계약 판단이라 관문으로 넘겼다(결과 §5).
 - WP-7R 문서와 계획·인수인계의 WP-7R 줄은 커밋에서 뺐다. §4.18·4.19의 '미커밋'은 작성 당시 상태다.
 
+### 4.21 WP-7B 관문 전 Metro 순환 참조 제거 (2026-12-25)
+
+- PR #45 머지 확인 후 origin/main 107c919에서 step/WP-7B-gate 분기. 사용자 지시로 이번 수정·검증 기록만 로컬 커밋한다. 관문 세션에서 같은 브랜치에 관문 변경을 추가해 PR 하나로 게시할 예정. 기존 WP-7R 관련 변경은 제외한다.
+- app/src/data/notes.ts:8 → localDb.ts:1 → sqliteDb.ts:1 → notes.ts 순환과 웹 localDb.web.ts:1 → notes.ts 역참조를 확인했다. notesError.ts에 NotesError·NotesErrorCode 정의를 그대로 옮기고 notes.ts에서 재수출했다. sqliteDb.ts·localDb.web.ts는 notes.ts에서 타입만 가져온다. 오류 코드·메시지·생성자·DB 동작은 유지했다.
+- app/src/data/localDb.test.ts에서 notes 모듈 로드를 차단하고 네이티브·웹 DB 초기화를 각각 검사했다. 수정 전 각 경로의 런타임 import에서 실패했다. 수정 후 app에서 ./node_modules/.bin/vitest run src/data/{localDb,notes,sqliteDb}.test.ts 3파일 106개, npm run typecheck, npm run lint 통과.
+- ~/Documents/RemoteBuild/desk android 종료 0. x86_64 debug 빌드 10분 15초, 서버 APK와 설치본 SHA-256 일치(86173cfc…6840f). evidence/20261225-185346의 android.log·ui.log·PNG·XML 확인. 콜드 시작 → 홈 → 더 보기 → 설정 → 홈 통과. 새 logs/metro에서 expo-sqlite 번들 로드 및 Require cycle 0건 확인. Android 전송 뒤 변경된 두 파일은 웹 전용 localDb.web.ts와 localDb.test.ts뿐이다.
+- 최종 소스로 ~/Documents/RemoteBuild/desk web 종료 0. dist/index.html·sw.js 확인(BUILD_ID=29c462f2ed7b). uuid·eslint 지원 종료, Expo userInterfaceStyle·네이티브 의존성 경고는 남음. iOS·실기기·웹 브라우저 조작·전체 회귀·관문·게시 미실행.
+
+### 4.22 WP-7B 독립 관문 (2026-12-25 KST, Codex GPT-6)
+
+- 사용자 채팅에서 c76e95e 유지 및 관문 수정·테스트·기록을 step/WP-7B-gate 한 PR로 main에 게시하고 CI·리뷰 처리하도록 승인. 머지·배포 제외. 기존 계획·WP-7R·메모의 사전 명세 변경 제외.
+- [결과·반례·명령 및 변이 세부](결과/WP-7B_관문.md). DEF-038(S1 계정 변경 후 공유 재노출)·039(S2 Android 중복 진입) 39badf3 수정. DEF-040(S2 App Group 만료·동명 교체) WP-8 착수 전까지 해결, DEF-041(S3 P25 근거) 정정. 미해결 S1 0, 조건부 통과.
+- app에서 vitest run 대상 156건, node --test API URL·QuickMemo 2건, 임시 공격 5건, npm run typecheck·lint 통과. 가드 5곳 각각 실패 및 복원 통과. ~/Documents/RemoteBuild/desk verify·web 종료 0, Mac expo prebuild·pod install·xcodebuild Debug Simulator 종료 0. 실기기·서명·실서버·4폭 및 OS 공유/위젯 전체 시나리오는 미검증.
+- 게시 후 bash ~/config/bin/pr-wait.sh로 최신 CI와 리뷰를 판정한다. 중앙 하네스 §6은 별도 config 저장소에 추가만 하고 게시하지 않는다.
+
 ## 5. 겪은 문제
 
 | 날짜 | 문제 | 원인 | 처리 | 연결 |
@@ -305,16 +320,11 @@
 ## 6. 다음 세션 시작 지시
 
 ```text
-# 적대적 리뷰어 (Codex/GPT 권장, 구현하지 않은 새 세션) — 대기능 WP-7B 관문 리뷰
-
-.team_docs/하네스_엔지니어링_규칙.md §5·§5.1과 .team_docs/프롬프트_템플릿_4단계.md 5단계를 따른다.
-선행 조건: 사용자가 PR #45를 머지한 뒤 `gh pr view 45`로 MERGED를 확인한다. 미커밋 변경(WP-7R 문서 등)을 보존한 채 main을 origin/main으로 fast-forward 동기화한다.
-대상: 대기능 WP-7B, PR #44(WP-7B-1)·PR #45(WP-7B-2), 명세 개발산출물/명세/WP-7_구현명세.md §8·§9, 화면계약_앱_설정.md·화면계약_앱_공유_위젯.md, 진행 개발산출물/진행_WP-7.md §4.16~§4.20.
-순서: 구현자의 테스트와 기록을 열기 전에 명세의 목표·불변식만 보고 반례부터 적는다.
-반드시 판정할 것: ① 로그인 복원 예외(src/features/incoming/native.ts)가 계정 격리를 깨지 않는지 ② iOS App Group에 남는 공유 사본의 삭제 시점과 계약(결과/WP-7B-2_공유_위젯.md §5) ③ 공유 저장 중 교체·실패·계정 전환 경합 ④ 토큰 회전과 로그아웃 ⑤ Android 첫 진입 때 남은 공유를 여는 처리(missedShare)가 이미 처리한 공유를 다시 열지 않는지.
-범위: 대상 코드·테스트·문서. 공격 테스트와 재실행은 허용하고 수정은 S1·S2의 재현 테스트와 최소 수정만 한다. 핵심 가드 3곳 이상을 변형해 테스트가 실패하는지 본다. Android는 ~/Documents/RemoteBuild/desk, iOS는 Mac에서 확인한다.
-Git 처리: 커밋하지 않는다. 수정은 작업 트리에 남기고 주니어 4단계가 게시한다. 머지·배포는 하지 않는다.
-완료 기준: S1 0건, S2 전부 수정 또는 기한 기록. 개발산출물/결과/WP-7B_관문.md에 통과 / 조건부 통과 / 차단을 적고 진행 파일·인수인계 메모를 맞춘다.
-아직 하지 말 것: WP-7R·WP-8 착수.
-권장 effort / 추천 모델: 높음 / Codex·GPT
+1단계 시니어 — WP-7B 후속 DEF-040 계약 검토
+선행 조건: step/WP-7B-gate PR의 사용자 머지 확인 후 기존 변경을 보존하면서 main을 origin/main과 안전하게 동기화한다.
+목표: WP-8 전 iOS 공유 사본의 수신별 소유권과 삭제 시점을 확정할 명세를 마련한다.
+범위: WP-7 명세 §9·관문 결과·설치 SDK와 확장 코드를 대조한다. 동명 교체, 재시도, 명시적 폐기, 전환·재시작, 만료와 외부 원본 보호에 대한 수용 조건과 테스트를 정한다.
+완료 기준: 승인 필요한 계약 변경과 검증 계획, 다음 구현 담당을 기록한다.
+Git 처리: 게시·머지·배포 금지. 명세만 다루며 WP-7R·WP-8 구현은 하지 않는다.
+권장 effort / 추천 모델: 높음 / Claude
 ```

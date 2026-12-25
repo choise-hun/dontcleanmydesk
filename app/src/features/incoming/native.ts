@@ -48,7 +48,7 @@ export const incoming = new Incoming({
 /** Android가 백그라운드 앱을 회수한 뒤의 공유는 JS가 뜨기 전에 알림이 지나간다. 받은 내용은 이 프로세스에 남아 있다. */
 export function missedShare() {
   if (Platform.OS !== 'android') return false;
-  try { return getSharedPayloads().length > 0; } catch { return false; }
+  try { return incoming.isUnseen(getSharedPayloads()); } catch { return false; }
 }
 
 let owner = syncEngine.getStatus().user?.id;

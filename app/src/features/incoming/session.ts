@@ -82,6 +82,7 @@ export class Incoming {
   private state: State = { id: 0, phase: 'idle' };
   private raw: Raw[] = [];
   private pending?: Raw[];
+  private blocked = new Set<string>();
   private listeners = new Set<() => void>();
   constructor(private ports: Ports) {}
   snapshot = () => this.state;
@@ -99,7 +100,21 @@ export class Incoming {
       if (this.state.phase === 'idle') this.publish({ id: this.state.id + 1, phase: 'copyError' });
     }
   }
+  // 시작 경로의 보충 신호는 이미 처리 중이거나 정리에 실패한 건을 다시 열지 않는다.
+  isUnseen(raw: Raw[]) {
+    const id = key(raw);
+    return raw.length > 0 && !this.blocked.has(id) && id !== key(this.raw)
+      && (!this.pending || id !== key(this.pending));
+  }
   private accept(raw: Raw[]) {
+    if (this.blocked.has(key(raw))) {
+      try {
+        this.ports.clear();
+        this.blocked.clear();
+      } catch { console.warn('[share] 이전 수신 항목 정리 실패'); }
+      return;
+    }
+    this.blocked.clear();
     if (this.state.phase !== 'idle' && key(raw) === key(this.raw)) {
       if (this.pending) this.pending = undefined;
       return;
@@ -169,8 +184,14 @@ export class Incoming {
   ownerChanged() {
     try {
       const latest = this.ports.read();
-      if (latest.length && [this.raw, this.pending].some(p => p && key(p) === key(latest))) this.ports.clear();
-    } catch { console.warn('[share] 이전 수신 항목 정리 실패'); }
+      if (latest.length && (this.blocked.has(key(latest)) || [this.raw, this.pending].some(p => p && key(p) === key(latest)))) this.ports.clear();
+      this.blocked.clear();
+    } catch {
+      // 읽기 자체가 실패하면 현재 건과 보류 건 중 어느 쪽이 남았는지 알 수 없다.
+      if (this.raw.length) this.blocked.add(key(this.raw));
+      if (this.pending?.length) this.blocked.add(key(this.pending));
+      console.warn('[share] 이전 수신 항목 정리 실패');
+    }
     this.reset();
   }
 }
