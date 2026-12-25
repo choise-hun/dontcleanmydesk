@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useReduceMotion } from '@/features/settings/reduceMotion';
 import { tokens } from '@/styles/tokens';
 import IconButton from '@/ui/IconButton';
 
@@ -10,8 +11,9 @@ interface BottomSheetProps { title: string; busy?: boolean; onClose: () => void;
 /** 하단 시트(S-02). 바깥 누르기·✕·Android 뒤로가기가 모두 onClose로 간다. 움직임 없이 흐리게만 바뀐다. */
 export default function BottomSheet({ title, busy = false, onClose, notice, footer, children }: BottomSheetProps) {
   const insets = useSafeAreaInsets();
+  const reduceMotion = useReduceMotion();
   const side = { paddingLeft: insets.left, paddingRight: insets.right };
-  return <Modal transparent statusBarTranslucent navigationBarTranslucent animationType="fade" onRequestClose={onClose}>
+  return <Modal transparent statusBarTranslucent navigationBarTranslucent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={onClose}>
     <KeyboardAvoidingView behavior="padding" style={[styles.root, { paddingTop: insets.top }]} keyboardVerticalOffset={-insets.bottom}>
       <Pressable style={[StyleSheet.absoluteFill, styles.scrim]} accessible={false} onPress={onClose} />
       <View accessibilityViewIsModal style={[styles.panel, side, { paddingBottom: insets.bottom }]}>

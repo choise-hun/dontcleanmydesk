@@ -17,7 +17,9 @@ import MemoEditor from '@/features/editor/MemoEditor';
 import AllMemos from '@/features/home/AllMemos';
 import { relative } from '@/features/home/relativeTime';
 import { coverTints, tokens } from '@/styles/tokens';
+import BottomSheet from '@/ui/BottomSheet';
 import IconButton from '@/ui/IconButton';
+import MenuRow from '@/ui/MenuRow';
 import PressBox from '@/ui/PressBox';
 import useUndoNotice, { takeBookRemoval } from '@/ui/useUndoNotice';
 
@@ -40,6 +42,7 @@ export default function HomeScreen() {
   const [sheet, setSheet] = useState<{ book: Book | null } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [all, setAll] = useState(false);
+  const [menu, setMenu] = useState(false);
   const [dest, setDest] = useState('');
   const [clipError, setClipError] = useState('');
   const clip = useClipboardSuggest(status === 'ready');
@@ -125,6 +128,7 @@ export default function HomeScreen() {
     <View style={styles.header} onStartShouldSetResponder={() => true} onResponderRelease={() => Keyboard.dismiss()}>
       <Text accessibilityRole="header" maxFontSizeMultiplier={1.5} style={styles.title}>DON&apos;T CLEAN MY DESK</Text>
       <IconButton testID="homeAddBook" icon="plus" label="새 노트 만들기" disabled={status !== 'ready'} onPress={() => setSheet({ book: null })} />
+      <IconButton testID="homeMore" icon="more" label="더 보기" onPress={() => setMenu(true)} />
     </View>
     <ScrollView ref={list} style={styles.scroll} contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
@@ -173,6 +177,9 @@ export default function HomeScreen() {
     {!all && undoNotice}
     <TypingDock disabled={status !== 'ready'} focusOnReady={status === 'ready' && items.length === 0}
       bottomInset={bottomInset} books={shelf} defaultBookId={defaultBookId ?? ''} selectedBookId={selected} onSelectBookId={setDest} onSaved={saved} />
+    {menu && <BottomSheet title="더 보기" onClose={() => setMenu(false)}>
+      <MenuRow testID="menuSettings" label="설정" onPress={() => { setMenu(false); router.navigate('/settings'); }} />
+    </BottomSheet>}
     {sheet && <BookSheet book={sheet.book} books={books} onClose={closeSheet} />}
     {all ? <AllMemos items={items} attachments={attachments} renderRow={renderRow} footer={undoNotice} onClose={() => setAll(false)}>{editor}</AllMemos>
       : editor}

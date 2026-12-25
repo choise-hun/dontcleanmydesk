@@ -3,7 +3,7 @@
 - **계획 ID:** [상용 서비스 계획](../계획/상용_서비스_계획.md)의 `WP-7` (선행 `WP-6` 관문 PR #34 머지 확인)
 - **근거:** [WP-7 구현 명세](명세/WP-7_구현명세.md), [요구사항](../docs/requirements.md) FR-CAP-10·11·NFR-08·09·12, [DESIGN.md](../DESIGN.md), [완료/진행_WP-6](완료/진행_WP-6.md)
 - **승인 범위:** 2026-12-19 사용자가 명세·진행 파일·인수인계 현행화만 요청했다. 같은 날 `Q-45`~`Q-51`을 추천안대로 확정하고 모든 Step의 계약·불변식·새 의존성을 승인했다. 구현은 `WP-7-1` 세션부터 시작하고, 커밋·push·PR은 주니어 4단계 몫이다.
-- **현재 상태:** WP-7-4 PR #40 머지 완료. Android 후속 [PR #41](https://github.com/choise-hun/dontcleanmydesk/pull/41)의 플랫폼 분리와 전체 회귀 결과는 §4.12에 있다. PR #41 머지 확인(978d3e7). [WP-7 관문](결과/WP-7_관문.md) 조건부 통과(§4.13), [PR #42](https://github.com/choise-hun/dontcleanmydesk/pull/42) 머지 확인(f75d2b6). 관문이 기한을 정한 DEF-035·036을 수정했다(§4.15). [PR #43](https://github.com/choise-hun/dontcleanmydesk/pull/43) 사용자 머지 대기.
+- **현재 상태:** WP-7-4 PR #40 머지 완료. Android 후속 [PR #41](https://github.com/choise-hun/dontcleanmydesk/pull/41)의 플랫폼 분리와 전체 회귀 결과는 §4.12에 있다. PR #41 머지 확인(978d3e7). [WP-7 관문](결과/WP-7_관문.md) 조건부 통과(§4.13), [PR #42](https://github.com/choise-hun/dontcleanmydesk/pull/42) 머지 확인(f75d2b6). 관문이 기한을 정한 DEF-035·036을 수정했다(§4.15). [PR #43](https://github.com/choise-hun/dontcleanmydesk/pull/43) 머지 확인(b2f655e). WP-7B-1 시니어 구현·타깃 검증 완료, 주니어 4단계 대기(§4.16).
 - **담당·충돌 파일:** `진행_레거시제거.md` 및 `server/bin/`의 기존 로컬 변경은 별도 작업으로 보존한다.
 
 ## 1. 전제 확인
@@ -47,7 +47,7 @@
 | `WP-7-3` | 메모 편집 | **[시니어]** + [주니어] 4단계 | 명세 §3·§6 | [결과](결과/WP-7-3_메모_편집.md) | 웹 본문 무손실, 버림 확인, 되돌리기 | 높음 / Claude | 완료(PR #37, 후속 웹 수정 PR #39 머지 2026-12-23) |
 | `WP-7-4` | 노트 펼침·목록·검색 | **[시니어]** + [주니어] 4단계 | 명세 §3·§7 | [결과](결과/WP-7-4_노트_펼침.md) | 배치 유지, 기존 웹 E2E 단언 유지 | 높음 / Claude | 완료(PR #40·#41 머지, 978d3e7) |
 | `WP-7` 관문 | 적대적 리뷰(하네스 §5) | 다른 회사 모델 | 위 결과·PR | `결과/WP-7_관문.md` | S1 0건, S2 처리 | 높음 / Codex·GPT | 조건부 통과(§4.13, PR #42 머지). DEF-035·036 수정(§4.15) |
-| `WP-7B-1` | 로그인·동기화·설정 | **[시니어]** + [주니어] 4단계 | 명세 §3·§8 | `결과/WP-7B-1_동기화_설정.md` | 실제 서버로 웹↔앱 왕복, A↔B 격리 | 높음 / Claude | 대기 |
+| `WP-7B-1` | 로그인·동기화·설정 | **[시니어]** + [주니어] 4단계 | 명세 §3·§8 | `결과/WP-7B-1_동기화_설정.md` | 실제 서버로 웹↔앱 왕복, A↔B 격리 | 높음 / Claude | 시니어 완료·4단계 대기 |
 | `WP-7B-2` | 공유·위젯(시안 먼저) | **[시니어]** + [주니어] 4단계 | 명세 §3·§9, 시안 | `결과/WP-7B-2_공유_위젯.md` | 공유한 링크가 고른 노트에 저장, 위젯 탭으로 포커스 | 높음 / Claude | 대기 |
 | `WP-7B` 관문 | 적대적 리뷰 | 다른 회사 모델 | 위 결과·PR | `결과/WP-7B_관문.md` | S1 0건, S2 처리 | 높음 / Codex·GPT | 대기 |
 
@@ -219,6 +219,39 @@
 - **게시:** [PR #43](https://github.com/choise-hun/dontcleanmydesk/pull/43). 커밋 `cebb7a9`에서 CI 통과, `pr-wait.sh` 종료 0, Codex 코드 리뷰 지적 0건(보안 리뷰 결과 없음).
 - **중앙 config:** 하네스 `DEF-035`·`036` 기록의 상태는 고치지 않았다(미커밋 변경 보존).
 
+### 4.16 WP-7B-1 로그인·동기화·설정 (2026-12-25, 시니어, 미커밋)
+
+- Claude 최초 요청과 후속 “한 PR로 전체 범위 구현해”에 따라 700줄 초과 승인. PR #43 머지 뒤 main·origin/main·작업 기준 b2f655e. 중앙 config 하네스 변경 보존. 서버 API·DB·WP-7B-2 제외. 게시 및 전체 회귀는 주니어 4단계.
+- Expo SDK 58 권장판과 키체인 잔존 확인 후 구현. 서버에서 토큰 없는 로그아웃이 다른 기기까지 끊으므로 앱은 토큰 없이는 요청을 보내지 않는다.
+
+#### 변경 목록 (앱 경로는 app/ 기준)
+
+- `package.json`, `package-lock.json`, `app.json` — expo-secure-store 58.0.2(얼굴 인증 권한 제외·Android 백업 제외), expo-network 58.0.3, expo-sharing 58.0.19 고정.
+- `metro.config.js`, `scripts/api-url-guard.js`, 루트 `.github/workflows/ci.yml` — iOS·Android 배포 번들에서 EXPO_PUBLIC_API_URL 누락·비HTTPS 차단. 로컬·검사용 ALLOW_INSECURE_API_URL=1 예외. 웹·플랫폼 미지정 모듈 제외.
+- `src/platform/authSession.ts`, `src/pwa.ts` — SecureStore 사용자·refresh 직렬 저장, access 메모리 한정. SQLite 계정과 불일치·손상 시 폐기, 읽기 실패 재시도, 늦은 복원 무시. 활성화·연결 복구 구독, 인증 직렬화, 백업 정리 및 움직임 설정 시작·구독 해제.
+- `src/data/v1Client.ts`, `src/platform/transport.ts`, `src/platform/transport.web.ts` — 선택적 NativeTransport 주입. 앱 인증 쿠키 제외, refresh·logout 본문 토큰, 회전 저장 대기. 웹 쿠키 유지. 파일 PUT은 foreground, 내려받기는 302의 동일 출처 direct 경로 확인 후 인증 헤더 없이 임시 파일에 저장.
+- `src/data/syncEngine.ts` — 비동기 사용자 저장, 복원 전 로그아웃과 만료 시 재갱신, 401·타 계정 시 세션 제거, 통신 장애 시 유지. 첨부 MIME 전달 및 반영 후 임시 파일 정리.
+- `src/data/exportZip.ts`, `src/data/exportFile.ts` — 웹 Blob과 앱 파일의 ZIP 구조 공유, 512 KiB 단위 읽기·크기 변경 감지, 공유 실패 시 정리. iOS는 창 종료 시, Android는 수신 앱 읽기를 위해 다음 시작·내보내기 시 삭제.
+- `src/app/index.tsx`, `src/app/settings.tsx`, `src/features/settings/SettingsScreen.tsx` — 더 보기 → 설정, 뒤로가기·키보드 회피, 계정·마지막 동기화·대기 건수·오프라인 복구·지금 동기화·움직임 줄이기·데이터 내보내기 (ZIP), 처리 중 중복 방지와 실패 안내.
+- `src/app/login.tsx`, `src/app/login.web.tsx`, `src/features/settings/authMessage.ts` — 로그인·계정 만들기 전환, 이메일·비밀번호 8자 검사, 포커스 이동, 이탈 시 취소, 공통 오류 매핑. 앱에 “이 기기의 노트는 다른 계정에 연결되어 있어요. 처음 연결한 계정으로 로그인해 주세요.” 표시. 웹 프로필 문구 유지.
+- `src/features/settings/reduceMotion.ts`, `src/app/_layout.tsx`, `src/ui/useStackAnimation.ts`, `src/ui/useStackAnimation.web.ts`, `src/ui/BottomSheet.tsx`, `src/features/collage/NotebookSpread2D.tsx`, `src/features/editor/EditorBlocks.tsx`, `src/features/editor/MemoEditor.tsx`, `src/features/home/AllMemos.tsx` — 사용자 선택 전 시스템 설정 사용, 로컬 저장·구독. 전환·시트·모달·조각 섞기 효과 억제. 웹 초기 모듈 분리.
+- `src/data/{exportZip,syncEngine,v1Client}.test.ts`, `src/platform/authSession.test.ts`, `test/api_url_guard.test.js` — ZIP·인증 회전/경합·오프라인·계정 변경·파일 오류·주소 제한 검증.
+- 개발산출물의 명세/화면계약_앱_홈.md, 명세/화면계약_앱_설정.md, 명세/WP-7_구현명세.md §8, 진행_WP-7.md, 인수인계_메모.md — 화면 진입·동작과 증거·인계 갱신.
+
+#### 검증
+
+- Claude 세션 7252e95b 기록에서 복원 전 로그아웃·저장 계정 삭제 알림 단언 실패 후 수정 확인. npm test Vitest 253·Node 16, 격리 서버 Playwright layout 104 통과. 시니어 재개 후 app에서 npx vitest run src/data/{syncEngine,v1Client,exportZip}.test.ts src/platform/authSession.test.ts 37건, node --test test/api_url_guard.test.js 1건, npm run typecheck·lint 통과.
+- 격리 복사본 src·Metro 일치 확인. xcodebuild Release 시뮬레이터·Gradle assembleRelease arm64 성공 기록, 재개 후 codesign --verify와 APK unzip -tq 통과. npm run export:web 재실행, index.html·sw.js(54개) 확인. 시험용 HTTP 허용 빌드.
+- 전용 Docker 서버 desk-wp7b1-test에서 웹 노트·사진 → 두 앱, 앱 사진 → 웹, 콜라주 이동 왕복. 오프라인 재시작 후 Android 자동·iOS 수동 동기화 대기 0. iOS 재설치 시 자동 로그인 없음. 양쪽 움직임 설정 재시작 유지. iOS ZIP CRC 정상·토큰 표식 없음·닫은 뒤 삭제. Android 공유 창 확인.
+- Android A→B 연결 거부. 재개 후 새 Chromium에서 B 메모 0개, B→A 연결 거부, 별도 A 프로필 메모 13개(오프라인 메모·iPhone 링크·영상 포함). A의 두 OG 파일 55,946·365,858바이트, B 접근 각각 403. A의 동명 첫 노트 4권 중 isDefault 한 권. WP-3 규칙대로 나머지는 일반 노트로 보존.
+- 199,283,666바이트 영상 Android 업로드 PSS 최대 약 119 MiB, iOS 수신 5.9초·RSS 399 MiB(비전송 397). 한 표본. iOS idb 포커스 0.1초 뒤 일괄 입력 2회 중 1회 이메일 일부 누락, 0.6·1.5초 뒤 4/4 및 한 글자씩 4/4 정상. 실제 키보드 원인 미확정.
+- 미검증: 실기기·배포, 갱신 응답 직전 강제 종료, 대용량 전송 중 단절·개별 재시도, Android 수신 앱의 ZIP 열기·캐시 삭제, 모든 리다이렉트의 패킷 추적. 전체 회귀·결과 파일·커밋·push·PR·CI·리뷰는 4단계에서 수행.
+
+### 4.17 WP-7B-1 주니어 4단계 (2026-12-25, macOS, Codex)
+
+- **승인 근거:** 사용자 4단계 지시에 따라 중간 step 끝의 전체 회귀 1회, 결과 파일 작성, `step/WP-7B-1-sync → main` 단일 PR의 커밋·push·CI·리뷰 확인을 진행한다. 선행 PR #43의 원격 머지와 로컬·원격 main 기준 `b2f655e`를 확인했다.
+- §4.16 앱·워크플로·명세 원본은 인계 당시 임시 인덱스와 내용이 일치한다. 마감 증거는 [WP-7B-1 결과](결과/WP-7B-1_동기화_설정.md)에 모았다. 중앙 config 하네스의 기존 diff를 보존했다.
+
 ## 5. 겪은 문제
 
 | 날짜 | 문제 | 원인 | 처리 | 연결 |
@@ -240,12 +273,15 @@
 ## 6. 다음 세션 시작 지시
 
 ```text
-1단계 — 시니어: WP-7B-1(로그인·동기화·설정) 을 시작해.
-이번 목표: 명세 §8의 계약을 현재 코드·서버와 대조해 확정하고, 구현 전에 바꿀 파일·이유·검증 방법을 알린다.
-먼저 읽어: 개발산출물/인수인계_메모.md, 개발산출물/진행_WP-7.md §4.15, 개발산출물/명세/WP-7_구현명세.md §3·§8, 개발산출물/명세/화면계약_앱_홈.md.
-선행 조건: PR #43(DEF-035·036)이 머지된 뒤 main을 fast-forward 동기화하고 step/WP-7B-1-sync 브랜치를 만든다. 중앙 config의 하네스 미커밋 변경은 보존한다.
-시작하기 전에 확인: Expo SDK 58의 expo-secure-store·expo-network·expo-sharing 공식 문서와 app/node_modules/expo/bundledNativeModules.json 권장판, iOS 재설치 뒤 SecureStore 값이 남는지.
-범위: 명세 §8. 서버 API는 바꾸지 않는다. WP-7B-2(공유·위젯)는 시작하지 않는다. 700줄을 넘을 것 같으면 먼저 묻는다.
-Git 처리: 구현·타깃 테스트까지. 커밋·push·PR은 주니어 4단계 몫이다(이 세션에서 직접 지시하면 그 범위만 예외).
-완료 기준: 실제 서버로 웹↔앱 왕복과 A↔B 계정 격리 확인, 진행 파일에 결과·미실행 범위 기록, 다음 단계 시작 멘트.
+4단계 — 주니어 Gemini: 문서·PR/CI 마무리 (중간 step 끝이면 전체 회귀 포함) 템플릿을 사용한다.
+이번 목표: WP-7B-1 로그인·동기화·설정 마감. 마감 종류는 중간 step 끝.
+작업 범위: step/WP-7B-1-sync의 진행 §4.16 미커밋 변경을 보존하고 누락 검증·전체 회귀 1회·결과/WP-7B-1_동기화_설정.md를 맡는다. 중앙 config 변경 보존. 서버 API·WP-7B-2 제외.
+Git 처리: PR #43 머지 기준 b2f655e와 main 상태 확인 후 한 PR로 커밋·push·main PR 생성 또는 갱신. bash ~/config/bin/pr-wait.sh <PR 번호>로 CI·리뷰 확인. 머지는 사용자.
+완료 기준: 최신 커밋·PR 링크·CI·리뷰 판정·검증과 미실행 범위·다음 세션 멘트 기록.
+권장 effort / 추천 모델: 중간 / Gemini
+인수인계_메모.md에서 현재 상태와 작업 충돌을 확인한다.
+신규 착수는 계획/상용_서비스_계획.md의 해당 ID를,
+재개는 개발산출물/진행_WP-7.md의 다음 행동을 따른다.
+해당 요구사항·상세 명세를 실제 코드와 대조하고,
+실행 결과와 미실행 범위를 구분해 기록한다.
 ```

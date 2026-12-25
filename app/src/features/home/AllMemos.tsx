@@ -6,6 +6,7 @@ import type { Attachment, Item } from '@/data/notes';
 import { NoMatches } from '@/features/collage/NotebookSpread2D';
 import MemoFilterBar, { FilterToggle } from '@/features/filter/MemoFilterBar';
 import { useMemoFilter } from '@/features/filter/useMemoFilter';
+import { useReduceMotion } from '@/features/settings/reduceMotion';
 import { tokens } from '@/styles/tokens';
 import IconButton from '@/ui/IconButton';
 
@@ -15,11 +16,12 @@ export default function AllMemos({ items, attachments, renderRow, footer, onClos
   footer: ReactNode; onClose: () => void; children: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
+  const reduceMotion = useReduceMotion();
   const state = useMemoFilter(items, attachments);
   const [open, setOpen] = useState(false);
   const side = { paddingLeft: insets.left, paddingRight: insets.right };
 
-  return <Modal statusBarTranslucent navigationBarTranslucent animationType="fade" onRequestClose={onClose}>
+  return <Modal statusBarTranslucent navigationBarTranslucent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={onClose}>
     <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={-insets.bottom} accessibilityViewIsModal
       style={[styles.root, side, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
       <View style={styles.head}>

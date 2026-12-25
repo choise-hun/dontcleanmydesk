@@ -2,21 +2,10 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { type FormEvent, useCallback, useRef, useState } from 'react';
 
 import { syncEngine } from '@/data/syncEngine';
-import { V1ApiError } from '@/data/v1Client';
+import { authMessage } from '@/features/settings/authMessage';
 import { SettingsScreen, styles } from '@/features/settings/SettingsScreen.web';
 
-function authMessage(error: unknown) {
-  if (error instanceof V1ApiError) {
-    if (error.status === 401) return '이메일 또는 비밀번호가 맞지 않아요.';
-    if (error.status === 409 && error.code === 'validation_failed') return '이미 사용 중인 이메일이에요.';
-    if (error.status === 400 && error.code === 'validation_failed') return '이메일 형식과 비밀번호(8자 이상)를 확인해 주세요.';
-    if (error.status === 429) return '시도 횟수가 많아요. 잠시 후 다시 시도해 주세요.';
-  }
-  if (error instanceof Error && error.message === 'sync_account_mismatch') {
-    return '이 브라우저의 노트는 다른 계정에 연결되어 있어요. 다른 계정은 별도 브라우저 프로필에서 사용해 주세요.';
-  }
-  return '서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.';
-}
+const MISMATCH = '이 브라우저의 노트는 다른 계정에 연결되어 있어요. 다른 계정은 별도 브라우저 프로필에서 사용해 주세요.';
 
 export default function Login() {
   const router = useRouter();
@@ -52,7 +41,7 @@ export default function Login() {
         router.dismissTo('/settings');
       }
     } catch (cause) {
-      if (!abort.signal.aborted) setError(authMessage(cause));
+      if (!abort.signal.aborted) setError(authMessage(cause, MISMATCH));
     } finally {
       if (request.current === abort) {
         request.current = null;

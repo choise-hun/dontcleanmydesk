@@ -6,6 +6,7 @@ import { Image, Modal, Platform, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { type Attachment, isValidLinkUrl, notes } from '@/data/notes';
+import { useReduceMotion } from '@/features/settings/reduceMotion';
 import { discardTemp } from '@/platform/pickFiles';
 import { openPlayable } from '@/platform/playback';
 import { tokens } from '@/styles/tokens';
@@ -177,7 +178,8 @@ export function LinkBlock({ url, title, actions, onOpen }: { url: string; title:
 
 export function ImageViewer({ uri, onClose }: { uri: string; onClose: () => void }) {
   const insets = useSafeAreaInsets();
-  return <Modal statusBarTranslucent navigationBarTranslucent animationType="fade" onRequestClose={onClose}>
+  const reduceMotion = useReduceMotion();
+  return <Modal statusBarTranslucent navigationBarTranslucent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={onClose}>
     <View accessibilityViewIsModal style={[styles.viewer, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}>
       <View style={styles.viewerHead}><IconButton testID="viewerClose" icon="close" label="닫기" onPress={onClose} /></View>
       <Image source={{ uri }} resizeMode="contain" resizeMethod="resize" accessible accessibilityRole="image" accessibilityLabel="첨부 이미지 크게 보기"

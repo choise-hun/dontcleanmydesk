@@ -8,6 +8,7 @@ import { setupPwa } from '@/pwa';
 import { store } from '@/store/store';
 import { tokens } from '@/styles/tokens';
 import { startAutoSync } from '@/sync/sync';
+import { useStackAnimation } from '@/ui/useStackAnimation';
 
 const LEGACY_ROUTES = new Set(['legacy', 'desk', 'list', 'legacy-settings']);
 const WEB_SETTINGS_ROUTES = new Set(['index', 'settings', 'login', 'capture']);
@@ -21,6 +22,7 @@ function isLegacyRoute(name: string) {
 
 export default function RootLayout() {
   const pathname = usePathname();
+  const animation = useStackAnimation();
   const routeName = pathname === '/' ? 'index' : pathname.slice(1);
   const isLegacy = isLegacyRoute(routeName);
   const theme = Platform.OS !== 'web' ? NATIVE_THEME
@@ -53,7 +55,7 @@ export default function RootLayout() {
       <StatusBar style="dark" />
       <ThemeProvider value={theme}>
         <Stack
-          screenOptions={{ headerShown: false, animation: 'fade' }}
+          screenOptions={{ headerShown: false, animation }}
           screenLayout={({ route, children }) => (
             Platform.OS !== 'web' && LEGACY_ROUTES.has(route.name) ? <Redirect href="/" /> : !ready && isLegacyRoute(route.name) ? (
               <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#e9c99b' }}>
