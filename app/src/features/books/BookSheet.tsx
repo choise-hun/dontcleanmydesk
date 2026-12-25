@@ -4,12 +4,12 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { type Book, type BookUndo, LIMITS, notes, type PaperStyle, pickCoverPreset } from '@/data/notes';
 import { cropCover } from '@/platform/media';
 import { discardTemp, pickMedia } from '@/platform/pickFiles';
-import { coverTints, tokens } from '@/styles/tokens';
+import { inputInk, themed, usePalette, coverTint } from '@/styles/usePalette';
 import BottomSheet from '@/ui/BottomSheet';
 import PressBox from '@/ui/PressBox';
 import { useLateFocus } from '@/ui/useLateFocus';
 
-import { coverIndex, type CoverKind, IDS, KINDS, papers, writeMessage } from './cover';
+import { type CoverKind, IDS, KINDS, papers, writeMessage } from './cover';
 import CoverFace from './CoverFace';
 
 interface SegmentProps<T extends string> {
@@ -17,6 +17,7 @@ interface SegmentProps<T extends string> {
 }
 
 function Segment<T extends string>({ label, options, value, disabled, onChange }: SegmentProps<T>) {
+  const styles = useStyles();
   return <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.segment}>
     {options.map(([id, text], index) => <PressBox key={id} accessibilityRole="radio" accessibilityState={{ checked: id === value, disabled }}
       disabled={disabled} style={[styles.option, index > 0 && styles.divider, id === value && styles.optionOn]} onPress={() => onChange(id)}>
@@ -31,6 +32,8 @@ const kindOptions = KINDS.map(({ kind, label }) => [kind, label] as const);
 export default function BookSheet({ book, books, showDelete = true, onClose }: {
   book: Book | null; books: readonly Book[]; showDelete?: boolean; onClose: (undo?: BookUndo) => void;
 }) {
+  const styles = useStyles();
+  const tokens = usePalette();
   const fallbackId = book?.coverPreset ?? pickCoverPreset(books);
   const firstBase = fallbackId.startsWith('solid-') ? 'solid' : 'preset';
   const firstKind: CoverKind = book?.coverLocalUri ? 'image' : firstBase;
@@ -40,8 +43,8 @@ export default function BookSheet({ book, books, showDelete = true, onClose }: {
   const [periodOpen, setPeriodOpen] = useState(Boolean(book?.period));
   const [base, setBase] = useState<'solid' | 'preset'>(firstBase);
   const [kind, setKind] = useState<CoverKind>(firstKind);
-  const [selected, setSelected] = useState(() => Math.max(0, [...IDS[firstBase]].findIndex((id) => id === fallbackId)));
-  const [paper, setPaper] = useState<PaperStyle>(firstPaper);
+  const [selected, selectIndex] = useState(() => Math.max(0, [...IDS[firstBase]].findIndex((id) => id === fallbackId)));
+  const [paper, selectPaper] = useState<PaperStyle>(firstPaper);
   const [picked, setPicked] = useState<(Blob & { uri?: string }) | null>(null);
   const [cropping, setCropping] = useState(false);
   const [pending, setPending] = useState(false);
@@ -61,9 +64,15 @@ export default function BookSheet({ book, books, showDelete = true, onClose }: {
   // 표지는 저장할 때 복사되므로 바꾸거나 닫으면 임시 파일을 지운다.
   useEffect(() => () => { if (picked) discardTemp(picked); }, [picked]);
 
+  const [coverChosen, markCover] = useState(false);
+  const [paperChosen, markPaper] = useState(false);
+  function setSelected(index: number) { markCover(true); selectIndex(index); }
+  function setPaper(value: PaperStyle) { markPaper(true); selectPaper(value); }
+  const changeCover = !book || (coverChosen && coverId !== book.coverPreset);
+  const changePaper = !book || (paperChosen && paper !== book.themeId);
   function attemptClose() {
     if (busyRef.current) return;
-    if (name !== (book?.name ?? '') || period !== (book?.period ?? '') || paper !== firstPaper || coverId !== fallbackId
+    if (name !== (book?.name ?? '') || period !== (book?.period ?? '') || (book ? changePaper : paper !== 'grid') || (book ? changeCover : coverId !== fallbackId)
       || (kind === 'image') !== (firstKind === 'image') || (kind === 'image' && (picked || cropping))) setWarn(true);
     else onClose();
   }
@@ -78,7 +87,8 @@ export default function BookSheet({ book, books, showDelete = true, onClose }: {
       if (remove && book) await notes.deleteBook(book.id, 'move', (action) => { undo = action; });
       else {
         const values = {
-          name, period, themeId: paper, coverPreset: coverId,
+          name, period, ...(changePaper && { themeId: paper }),
+          ...(changeCover && { coverPreset: coverId }),
           // 이미지 종류가 아니면 있던 표지 이미지는 제거(null), 새로 고른 이미지는 교체, 그대로면 유지(생략).
           coverImage: kind === 'image' ? picked ?? undefined : book?.coverLocalUri ? null : undefined,
         };
@@ -103,7 +113,7 @@ export default function BookSheet({ book, books, showDelete = true, onClose }: {
   function chooseKind(next: CoverKind) {
     setError('');
     setKind(next);
-    if (next !== 'image') setBase(next);
+    if (next !== 'image') { if (base !== next) markCover(true); setBase(next); }
   }
 
   async function pickImage() {
@@ -159,16 +169,16 @@ export default function BookSheet({ book, books, showDelete = true, onClose }: {
     <View style={styles.stage} accessible accessibilityRole="image"
       accessibilityLabel={kind === 'image' && !hasImage ? '표지 이미지 없음' : '선택한 표지 미리보기'}>
       {kind === 'image' && !hasImage ? <View style={styles.previewEmpty} />
-        : <CoverFace small preset={coverId} uri={kind === 'image' ? book?.coverLocalUri ?? null : null}
+        : <CoverFace small preset={changeCover ? coverId : book?.coverPreset ?? null} uri={kind === 'image' ? book?.coverLocalUri ?? null : null}
           pickedUrl={kind === 'image' ? picked?.uri : undefined} name={name.trim() || '새 노트'} />}
     </View>
     {kind === 'image' ? <PressBox testID="coverPick" disabled={pending || cropping} style={styles.textButton} onPress={() => void pickImage()}>
       <Text style={styles.textButtonText}>{cropping ? '이미지 준비 중…' : hasImage ? '다른 이미지' : '이미지 고르기'}</Text>
     </PressBox> : <View accessibilityRole="radiogroup" accessibilityLabel="표지 색" style={styles.swatches}>
-      {IDS[base].map((id, index) => <PressBox key={id} accessibilityRole="radio" accessibilityState={{ checked: index === selected }}
+      {IDS[base].map((id, index) => <PressBox key={id} accessibilityRole="radio" accessibilityState={{ checked: index === selected && (changeCover || book?.coverPreset === id) }}
         accessibilityLabel={`${base === 'solid' ? '단색' : '기본'} 표지 ${index + 1}`} disabled={pending} style={styles.swatch}
         onPress={() => setSelected(index)}>
-        <View style={[styles.dot, { backgroundColor: coverTints[coverIndex(id)] }, index === selected && styles.dotOn]} />
+        <View style={[styles.dot, { backgroundColor: coverTint(tokens, id) }, index === selected && (changeCover || book?.coverPreset === id) && styles.dotOn]} />
       </PressBox>)}
     </View>}
     <Text style={styles.label}>노트 속지</Text>
@@ -183,22 +193,22 @@ export default function BookSheet({ book, books, showDelete = true, onClose }: {
   </BottomSheet>;
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((tokens, fonts) => StyleSheet.create({
   bar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8, paddingHorizontal: tokens.gutter },
   foot: { borderTopWidth: 1, borderTopColor: tokens.line },
-  label: { fontSize: 14, color: tokens.ink },
-  input: {
+  label: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, color: tokens.ink },
+  input: { fontFamily: fonts ? 'Pretendard' : undefined,
     minHeight: 44, paddingHorizontal: 10, borderWidth: 1, borderColor: tokens.line, borderRadius: tokens.radiusBlock,
-    backgroundColor: tokens.paper, fontSize: 14, color: tokens.ink,
+    backgroundColor: tokens.paper, fontSize: 14, color: inputInk(tokens),
   },
-  error: { fontSize: 14, color: tokens.bad },
+  error: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, color: tokens.bad },
   footError: { paddingVertical: 6, paddingHorizontal: tokens.gutter },
   bad: { color: tokens.bad },
   segment: { flexDirection: 'row', borderWidth: 1, borderColor: tokens.line, borderRadius: tokens.radiusBlock },
   option: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: tokens.cream },
   optionOn: { backgroundColor: tokens.ink },
   divider: { borderLeftWidth: 1, borderLeftColor: tokens.line },
-  optionText: { fontSize: 14, color: tokens.muted },
+  optionText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, color: tokens.muted },
   optionTextOn: { fontWeight: '700', color: tokens.paper },
   stage: { alignSelf: 'center', padding: 6 },
   previewEmpty: { width: 108, height: 140, borderWidth: 1, borderStyle: 'dashed', borderColor: tokens.line },
@@ -207,12 +217,12 @@ const styles = StyleSheet.create({
   dot: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: tokens.line },
   dotOn: { outlineWidth: 2, outlineStyle: 'solid', outlineColor: tokens.ink, outlineOffset: 2 },
   textButton: { minHeight: 44, minWidth: 44, alignSelf: 'flex-start', justifyContent: 'center' },
-  textButtonText: { fontSize: 14, fontWeight: '600', color: tokens.ink },
+  textButtonText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, fontWeight: '600', color: tokens.ink },
   save: {
     minHeight: 44, marginLeft: 'auto', justifyContent: 'center', paddingHorizontal: 24, borderRadius: tokens.radiusBlock,
     backgroundColor: tokens.fill1Solid,
   },
   saveOff: { backgroundColor: tokens.surface2 },
-  saveText: { fontSize: 14, fontWeight: '700', color: tokens.fill1Ink },
+  saveText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, fontWeight: '700', color: tokens.fill1Ink },
   saveTextOff: { color: tokens.ink },
-});
+}));

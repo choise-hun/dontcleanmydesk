@@ -290,3 +290,142 @@ test('E-38 시기 설명 토글은 값을 유지·저장하고 값이 있으면 
   await expect(page.locator('#bookPeriodToggle')).toHaveAttribute('aria-expanded', 'true');
   await expect(page.locator('#bookPeriod')).toHaveValue('11월의 산책');
 });
+
+async function storedBooks(page, changes) {
+  return page.evaluate(changes => new Promise((resolve,reject) => {
+    const open = indexedDB.open('collage-notes');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('books',changes ? 'readwrite' : 'readonly');
+      const store = tx.objectStore('books');
+      const read = store.getAll();
+      read.onsuccess = () => {
+        if (changes) for (const row of read.result) {
+          if (!row.isDefault) store.put({...row,...changes[row.name]});
+        }
+      };
+      tx.onabort = () => { db.close(); reject(tx.error); };
+      tx.oncomplete = () => { db.close(); resolve(read.result.filter(b=>!b.isDefault)); };
+    };
+  }),changes);
+}
+
+test('R1 표지 읽기와 이름만 수정, 최근 한 권과 새로고침', async ({page}) => {
+  await start(page);
+  const values = ['zine-1','zine-2','zine-3','zine-4','future-1',null];
+  const changes = {};
+  for (const [i,coverPreset] of values.entries()) {
+    const name = '겨울'+i;
+    await create(page,name);
+    changes[name] = {coverPreset,themeId:i%2 ? 'future-paper' : null};
+  }
+  await storedBooks(page,changes);
+  await page.reload();
+  for (const [i,name] of Object.keys(changes).entries()) {
+    const b = cover(page,name);
+    if (i<4) await expect(b).toHaveCSS('background-color',
+      ['rgb(255, 255, 255)','rgb(217, 219, 221)','rgb(69, 74, 82)','rgb(23, 24, 26)'][i]);
+    await edit(page,name).click();
+    await nameField(page).fill(name+'호');
+    await page.locator('#bookSave').click();
+    await expect(sheet(page)).toBeHidden();
+    expect((await storedBooks(page)).find(row=>row.name===name+'호')).toMatchObject(changes[name]);
+  }
+  await expect(page.getByText('최근에 열었음')).toHaveCount(0);
+  for (const name of ['겨울0호','겨울3호']) {
+    await cover(page,name).click();
+    await expect(page.locator('#nbSpread')).toBeVisible();
+    await page.getByRole('button',{name:'노트 목록으로'}).click();
+    await expect(page.getByText('최근에 열었음')).toHaveCount(1);
+    await expect(cover(page,name)).toContainText('최근에 열었음');
+  }
+  await page.emulateMedia({colorScheme:'dark'});
+  await expect(cover(page,'겨울3호')).toContainText('최근에 열었음');
+  await edit(page,'겨울3호').click();
+  await page.locator('#bookDelete').click();
+  await expect(covers(page)).toHaveCount(5);
+  await page.locator('#itemUndoAction').click();
+  await expect(covers(page)).toHaveCount(6);
+  await expect(page.getByText('최근에 열었음')).toHaveCount(0);
+  await cover(page,'겨울0호').click();
+  await page.getByRole('button',{name:'노트 목록으로'}).click();
+  await expect(page.getByText('최근에 열었음')).toHaveCount(1);
+  await page.reload();
+  await expect(covers(page)).toHaveCount(6);
+  await expect(page.getByText('최근에 열었음')).toHaveCount(0);
+});
+
+test('R1 40자 제목과 최근 표시가 표지 안에 함께 들어간다', async ({ page }) => {
+  const name = '서울산책'.repeat(10);
+  await start(page);
+  await create(page, name);
+  const button = cover(page, name);
+  await button.click();
+  await page.getByRole('button', { name: '노트 목록으로' }).click();
+  await expect(button).toContainText('최근에 열었음');
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [320, 390, 768, 1150, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const overflow = await button.evaluate(el => el.scrollHeight - el.clientHeight);
+    expect(overflow, String(width)).toBeLessThanOrEqual(1);
+  }
+});
+
+test.describe('R1 외부 글꼴 없이 첫 방문', () => {
+  test.use({ serviceWorkers: 'block' });
+  test('대체 서체에서도 최근 배지가 표지 밖으로 밀리지 않는다', async ({ page }) => {
+    await page.route('**/*.woff2', route => route.abort());
+    await page.setViewportSize({ width: 320, height: 844 });
+    await start(page);
+    for (const title of ['봄', '여름', '가을']) await create(page, title);
+    const name = '늦은 겨울 이야기'.repeat(4);
+    await create(page, name);
+    const button = cover(page, name);
+    await button.click();
+    await page.getByRole('button', { name: '노트 목록으로' }).click();
+    const badge = button.getByText('최근에 열었음');
+    await expect(badge).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const edge = el => el.getBoundingClientRect().bottom;
+    expect(await badge.evaluate(edge)).toBeLessThan(await button.evaluate(edge));
+  });
+});
+
+test('R1 모드 전환과 취소는 원본을 건드리지 않고 이름만 바꿔도 사용자 표지 파일을 보존한다', async ({ page }) => {
+  await start(page);
+  await newBook(page).click();
+  await nameField(page).fill('이미지 원본');
+  await page.getByRole('radio', { name: '이미지', exact: true }).click();
+  await page.locator('#coverFile').setInputFiles({
+    name: 'cover.png', mimeType: 'image/png', buffer: await pngBuffer(page),
+  });
+  await expect(page.locator('#coverPreview img')).toHaveCount(1);
+  await page.locator('#bookSave').click();
+  await expect(sheet(page)).toBeHidden();
+  await storedBooks(page, { '이미지 원본': { coverPreset: 'zine-3', themeId: null } });
+  await page.reload();
+  const image = covers(page).first().locator('img');
+  const digest = () => image.evaluate(async img => {
+    const bytes = await (await fetch(img.src)).arrayBuffer();
+    return [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))];
+  });
+  const hash = await digest();
+  const [before] = await storedBooks(page);
+  expect(before.coverLocalUri).toBeTruthy();
+  await edit(page, before.name).click();
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.keyboard.press('Escape');
+  await expect(sheet(page)).toBeHidden();
+  expect(await storedBooks(page)).toEqual([before]);
+  await edit(page, before.name).click();
+  await nameField(page).fill('제목만 수정');
+  await page.locator('#bookSave').click();
+  await expect(sheet(page)).toBeHidden();
+  await page.reload();
+  await expect(cover(page, '제목만 수정')).toBeVisible();
+  expect(await digest()).toEqual(hash);
+  expect((await storedBooks(page))[0]).toMatchObject({
+    id: before.id, coverLocalUri: before.coverLocalUri, coverPreset: 'zine-3', themeId: null,
+  });
+});

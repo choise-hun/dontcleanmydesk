@@ -8,7 +8,7 @@ import { displayTitle, extractLinkCards, isValidLinkUrl, type Item, type PaperSt
 import type { Point2D } from '@/desk/preview/collageLayout';
 import { useReduceMotion } from '@/features/settings/reduceMotion';
 import { useFileUrl } from '@/platform/media';
-import { tokens } from '@/styles/tokens';
+import { themed } from '@/styles/usePalette';
 import PressBox from '@/ui/PressBox';
 
 import { collageAlgoConfig } from './collageAlgo';
@@ -24,6 +24,7 @@ function subscribeLeave(leave: () => void) {
 
 /** 필터 결과가 0개일 때 콜라주와 목록이 함께 쓰는 안내 */
 export function NoMatches({ onClear }: { onClear: () => void }) {
+  const styles = useStyles();
   return <View style={styles.none}>
     <Text style={styles.empty}>조건에 맞는 메모가 없어요.</Text>
     <PressBox testID="filterClear" style={styles.textButton} onPress={onClear}><Text style={styles.textButtonText}>조건 지우기</Text></PressBox>
@@ -38,6 +39,7 @@ function Scrap({ item, placement, layer, area, onOpen, onMove }: {
   item: Item; placement: Placement; layer: number; area: Area;
   onOpen: (id: string) => void; onMove: (placement: Placement, point: Point2D) => void;
 }) {
+  const styles = useStyles();
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const gesture = useRef<Gesture | null>(null);
   const [drag, setDrag] = useState<Point2D | null>(null);
@@ -99,19 +101,21 @@ function Scrap({ item, placement, layer, area, onOpen, onMove }: {
 
 /** 속지 무늬. 웹과 같은 20 모눈, 24 줄 간격이다. */
 const Paper = memo(function Paper({ paper, width, height }: Area & { paper: PaperStyle }) {
+  const styles = useStyles();
   if (paper === 'plain') return null;
   const gap = paper === 'grid' ? 20 : 24;
   const rows = Array.from({ length: Math.floor(height / gap) }, (_, index) => index);
   const columns = paper === 'grid' ? Array.from({ length: Math.ceil(width / gap) }, (_, index) => index) : [];
-  return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: paper === 'grid' ? 0.4 : 0.52 }]}>
-    {rows.map((row) => <View key={`r${row}`} style={[styles.rule, { top: paper === 'grid' ? row * gap : (row + 1) * gap - 1 }]} />)}
-    {columns.map((column) => <View key={`c${column}`} style={[styles.ruleDown, { left: column * gap }]} />)}
+  return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: paper === 'grid' ? 1 : 0.52 }]}>
+    {rows.map((row) => <View key={`r${row}`} style={[styles.rule, paper === 'grid' && styles.gridLine, { top: paper === 'grid' ? row * gap : (row + 1) * gap - 1 }]} />)}
+    {columns.map((column) => <View key={`c${column}`} style={[styles.ruleDown, styles.gridLine, { left: column * gap }]} />)}
   </View>;
 });
 
 export default function NotebookSpread2D({ ref, themeId, onOpen, onClearFilter, ...props }: NotebookSpreadProps & {
   ref?: Ref<NotebookSpreadHandle>; themeId: string | null; onOpen: (id: string) => void; onClearFilter: () => void;
 }) {
+  const styles = useStyles();
   const { items, filter, hidden } = props;
   const { target, visible, byId, pool, setWidth, place, shuffle, move, markOpened } = useNotebookSpread({ ...props, subscribeLeave });
   const [area, setArea] = useState<Area | null>(null);
@@ -155,11 +159,10 @@ export default function NotebookSpread2D({ ref, themeId, onOpen, onClearFilter, 
 }
 
 const mono = Platform.select({ ios: 'Menlo', default: 'monospace' });
-const [topLeft, topRight, bottomRight, bottomLeft] = tokens.radiusCover.split(' ').map(parseFloat);
-const styles = StyleSheet.create({
+const useStyles = themed((tokens, fonts) => StyleSheet.create({
   spread: {
     flex: 1, backgroundColor: tokens.paper, borderWidth: 1, borderColor: tokens.seamHairline, boxShadow: tokens.shadowCover, overflow: 'hidden',
-    borderTopLeftRadius: topLeft, borderTopRightRadius: topRight, borderBottomRightRadius: bottomRight, borderBottomLeftRadius: bottomLeft,
+    borderTopLeftRadius: 0, borderTopRightRadius: 0, borderBottomRightRadius: 0, borderBottomLeftRadius: 0,
   },
   hidden: { display: 'none' },
   // 한쪽 변만 점선으로 그리면 플랫폼마다 달라서 점선 상자의 왼쪽 변만 보인다.
@@ -173,9 +176,10 @@ const styles = StyleSheet.create({
   // 큰 글자에서는 섞기 버튼이 다음 줄로 내려간다.
   count: { flexGrow: 1, flexShrink: 1, fontFamily: mono, fontSize: 12, fontWeight: '700', color: tokens.muted },
   shuffle: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 6 },
-  shuffleText: { fontSize: 12, fontWeight: '700', color: tokens.ink },
+  shuffleText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 12, fontWeight: '700', color: tokens.ink },
   paper: { flex: 1, paddingLeft: 22, paddingRight: 10, paddingBottom: 58 },
   rule: { position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: tokens.line },
+  gridLine: { backgroundColor: tokens.grid },
   ruleDown: { position: 'absolute', top: 0, bottom: 0, width: 1, backgroundColor: tokens.line },
   canvas: { flex: 1 },
   scrapBox: { position: 'absolute' },
@@ -186,14 +190,14 @@ const styles = StyleSheet.create({
   scrapPlain: { backgroundColor: tokens.surface },
   scrapMedia: { paddingTop: 6, paddingHorizontal: 6, paddingBottom: 10 },
   scrapLifted: { boxShadow: tokens.shadowLift },
-  scrapTitle: { fontSize: 12, lineHeight: 17, color: tokens.ink },
+  scrapTitle: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 12, lineHeight: 17, color: tokens.ink },
   domain: { fontFamily: mono, fontSize: 12, color: tokens.muted },
   preview: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden', backgroundColor: tokens.surface2 },
-  previewText: { fontSize: 12, color: tokens.ink },
+  previewText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 12, color: tokens.ink },
   center: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', padding: 16 },
   // 검색 중에는 아래쪽이 키보드에 가리므로 위에 붙인다.
   none: { alignItems: 'center', paddingTop: 24, paddingHorizontal: 16 },
-  empty: { fontSize: 14, lineHeight: 22, textAlign: 'center', color: tokens.muted },
+  empty: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, lineHeight: 22, textAlign: 'center', color: tokens.muted },
   textButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 },
-  textButtonText: { fontSize: 14, fontWeight: '700', color: tokens.ink },
-});
+  textButtonText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, fontWeight: '700', color: tokens.ink },
+}));

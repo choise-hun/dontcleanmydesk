@@ -214,7 +214,7 @@ for (const width of [320, ...WIDTHS]) {
         await expect(covers).toHaveCount(4);
         for (const cover of await covers.all()) {
           const { width: w, height: h } = await cover.boundingBox();
-          expect([w,h]).toEqual(width >= 768 ? [200,256] : [180,232]);
+          expect(Math.abs(h - w * 4 / 3)).toBeLessThan(1);
         }
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
       }
@@ -225,9 +225,9 @@ for (const width of [320, ...WIDTHS]) {
       expect(Math.abs(box.x - (width - box.x - box.width))).toBeLessThanOrEqual(1);
       const field = await input(page).boundingBox();
       await expect(input(page)).toHaveCSS('background-image','none');
-      await expect(input(page)).toHaveCSS('background-color',state.endsWith('dark') ? 'rgb(28, 31, 36)' : 'rgb(241, 244, 247)');
+      await expect(input(page)).toHaveCSS('background-color',state.endsWith('dark') ? 'rgb(27, 28, 30)' : 'rgb(248, 249, 249)');
       const dock = await page.locator('#typingForm').boundingBox();
-      expect(dock.y + dock.height).toBe(900);
+      expect(dock.y + dock.height).toBe(width >= 768 ? 880 : 900);
       await expect(page.locator('[data-align-group="dockFoot:center-y"]')).toHaveCount(2);
       expect(field.height).toBeGreaterThanOrEqual(98);
       await expect(input(page)).toHaveCSS('border-radius', '0px');
@@ -295,7 +295,7 @@ test('E-5R-01 NOTES 사용자 노트만, RECENT 네 줄과 전체 개수', async
   await expect(cover).toHaveCount(1);
   await expect(cover).toHaveCSS('transform', 'none');
   await expect(cover).toContainText('여행');
-  await expect(cover).toContainText('0 MEMOS');
+  await expect(cover).toContainText('0조각');
   for (let i = 1; i <= 6; i++) {
     await save(page, '조각 ' + i);
     if (i === 4) await expect(page.locator('#openAllRecentBtn')).toHaveCount(0);
@@ -306,7 +306,7 @@ test('E-5R-01 NOTES 사용자 노트만, RECENT 네 줄과 전체 개수', async
   await page.locator('#homeAddNbBtn').click();
   await page.locator('#bookName').fill('산책');
   await page.locator('#bookSave').click();
-  await expect(page.locator('[data-align-group="covers:top,bottom"]')).toHaveCount(2);
+  await expect(page.locator('[data-align-group="covers-0:top,bottom"]')).toHaveCount(2);
 });
 
 test('E-5R-02 목적지·링크·이미지 일괄 저장과 되돌리기', async ({page}) => {
@@ -359,4 +359,24 @@ test('E-5R-02 저장 연타는 메모 1개만 만들고 저장 중 이어 친 �
   await expect(input(page)).toHaveValue('한 번만 이어서');
   await page.reload();
   await expect(rows(page)).toHaveCount(1);
+});
+
+test('R1 격자와 백지 작성, 모드 전환 시 초안 유지', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await start(page);
+  await page.screenshot({path:test.info().outputPath('home.png')});
+  await expect(page.locator('#notesStrip ul')).toHaveCSS('display','grid',{timeout:1500});
+  await expect(page.locator('#homeAddNbBtn')).toContainText('새 호');
+  await expect(page.locator('#typingSaveBtn')).toHaveText('넣기');
+  await input(page).fill('겨울호 초안');
+  for (const colorScheme of ['dark','light']) {
+    await page.emulateMedia({colorScheme});
+    await expect(page.locator('#home')).toHaveCSS('background-color',colorScheme === 'dark' ? 'rgb(17, 18, 19)' : 'rgb(231, 232, 233)');
+    await expect(input(page)).toHaveValue('겨울호 초안');
+    await expect(input(page)).toBeFocused();
+  }
+  for (const [width,n] of [[320,2],[390,2],[768,3],[1150,4],[1280,4]]) {
+    await page.setViewportSize({width,height:844});
+    expect(await page.locator('#notesStrip ul').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(n);
+  }
 });

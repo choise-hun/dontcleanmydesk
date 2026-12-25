@@ -121,3 +121,8 @@
 .sheetHead h2, .periodRow label { flex: 1; }
 .actions > div { flex: 1; }
 .actions > div button { color: var(--bad); }
+
+.zine1 { --cover-base: var(--zine1); color: var(--cover-dark); }
+.zine2 { --cover-base: var(--zine2); color: var(--cover-dark); }
+.zine3 { --cover-base: var(--zine3); color: var(--cover-light); }
+.zine4 { --cover-base: var(--zine4); color: var(--cover-light); }

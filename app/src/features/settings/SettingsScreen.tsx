@@ -3,12 +3,13 @@ import type { ReactNode } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { tokens } from '@/styles/tokens';
+import { themed } from '@/styles/usePalette';
 import IconButton from '@/ui/IconButton';
 import PressBox from '@/ui/PressBox';
 
 /** 설정·로그인의 공통 틀. SettingsScreen.web.tsx의 네이티브 짝. */
 export function SettingsScreen({ title, back, children }: { title: string; back: '/' | '/settings'; children: ReactNode }) {
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   return <KeyboardAvoidingView behavior="padding"
@@ -24,6 +25,7 @@ export function SettingsScreen({ title, back, children }: { title: string; back:
 }
 
 export function Card({ title, children }: { title?: string; children: ReactNode }) {
+  const styles = useStyles();
   return <View style={styles.card}>
     {title && <Text accessibilityRole="header" style={styles.cardTitle}>{title}</Text>}
     {children}
@@ -31,23 +33,26 @@ export function Card({ title, children }: { title?: string; children: ReactNode 
 }
 
 export function Note({ children }: { children: ReactNode }) {
+  const styles = useStyles();
   return <Text style={styles.note}>{children}</Text>;
 }
 
 export function ErrorText({ testID, children }: { testID?: string; children: string }) {
+  const styles = useStyles();
   return <Text testID={testID} accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.error}>{children}</Text>;
 }
 
 export function Action({ label, testID, busy, disabled = busy, kind = 'plain', onPress }: {
   label: string; testID: string; busy?: boolean; disabled?: boolean; kind?: 'plain' | 'primary' | 'text'; onPress: () => void;
 }) {
+  const styles = useStyles();
   return <PressBox testID={testID} disabled={disabled} accessibilityState={{ busy, disabled }} onPress={onPress}
     style={[styles.action, kind === 'primary' && styles.primary, kind === 'text' && styles.textAction, disabled && kind !== 'text' && styles.off]}>
     <Text style={[styles.actionText, kind === 'primary' && styles.primaryText, disabled && styles.offText]}>{label}</Text>
   </PressBox>;
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((tokens, fonts) => StyleSheet.create({
   root: { flex: 1, backgroundColor: tokens.bg },
   header: {
     minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, borderBottomWidth: 1, borderBottomColor: tokens.line,
@@ -60,17 +65,17 @@ const styles = StyleSheet.create({
   card: {
     gap: 10, padding: 16, borderWidth: 1, borderColor: tokens.line, borderRadius: tokens.radiusCard, backgroundColor: tokens.surface,
   },
-  cardTitle: { fontSize: 16, fontWeight: '700', color: tokens.ink },
-  note: { fontSize: 14, lineHeight: 21, color: tokens.muted },
-  error: { fontSize: 14, lineHeight: 21, color: tokens.bad },
+  cardTitle: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 16, fontWeight: '700', color: tokens.ink },
+  note: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, lineHeight: 21, color: tokens.muted },
+  error: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, lineHeight: 21, color: tokens.bad },
   action: {
     minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingVertical: 8, paddingHorizontal: 12,
     borderWidth: 1, borderColor: tokens.line, borderRadius: tokens.radiusBlock, backgroundColor: tokens.surface,
   },
-  actionText: { fontSize: 14, textAlign: 'center', color: tokens.ink },
+  actionText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, textAlign: 'center', color: tokens.ink },
   primary: { minHeight: 48, borderColor: tokens.fill1Solid, backgroundColor: tokens.fill1Solid },
-  primaryText: { fontSize: 17, fontWeight: '700', color: tokens.fill1Ink },
+  primaryText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 17, fontWeight: '700', color: tokens.fill1Ink },
   textAction: { borderColor: 'transparent', backgroundColor: 'transparent' },
   off: { borderColor: tokens.line, backgroundColor: tokens.surface2 },
   offText: { color: tokens.muted },
-});
+}));

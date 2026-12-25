@@ -1,7 +1,7 @@
 // WP-2B-2 D-P2: expo export 산출물(dist)로 dist/sw.js를 만든다.
 // 사용: node scripts/build-sw.mjs [distDir] [templatePath]
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -29,6 +29,10 @@ export function buildPrecache(distDir) {
     if (urls.has(url)) continue;
     if (url.endsWith('.css')) urls.add(url);
     else if (url.endsWith('.js') && !HEAVY_NAME.test(url) && !HEAVY_CONTENT.test(readFileSync(file, 'utf8'))) urls.add(url);
+  }
+  const fonts = join(distDir, 'fonts');
+  if (existsSync(fonts)) {
+    for (const file of walk(fonts)) if (file.endsWith('.woff2')) urls.add(toUrl(file));
   }
   const list = [...urls].sort();
   const missing = list.filter((url) => url !== '/' && !walkExists(distDir, url));

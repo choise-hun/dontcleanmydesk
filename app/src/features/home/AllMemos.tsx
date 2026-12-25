@@ -7,7 +7,7 @@ import { NoMatches } from '@/features/collage/NotebookSpread2D';
 import MemoFilterBar, { FilterToggle } from '@/features/filter/MemoFilterBar';
 import { useMemoFilter } from '@/features/filter/useMemoFilter';
 import { useReduceMotion } from '@/features/settings/reduceMotion';
-import { tokens } from '@/styles/tokens';
+import { themed } from '@/styles/usePalette';
 import IconButton from '@/ui/IconButton';
 
 /** 홈의 `전체 보기`. children은 이 화면 위에 뜨는 편집 화면이다(iOS는 창 위의 창을 안쪽에서만 띄울 수 있다). */
@@ -15,13 +15,14 @@ export default function AllMemos({ items, attachments, renderRow, footer, onClos
   items: readonly Item[]; attachments: readonly Attachment[]; renderRow: (item: Item) => ReactElement;
   footer: ReactNode; onClose: () => void; children: ReactNode;
 }) {
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const reduceMotion = useReduceMotion();
   const state = useMemoFilter(items, attachments);
   const [open, setOpen] = useState(false);
   const side = { paddingLeft: insets.left, paddingRight: insets.right };
 
-  return <Modal statusBarTranslucent navigationBarTranslucent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={onClose}>
+  return <Modal presentationStyle="overFullScreen" statusBarTranslucent navigationBarTranslucent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={onClose}>
     <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={-insets.bottom} accessibilityViewIsModal
       style={[styles.root, side, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
       <View style={styles.head}>
@@ -42,7 +43,7 @@ export default function AllMemos({ items, attachments, renderRow, footer, onClos
   </Modal>;
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((tokens, fonts) => StyleSheet.create({
   root: { flex: 1, backgroundColor: tokens.bg },
   head: {
     minHeight: 52, flexDirection: 'row', alignItems: 'center', paddingLeft: tokens.gutter, paddingRight: 8,
@@ -51,5 +52,5 @@ const styles = StyleSheet.create({
   title: { flex: 1, fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }), fontSize: 12, fontWeight: '700', letterSpacing: 0.96, color: tokens.ink },
   body: { flex: 1 },
   list: { paddingHorizontal: tokens.gutter, paddingBottom: 20 },
-  empty: { padding: tokens.gutter, fontSize: 14, lineHeight: 22, color: tokens.muted },
-});
+  empty: { fontFamily: fonts ? 'Pretendard' : undefined, padding: tokens.gutter, fontSize: 14, lineHeight: 22, color: tokens.muted },
+}));

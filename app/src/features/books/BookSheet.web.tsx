@@ -5,7 +5,7 @@ import {
 } from '@/data/notes';
 import IconButton from '@/ui/IconButton.web';
 import { cropCover, useFileUrl } from '@/platform/media.web';
-import { type CoverKind, coverColor, IDS, KINDS, papers, writeMessage } from './cover';
+import { type CoverKind, coverColor, zineIndex, IDS, KINDS, papers, writeMessage } from './cover';
 // @ts-expect-error Expo web CSS Module import
 import rawStyles from './books.module.css';
 
@@ -14,6 +14,7 @@ const styles = rawStyles as Record<string, string>;
 export { coverColor };
 
 export function coverClass(id: string | null) {
+  if (zineIndex(id) >= 0) return `${styles.cover} ${styles[`zine${zineIndex(id)+1}`]}`;
   const solid = SOLID_COVER_IDS.findIndex((preset) => preset === id);
   if (solid >= 0) return `${styles.cover} ${styles[`solid${solid + 1}`]}`;
   const index = COVER_PRESET_IDS.findIndex((preset) => preset === id);
@@ -37,11 +38,17 @@ function Art({ id }: { id: string | null }) {
 export function CoverFace({ uri, name, preset = null, count }: {
   uri: string | null; name: string; preset?: string | null; count?: number;
 }) {
+  return <>
+    <CoverArtwork uri={uri} preset={preset} />
+    <CoverTitle name={name} count={count} />
+  </>;
+}
+
+export function CoverArtwork({ uri, preset }: { uri: string | null; preset: string | null }) {
   const url = useFileUrl(uri);
   return <>
     <Art id={preset} />
-    {url && <img className={styles.coverImage} src={url} alt="" draggable={false} />}
-    <CoverTitle name={name} count={count} />
+    {url && <img className={styles.coverImage} src={url} onError={e => { e.currentTarget.hidden = true; }} key={url} alt="" draggable={false} />}
   </>;
 }
 
@@ -70,7 +77,7 @@ export default function BookSheet({ open, book, books, onClose, showDelete = tru
   const fallbackId = book?.coverPreset ?? pickCoverPreset(books);
   const [base, setBase] = useState<'solid' | 'preset'>(fallbackId.startsWith('solid-') ? 'solid' : 'preset');
   const [kind, setKind] = useState<CoverKind>(book?.coverLocalUri ? 'image' : base);
-  const [selected, setSelected] = useState(() => Math.max(0, [...IDS[base]].findIndex((id) => id === fallbackId)));
+  const [selected, selectIndex] = useState(() => Math.max(0, [...IDS[base]].findIndex((id) => id === fallbackId)));
   const [pickedCover, setPickedCover] = useState<{ blob: Blob; url: string } | null>(null);
   const pickedRef = useRef<string | null>(null);
   const [cropping, setCropping] = useState(false);
@@ -83,12 +90,18 @@ export default function BookSheet({ open, book, books, onClose, showDelete = tru
   const ids = IDS[base];
   const [pending, setPending] = useState(false);
   const originalPaper = book?.themeId === 'plain' || book?.themeId === 'ruled' ? book.themeId : 'grid';
-  const [paper, setPaper] = useState<PaperStyle>(originalPaper);
+  const [paper, selectPaper] = useState<PaperStyle>(originalPaper);
   const [warn, setWarn] = useState(false);
+  const [coverChosen, markCover] = useState(false);
+  const [paperChosen, markPaper] = useState(false);
+  function setSelected(index: number) { markCover(true); selectIndex(index); }
+  function setPaper(value: PaperStyle) { markPaper(true); selectPaper(value); }
+  const changeCover = !book || (coverChosen && ids[selected] !== book.coverPreset);
+  const changePaper = !book || (paperChosen && paper !== book.themeId);
   function attemptClose() {
     if (pendingRef.current) return;
-    if (name !== (book?.name ?? '') || period !== (book?.period ?? '') || paper !== originalPaper
-        || ids[selected] !== fallbackId || (kind === 'image') !== Boolean(book?.coverLocalUri)
+    if (name !== (book?.name ?? '') || period !== (book?.period ?? '') || (book ? changePaper : paper !== 'grid')
+        || (book ? changeCover : ids[selected] !== fallbackId) || (kind === 'image') !== Boolean(book?.coverLocalUri)
         || (kind === 'image' && (picked || cropping))) setWarn(true);
     else close();
   }
@@ -122,7 +135,8 @@ export default function BookSheet({ open, book, books, onClose, showDelete = tru
         close({ deletedId: book.id, undo });
       } else {
         const values = {
-          name, period, themeId: paper, coverPreset: ids[selected],
+          name, period, ...(changePaper && { themeId: paper }),
+          ...(changeCover && { coverPreset: ids[selected] }),
           // 이미지 종류가 아니면 있던 표지 이미지는 제거(null), 새로 고른 이미지는 교체, 그대로면 유지(생략).
           coverImage: kind === 'image' ? picked ?? undefined : book?.coverLocalUri ? null : undefined,
         };
@@ -158,7 +172,7 @@ export default function BookSheet({ open, book, books, onClose, showDelete = tru
   function chooseKind(next: CoverKind) {
     setError('');
     setKind(next);
-    if (next !== 'image') setBase(next);
+    if (next !== 'image') { if (base !== next) markCover(true); setBase(next); }
   }
 
   async function pickImage(file: File | undefined) {
@@ -233,11 +247,11 @@ export default function BookSheet({ open, book, books, onClose, showDelete = tru
                 <div id="coverPreview" className={styles.previewEmpty} role="img" aria-label="표지 이미지 없음" />
               ) : (
                 <div key={kind === 'image' ? 'image' : selected} id="coverPreview"
-                  className={`${styles.preview} ${coverClass(ids[selected])}`} role="img" aria-label="선택한 표지 미리보기">
+                  className={`${styles.preview} ${coverClass(changeCover ? ids[selected] : book?.coverPreset ?? null)}`} role="img" aria-label="선택한 표지 미리보기">
                   {kind === 'image' && (pickedUrl ?? savedUrl) && (
-                    <img className={styles.coverImage} src={(pickedUrl ?? savedUrl) as string} alt="" draggable={false} />
+                    <img className={styles.coverImage} key={pickedUrl ?? savedUrl} onError={e => { e.currentTarget.hidden = true; }} src={(pickedUrl ?? savedUrl) as string} alt="" draggable={false} />
                   )}
-                  {kind !== 'image' && <Art id={ids[selected]} />}
+                  {kind !== 'image' && <Art id={changeCover ? ids[selected] : book?.coverPreset ?? null} />}
                   <CoverTitle name={name.trim() || '새 노트'} />
                 </div>
               )}
@@ -255,7 +269,7 @@ export default function BookSheet({ open, book, books, onClose, showDelete = tru
             ) : (
               <div id="coverStack" ref={stack} role="radiogroup" aria-label="표지 색" className={styles.swatches}>
                   {ids.map((id, index) => (
-                    <button key={id} type="button" role="radio" aria-checked={index === selected}
+                    <button key={id} type="button" role="radio" aria-checked={index === selected && (changeCover || book?.coverPreset === id)}
                       aria-label={`${base === 'solid' ? '단색' : '기본'} 표지 ${index + 1}`}
                       data-cover={id} tabIndex={index === selected ? 0 : -1} disabled={pending}
                       className={`${styles.swatch} ${coverClass(id)}`} title={`표지 ${index + 1}`}

@@ -14,7 +14,7 @@ test('QuickMemo uses one fixed small target on each platform', () => {
     const source = fs.readFileSync(widget[platform].initialLayout, 'utf8');
     assert.match(source, /메모 쓰기/);
     // 글자색이 고정이라 배경도 고정해야 다크 모드에서 읽힌다.
-    assert.match(source, /[bB]ackground\('#F1F4F7'/);
+    assert.match(source, /[bB]ackground\('#F8F9F9'/);
     assert.equal(source.split('dontcleanmydesk:///?compose=1').length, 2);
   }
 });

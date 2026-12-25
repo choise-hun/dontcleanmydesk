@@ -13,7 +13,7 @@ import { useReduceMotion } from '@/features/settings/reduceMotion';
 import { encodeUserThumbnail } from '@/platform/media';
 import { discardTemp, pickAudio, pickMedia } from '@/platform/pickFiles';
 import { fillRandom } from '@/platform/random';
-import { tokens as theme } from '@/styles/tokens';
+import { inputInk, themed, usePalette } from '@/styles/usePalette';
 import BottomSheet from '@/ui/BottomSheet';
 import IconButton from '@/ui/IconButton';
 import MenuRow from '@/ui/MenuRow';
@@ -40,6 +40,7 @@ const draftOf = (base: EditorBase): EditorDraft => ({ ...base, title: base.title
 function TextButton({ label, testID, bad, disabled, onPress }: {
   label: string; testID?: string; bad?: boolean; disabled?: boolean; onPress: () => void;
 }) {
+  const styles = useStyles();
   return <PressBox testID={testID} disabled={disabled} accessibilityState={{ disabled }} style={[styles.textButton, disabled && styles.off]} onPress={onPress}>
     <Text style={[styles.textButtonText, bad && styles.bad]}>{label}</Text>
   </PressBox>;
@@ -56,6 +57,8 @@ export default function MemoEditor({ itemId, books, items, attachments, onSaved,
   onDeleted: (itemId: string, revision: number) => void;
   onClose: () => void;
 }) {
+  const styles = useStyles();
+  const theme = usePalette();
   const insets = useSafeAreaInsets();
   const reduceMotion = useReduceMotion();
   const [item, setItem] = useState(() => items.find((row) => row.id === itemId) ?? null);
@@ -339,7 +342,7 @@ export default function MemoEditor({ itemId, books, items, attachments, onSaved,
 
   const side = { paddingLeft: insets.left + theme.gutter, paddingRight: insets.right + theme.gutter };
   const sourceUrl = item?.sourceUrl ?? null;
-  return <Modal statusBarTranslucent navigationBarTranslucent animationType={reduceMotion ? 'none' : 'fade'}
+  return <Modal presentationStyle="overFullScreen" statusBarTranslucent navigationBarTranslucent animationType={reduceMotion ? 'none' : 'fade'}
     // Android 뒤로가기. 링크 입력 줄이 열려 있으면 그것부터 닫는다.
     onRequestClose={() => { if (link !== null && !busyRef.current) closeLink(); else requestClose(); }}>
     <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={-insets.bottom} accessibilityViewIsModal
@@ -474,28 +477,28 @@ export default function MemoEditor({ itemId, books, items, attachments, onSaved,
   </Modal>;
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((theme, fonts) => StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.surface },
   head: { flexDirection: 'row', alignItems: 'center', minHeight: 52, borderBottomWidth: 1, borderBottomColor: theme.line },
-  heading: { flex: 1, fontSize: 18, fontWeight: '700', color: theme.ink },
-  unavailable: { paddingTop: 24, fontSize: 14, lineHeight: 22, color: theme.ink },
+  heading: { fontFamily: fonts ? 'Pretendard' : undefined, flex: 1, fontSize: 18, fontWeight: '700', color: theme.ink },
+  unavailable: { fontFamily: fonts ? 'Pretendard' : undefined, paddingTop: 24, fontSize: 14, lineHeight: 22, color: theme.ink },
   bar: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, backgroundColor: theme.cream },
-  barText: { flexGrow: 1, flexShrink: 1, fontSize: 14, color: theme.ink },
+  barText: { fontFamily: fonts ? 'Pretendard' : undefined, flexGrow: 1, flexShrink: 1, fontSize: 14, color: theme.ink },
   textButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
-  textButtonText: { fontSize: 14, fontWeight: '600', color: theme.ink },
+  textButtonText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, fontWeight: '600', color: theme.ink },
   off: { opacity: 0.4 },
   bad: { color: theme.bad },
   scroll: { flex: 1 },
   content: { paddingVertical: 16, gap: 12 },
-  date: { fontSize: 13, color: theme.muted },
-  title: { minHeight: 44, paddingVertical: 8, paddingHorizontal: 0, borderBottomWidth: 1, borderBottomColor: theme.line, fontSize: 18, fontWeight: '700', color: theme.ink },
+  date: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 13, color: theme.muted },
+  title: { fontFamily: fonts ? 'Pretendard' : undefined, minHeight: 44, paddingVertical: 8, paddingHorizontal: 0, borderBottomWidth: 1, borderBottomColor: theme.line, fontSize: 18, fontWeight: '700', color: inputInk(theme) },
   source: { minHeight: 44, justifyContent: 'center' },
-  sourceText: { fontSize: 14, fontWeight: '700', color: theme.ink },
+  sourceText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, fontWeight: '700', color: theme.ink },
   segment: { gap: 8 },
-  label: { fontSize: 14, color: theme.ink },
-  body: {
+  label: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, color: theme.ink },
+  body: { fontFamily: fonts ? 'Pretendard' : undefined,
     minHeight: 116, padding: 12, borderWidth: 1, borderColor: theme.line, borderRadius: theme.radiusBlock, backgroundColor: theme.paper,
-    textAlignVertical: 'top', fontSize: 16, lineHeight: 26, color: theme.ink,
+    textAlignVertical: 'top', fontSize: 16, lineHeight: 26, color: inputInk(theme),
   },
   bodyShort: { minHeight: 88 },
   blockTools: { flexDirection: 'row', alignSelf: 'flex-end', gap: 4 },
@@ -503,28 +506,28 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 12, borderWidth: 1, borderStyle: 'dashed',
     borderColor: theme.line, borderRadius: theme.radiusBlock,
   },
-  removedText: { flex: 1, fontSize: 14, color: theme.muted },
+  removedText: { fontFamily: fonts ? 'Pretendard' : undefined, flex: 1, fontSize: 14, color: theme.muted },
   select: {
     flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 12, borderWidth: 1, borderColor: theme.line,
     borderRadius: theme.radiusBlock,
   },
-  selectText: { flexShrink: 1, flexGrow: 1, fontSize: 14, color: theme.ink },
+  selectText: { fontFamily: fonts ? 'Pretendard' : undefined, flexShrink: 1, flexGrow: 1, fontSize: 14, color: theme.ink },
   tags: { gap: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: theme.line },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8 },
   tag: { flexDirection: 'row', alignItems: 'center', paddingLeft: 12, borderWidth: 1, borderColor: theme.line, borderRadius: theme.radiusPill },
-  tagText: { flexShrink: 1, fontSize: 13, color: theme.ink },
+  tagText: { fontFamily: fonts ? 'Pretendard' : undefined, flexShrink: 1, fontSize: 13, color: theme.ink },
   inputRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  input: {
+  input: { fontFamily: fonts ? 'Pretendard' : undefined,
     flex: 1, minHeight: 44, paddingHorizontal: 12, borderWidth: 1, borderColor: theme.line, borderRadius: theme.radiusBlock,
-    fontSize: 14, color: theme.ink,
+    fontSize: 14, color: inputInk(theme),
   },
-  error: { fontSize: 13, color: theme.bad },
-  notice: { paddingVertical: 6, fontSize: 13, color: theme.muted },
+  error: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 13, color: theme.bad },
+  notice: { fontFamily: fonts ? 'Pretendard' : undefined, paddingVertical: 6, fontSize: 13, color: theme.muted },
   tools: { paddingVertical: 4, borderTopWidth: 1, borderTopColor: theme.line, backgroundColor: theme.bg },
   foot: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: theme.line },
-  status: { flex: 1, fontSize: 12, color: theme.muted },
+  status: { fontFamily: fonts ? 'Pretendard' : undefined, flex: 1, fontSize: 12, color: theme.muted },
   save: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 24, borderRadius: theme.radiusBlock, backgroundColor: theme.fill1Solid },
   saveOff: { backgroundColor: theme.surface2 },
-  saveText: { fontSize: 14, fontWeight: '700', color: theme.fill1Ink },
+  saveText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, fontWeight: '700', color: theme.fill1Ink },
   saveTextOff: { color: theme.ink },
-});
+}));

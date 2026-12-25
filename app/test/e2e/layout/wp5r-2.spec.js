@@ -27,7 +27,7 @@ test('E-5R-04 파일 취소·버림·노트 이동·삭제 되돌리기', async 
   await expect(cover).toHaveCount(1);
   await saveMemo(page, '원래 메모');
   const row = page.locator('#memoList > li');
-  const dot = row.locator('button > span').first();
+  const dot = row.locator('button > span').nth(1);
   const originalColor = await dot.evaluate(element => getComputedStyle(element).backgroundColor);
   await row.getByRole('button').click();
   const dialog = page.locator('dialog#memoDialog');

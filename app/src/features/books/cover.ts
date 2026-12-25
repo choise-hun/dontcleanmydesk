@@ -13,8 +13,11 @@ export function coverIndex(id: string | null) {
   return Math.max(0, COVER_PRESET_IDS.findIndex(x => x === id), SOLID_COVER_IDS.findIndex(x => x === id));
 }
 
-/** 웹 CSS 색. 앱은 coverTints[coverIndex(id)]를 쓴다. */
+export function zineIndex(id: string | null) {
+  return ['zine-1','zine-2','zine-3','zine-4'].indexOf(id ?? '');
+}
 export function coverColor(id: string | null) {
+  if (zineIndex(id) >= 0) return `var(--zine${zineIndex(id)+1})`;
   return `var(--art-${coverIndex(id) + 1})`;
 }
 

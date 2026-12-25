@@ -1,4 +1,5 @@
-import { type FormEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { issueNumbers } from '@/features/home/zine';
+import { type FormEvent, type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useLayoutEffect, useRef, useState } from 'react';
 
 import { type Book, type Item, isValidLinkUrl, notes, QUICK_FILE_LIMIT } from '@/data/notes';
 import { coverColor } from '@/features/books/BookSheet.web';
@@ -71,6 +72,7 @@ export interface TypingDockHandle {
 export default function TypingDock({ref, mode, books, defaultBookId, selectedBookId, onSelectBookId,
   activeBookName, initialSharedText: shared = '', onSaved, disabled, captureEnabled = true, focusOnReady}: TypingDockProps) {
   const [previousShare, setPreviousShare] = useState(shared);
+  const issues = useMemo(() => issueNumbers(books), [books]);
   const [draft, setDraft] = useState(shared);
   if (shared !== previousShare) {
     setPreviousShare(shared);
@@ -121,7 +123,7 @@ export default function TypingDock({ref, mode, books, defaultBookId, selectedBoo
       setDrafts(current => [...current, ...rows]);
     }
     if (rejected) notifyRef.current(rejected);
-  }, []);
+  }, [setDrafts]);
   const capture = useCapture({
     enabled: captureEnabled && !disabled, targetBookId: selectedBookId, onDraftFiles: addDraftFiles,
   });
@@ -186,16 +188,16 @@ export default function TypingDock({ref, mode, books, defaultBookId, selectedBoo
   return <form id="typingForm" className={styles.dock} data-mode={mode} aria-busy={saving} onSubmit={submit}>
     {mode === 'home' && <div className={styles.chips} role="radiogroup" aria-label="저장 위치">
       {[{id: defaultBookId, name: '책상 위', coverPreset: null}, ...books].map(book =>
-        <label key={book.id} className={styles.chip}>
-          <input type="radio" name="destination" checked={book.id === selectedBookId}
+        <label data-align-group={books.length ? "destinations:center-y" : undefined} key={book.id} className={styles.chip}>
+          <input type="radio" aria-label={book.name} name="destination" checked={book.id === selectedBookId}
             disabled={disabled} onChange={() => onSelectBookId?.(book.id)} />
           {book.id !== defaultBookId && <i className={styles.dot} style={{backgroundColor: coverColor(book.coverPreset)}} />}
-          <span data-layout-ignore="G3: 긴 노트 이름 한 줄 말줄임">{book.name}</span>
+          <span data-layout-ignore="G3: 긴 노트 이름 한 줄 말줄임">{issues.has(book.id) && `투고처 No.${issues.get(book.id)} · `}{book.name}</span>
         </label>)}
     </div>}
     <div className={styles.scratchpadBox}>
       <textarea id="typingInput" ref={input} className={styles.input} aria-label="빠른 메모"
-        placeholder={activeBookName ? `${activeBookName}에 적기` : '아이디어를 적거나 붙여넣기'}
+        placeholder={activeBookName ? `${activeBookName}에 적기` : '떠오른 걸 바로 적기'}
         autoComplete="off" enterKeyHint="enter" aria-describedby="quickError" disabled={disabled}
         value={draft} onChange={event => {
           draftRef.current = event.target.value;
@@ -249,7 +251,7 @@ export default function TypingDock({ref, mode, books, defaultBookId, selectedBoo
           onChange={e => { addDraftFiles(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = ''; }} />
         <button id="typingSaveBtn" className={styles.save} type="submit" data-primary-cta="true"
           data-align-group="dockFoot:center-y" disabled={disabled || saving}
-          onPointerDown={e => e.preventDefault()}>저장</button>
+          onPointerDown={e => e.preventDefault()}>넣기</button>
       </div>
     </div>
     {capture.dragging && <div id="dropOverlay" className={styles.dropOverlay}>여기에 놓으면 메모로 저장돼요</div>}

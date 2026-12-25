@@ -1,13 +1,13 @@
-import { type ComponentRef, type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { issueNumbers } from '@/features/home/zine';
+import { type ComponentRef, type Ref, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Image, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { type Book, type Item, isValidLinkUrl, notes, QUICK_FILE_LIMIT } from '@/data/notes';
-import { coverIndex } from '@/features/books/cover';
 import { inputMetrics } from '@/features/capture/inputMetrics';
 import { enqueueMedia } from '@/features/capture/mediaQueue';
 import { acceptFiles, LIMIT_MESSAGE, saveMessage } from '@/features/capture/saveMessage';
 import { discardTemp, pickAudio, pickMedia } from '@/platform/pickFiles';
-import { coverTints, tokens } from '@/styles/tokens';
+import { inputInk, themed, usePalette, coverTint } from '@/styles/usePalette';
 import BottomSheet from '@/ui/BottomSheet';
 import IconButton from '@/ui/IconButton';
 import MenuRow from '@/ui/MenuRow';
@@ -43,6 +43,9 @@ interface TypingDockProps {
 export default function TypingDock({
   ref, composeRequest, disabled = false, focusOnReady = false, bottomInset = 0, books = [], defaultBookId = '', selectedBookId, onSelectBookId, notebookName, onSaved,
 }: TypingDockProps) {
+  const styles = useStyles();
+  const tokens = usePalette();
+  const issues = useMemo(() => issueNumbers(books), [books]);
   const [draft, setDraft] = useState('');
   const [files, setFiles] = useState<readonly DraftFile[]>([]);
   const [links, setLinks] = useState<readonly string[]>([]);
@@ -55,7 +58,8 @@ export default function TypingDock({
   const pickingRef = useRef(false);
   const draftRef = useRef('');
   const extras = useRef<ComponentRef<typeof ScrollView>>(null);
-  const { lineHeight, height, maxHeight } = inputMetrics(useWindowDimensions().fontScale);
+  const { fontScale, width } = useWindowDimensions();
+  const { lineHeight, height, maxHeight } = inputMetrics(fontScale);
   const input = useLateFocus(notebookName !== undefined);
   const linkInput = useLateFocus(address !== null);
   useEffect(() => { if (focusOnReady) input.current?.focus(); }, [focusOnReady, input]);
@@ -147,15 +151,15 @@ export default function TypingDock({
   }
 
   const off = disabled || saving;
-  return <View style={notebookName === undefined && [styles.dock, { paddingBottom: bottomInset }]}>
+  return <View style={notebookName === undefined && [styles.dock, { paddingBottom: width >= 768 ? Math.max(20, bottomInset) : bottomInset }]}>
     {notebookName === undefined && <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" accessibilityRole="radiogroup"
       accessibilityLabel="저장 위치" style={styles.bleed} contentContainerStyle={styles.chips}>
       {[{ id: defaultBookId, name: '책상 위', coverPreset: null }, ...books].map((book) => {
         const checked = book.id === selectedBookId;
         return <PressBox key={book.id} testID="destChip" accessibilityRole="radio" accessibilityState={{ checked, disabled }} disabled={disabled}
           style={[styles.chip, checked && styles.chipOn]} onPress={() => onSelectBookId?.(book.id)}>
-          {book.id !== defaultBookId && <View style={[styles.dot, { backgroundColor: coverTints[coverIndex(book.coverPreset)] }]} />}
-          <Text maxFontSizeMultiplier={2} numberOfLines={1} style={[styles.chipText, checked && styles.chipTextOn]}>{book.name}</Text>
+          {book.id !== defaultBookId && <View style={[styles.dot, { backgroundColor: coverTint(tokens, book.coverPreset) }]} />}
+          <Text maxFontSizeMultiplier={2} numberOfLines={1} style={[styles.chipText, checked && styles.chipTextOn]}>{issues.has(book.id) && `투고처 No.${issues.get(book.id)} · `}{book.name}</Text>
         </PressBox>;
       })}
     </ScrollView>}
@@ -164,7 +168,7 @@ export default function TypingDock({
       <View style={[styles.inputRow, { maxHeight }]}>
         <View style={{ height }} />
         <TextInput ref={input} testID="typingInput" accessibilityLabel="빠른 메모" style={[styles.input, { lineHeight }]} multiline
-          placeholder={notebookName ? `${notebookName}에 적기` : '아이디어를 적거나 붙여넣기'} placeholderTextColor={tokens.muted} selectionColor={tokens.ink}
+          placeholder={notebookName ? `${notebookName}에 적기` : '떠오른 걸 바로 적기'} placeholderTextColor={tokens.muted} selectionColor={tokens.ink}
           editable={!disabled} value={draft} onChangeText={changeDraft}
           onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} />
       </View>
@@ -201,9 +205,9 @@ export default function TypingDock({
       <View style={styles.foot}>
         <IconButton testID="mediaAddBtn" icon="paperclip" label="미디어 추가" disabled={off} onPress={() => setMenu(true)} />
         {/* 이름을 직접 적지 않으면 Android에서 busy가 풀린 뒤에도 낭독 이름이 busy로 남는다. */}
-        <PressBox testID="typingSaveBtn" accessibilityLabel="저장" accessibilityState={{ disabled: off, busy: saving }}
+        <PressBox testID="typingSaveBtn" accessibilityLabel="넣기" accessibilityState={{ disabled: off, busy: saving }}
           disabled={off} style={[styles.save, off && styles.saveOff]} onPress={() => void submit()}>
-          <Text maxFontSizeMultiplier={2} style={[styles.saveText, off && styles.saveTextOff]}>저장</Text>
+          <Text maxFontSizeMultiplier={2} style={[styles.saveText, off && styles.saveTextOff]}>넣기</Text>
         </PressBox>
       </View>
     </View>
@@ -215,8 +219,8 @@ export default function TypingDock({
   </View>;
 }
 
-const styles = StyleSheet.create({
-  dock: { flexShrink: 1, paddingTop: 8, paddingHorizontal: tokens.gutter, borderTopWidth: 1, borderTopColor: tokens.line },
+const useStyles = themed((tokens, fonts) => StyleSheet.create({
+  dock: { alignSelf: 'center', width: '100%', maxWidth: 760, backgroundColor: tokens.paper, flexShrink: 1, paddingTop: 8, paddingHorizontal: tokens.gutter, borderTopWidth: 1, borderTopColor: tokens.line },
   // 가로 목록은 화면 끝까지 밀리고, 첫 항목만 본문 여백에 맞춘다.
   bleed: { flexGrow: 0, flexShrink: 0, marginHorizontal: -tokens.gutter },
   chips: { gap: 8, paddingTop: 2, paddingBottom: 10, paddingHorizontal: tokens.gutter },
@@ -224,37 +228,37 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minWidth: 44, maxWidth: 180, minHeight: 44,
     paddingHorizontal: 16, borderWidth: 1, borderColor: tokens.line, borderRadius: tokens.radiusPill,
   },
-  chipOn: { backgroundColor: tokens.selectBg, borderColor: tokens.selectLine },
-  chipText: { flexShrink: 1, fontSize: 13, color: tokens.ink },
+  chipOn: { backgroundColor: tokens.selectBg, borderColor: tokens.ink },
+  chipText: { fontFamily: fonts ? 'Pretendard' : undefined, flexShrink: 1, fontSize: 13, color: tokens.ink },
   chipTextOn: { fontWeight: '700' },
   dot: { width: 8, height: 8, borderRadius: 4 },
   box: {
     flexShrink: 1, backgroundColor: tokens.paper, borderWidth: 1, borderColor: tokens.seamHairline, borderRadius: tokens.radiusBlock,
     boxShadow: tokens.shadowAmbient, paddingTop: 4, paddingHorizontal: 10, paddingBottom: 10,
   },
-  boxFocused: { borderColor: tokens.selectLine },
+  boxFocused: { borderColor: tokens.ink },
   inputRow: { flexDirection: 'row', flexShrink: 10, minHeight: 44 },
-  input: { flex: 1, paddingVertical: 10, paddingHorizontal: 4, textAlignVertical: 'top', fontSize: 15, color: tokens.ink },
+  input: { fontFamily: fonts ? 'Pretendard' : undefined, flex: 1, paddingVertical: 10, paddingHorizontal: 4, textAlignVertical: 'top', fontSize: 15, color: inputInk(tokens) },
   extras: { flexGrow: 0, flexShrink: 1 },
   drafts: { gap: 8, paddingTop: 2, paddingBottom: 10 },
   draft: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: 210, backgroundColor: tokens.cream },
   thumb: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
-  thumbText: { fontSize: 14, color: tokens.ink },
-  draftName: { flexShrink: 1, fontSize: 14, color: tokens.ink },
+  thumbText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, color: tokens.ink },
+  draftName: { fontFamily: fonts ? 'Pretendard' : undefined, flexShrink: 1, fontSize: 14, color: tokens.ink },
   linkBar: { flexDirection: 'row', alignItems: 'center' },
-  linkInput: {
+  linkInput: { fontFamily: fonts ? 'Pretendard' : undefined,
     flex: 1, minHeight: 44, paddingHorizontal: 10, borderWidth: 1, borderColor: tokens.line, borderRadius: tokens.radiusBlock,
-    fontSize: 14, color: tokens.ink,
+    fontSize: 14, color: inputInk(tokens),
   },
   linkAdd: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  linkAddText: { fontSize: 14, fontWeight: '600', color: tokens.ink },
-  error: { paddingVertical: 8, fontSize: 14, color: tokens.bad },
+  linkAddText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, fontWeight: '600', color: tokens.ink },
+  error: { fontFamily: fonts ? 'Pretendard' : undefined, paddingVertical: 8, fontSize: 14, color: tokens.bad },
   foot: { flexDirection: 'row', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: tokens.line, paddingTop: 6 },
   save: {
     minHeight: 44, justifyContent: 'center', paddingHorizontal: 26, borderRadius: tokens.radiusBlock,
     backgroundColor: tokens.fill1Solid,
   },
   saveOff: { backgroundColor: tokens.surface2 },
-  saveText: { fontSize: 15, fontWeight: '700', color: tokens.fill1Ink },
+  saveText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 15, fontWeight: '700', color: tokens.fill1Ink },
   saveTextOff: { color: tokens.ink },
-});
+}));
