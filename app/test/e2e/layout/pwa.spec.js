@@ -119,8 +119,13 @@ test.describe('PWA', () => {
     await first.evaluate(() => navigator.serviceWorker.ready);
     await first.reload();
     await expect.poll(() => first.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
-    await first.evaluate(() => caches.open('messy-room-v1'));
-    expect(await shells(first)).toEqual(expect.arrayContaining(['dontcleanmydesk-shell-e34b-old', 'messy-room-v1']));
+    await first.evaluate(async () => {
+      await caches.open('messy-room-v1');
+      await caches.open('dontcleanmydesk-runtime-e34b-old');
+    });
+    expect(await shells(first)).toEqual(expect.arrayContaining([
+      'dontcleanmydesk-shell-e34b-old', 'dontcleanmydesk-runtime-e34b-old', 'messy-room-v1',
+    ]));
 
     // 새 빌드 배포: 같은 주소의 sw.js가 다른 BUILD_ID를 돌려준다. 구 탭이 열려 있는 동안은 대기만 한다.
     buildId = 'e34b-new';
@@ -131,18 +136,21 @@ test.describe('PWA', () => {
     await expect.poll(() => first.evaluate(async () => Boolean((await navigator.serviceWorker.getRegistration()).waiting))).toBe(true);
     expect(await first.evaluate(async () => (await navigator.serviceWorker.getRegistration()).active.scriptURL.endsWith('/sw.js'))).toBe(true);
     const waitingNames = await shells(first);
-    expect(waitingNames).toEqual(expect.arrayContaining(['dontcleanmydesk-shell-e34b-old', 'dontcleanmydesk-shell-e34b-new', 'messy-room-v1']));
+    expect(waitingNames).toEqual(expect.arrayContaining([
+      'dontcleanmydesk-shell-e34b-old', 'dontcleanmydesk-runtime-e34b-old', 'dontcleanmydesk-shell-e34b-new', 'messy-room-v1',
+    ]));
     // 구 탭에서 오프라인으로도 구 셸이 계속 열려야 한다(대기 중 활성화되지 않음).
     await context.setOffline(true);
     await first.reload();
     await expect(first.locator('#typingInput')).toBeVisible();
     await context.setOffline(false);
 
-    // 모든 탭을 닫으면 신버전이 활성화되어 구 셸·레거시 캐시를 지운다.
+    // 새 탭의 리소스 요청은 신버전 런타임 캐시를 만들 수 있다. 구 셸·런타임과 레거시 캐시는 사라져야 한다.
     await first.close();
     const second = await context.newPage();
     await second.goto(base);
-    await expect.poll(async () => shells(second), { timeout: 15000 }).toEqual(['dontcleanmydesk-shell-e34b-new']);
+    await expect.poll(async () => (await shells(second)).filter((name) => name !== 'dontcleanmydesk-runtime-e34b-new'),
+      { timeout: 15000 }).toEqual(['dontcleanmydesk-shell-e34b-new']);
     await expect(second.locator('#typingInput')).toBeVisible();
     await context.setOffline(true);
     await second.reload();
