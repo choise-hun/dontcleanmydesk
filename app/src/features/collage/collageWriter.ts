@@ -1,7 +1,5 @@
 import type { CollageState } from '@/data/notes';
 
-import { collageAlgoConfig } from './collageAlgo';
-
 interface CollageWriterDeps {
   save(state: CollageState): Promise<unknown>;
   /** 계정이 바뀐 뒤에는 false. 늦은 저장을 버린다. */
@@ -11,16 +9,14 @@ interface CollageWriterDeps {
   onError(): void;
 }
 
-/** 콜라주 배치 저장의 지연·순서·실패 처리. 웹과 앱이 함께 쓴다. */
+/** 콜라주 배치 저장의 순서·실패 처리. 기다리지 않고 저장해야 300ms 안에 끝난다(FR-COL-07). 웹과 앱이 함께 쓴다. */
 export function createCollageWriter({ save, allowed, onOptimistic, onError }: CollageWriterDeps) {
   let pending: CollageState | null = null;
   let latest: CollageState | null = null;
-  let timer: ReturnType<typeof setTimeout> | undefined;
   let queue = Promise.resolve();
   let seq = 0;
 
   function flush() {
-    clearTimeout(timer);
     const change = pending;
     if (!change) return;
     pending = null;
@@ -44,14 +40,12 @@ export function createCollageWriter({ save, allowed, onOptimistic, onError }: Co
 
   return {
     flush,
-    commit(next: CollageState, debounce = false) {
+    commit(next: CollageState) {
       seq++;
       pending = next;
       latest = next;
       onOptimistic(next);
-      clearTimeout(timer);
-      if (debounce) timer = setTimeout(flush, collageAlgoConfig.saveDebounceMs);
-      else flush();
+      flush();
     },
     /** 아직 저장이 확인되지 않은 마지막 배치 */
     latest: () => latest,

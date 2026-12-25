@@ -11,7 +11,6 @@ import { tokens } from '@/styles/tokens';
 import PressBox from '@/ui/PressBox';
 
 import { collageAlgoConfig } from './collageAlgo';
-import { debounceNotebookMoveSave } from './notebookMoveSave.native';
 import { type Area, pieceFrame, pieceKind, toPoint } from './pieceLayout';
 import { EMPTY_NOTEBOOK, type NotebookSpreadProps, useNotebookSpread } from './useNotebookSpread';
 
@@ -113,9 +112,7 @@ export default function NotebookSpread2D({ ref, themeId, onOpen, onClearFilter, 
   ref?: Ref<NotebookSpreadHandle>; themeId: string | null; onOpen: (id: string) => void; onClearFilter: () => void;
 }) {
   const { items, filter, hidden } = props;
-  const { target, visible, byId, pool, setWidth, place, shuffle, move, markOpened } = useNotebookSpread({
-    ...props, subscribeLeave, debounceMoveSave: debounceNotebookMoveSave(),
-  });
+  const { target, visible, byId, pool, setWidth, place, shuffle, move, markOpened } = useNotebookSpread({ ...props, subscribeLeave });
   const [area, setArea] = useState<Area | null>(null);
   const [sheet, setSheet] = useState<Area>({ width: 0, height: 0 });
   const [opacity] = useState(() => new Animated.Value(1));

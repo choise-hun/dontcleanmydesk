@@ -4,15 +4,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { book, collage, memoryDb, NOW, placement } from '@/data/notes.testSupport';
 
-import { collageAlgoConfig } from './collageAlgo';
-import { debounceNotebookMoveSave } from './notebookMoveSave.native';
 import { useNotebookSpread } from './useNotebookSpread';
 
-const { platform, save } = vi.hoisted(() => ({
-  platform: { OS: 'ios' },
-  save: vi.fn(async () => undefined),
-}));
-vi.mock('react-native', () => ({ Platform: platform }));
+const { save } = vi.hoisted(() => ({ save: vi.fn(async () => undefined) }));
 vi.mock('@/data/notes', async (importOriginal) => ({
   ...await importOriginal(),
   notes: { saveCollageState: save },
@@ -21,18 +15,16 @@ vi.mock('@/data/syncEngine', () => ({ syncEngine: { getStatus: () => ({ user: nu
 
 const point = { x: -0.2, y: 0.1 };
 
-async function setup(os, filtered = false, overrides = {}) {
-  platform.OS = os;
+async function setup(filtered = false, overrides = {}) {
   const { repo } = memoryDb({ books: [book('book')] });
   const item = await repo.addTextItem('조각', 'book');
   const before = placement(item.id, overrides);
   const stored = collage('book', [before]);
   const filter = filtered ? { key: 'matched', ids: new Set([item.id]) } : null;
-  const debounceMoveSave = os === 'web' || debounceNotebookMoveSave();
   let spread;
   function Probe() {
     spread = useNotebookSpread({
-      debounceMoveSave, items: [item], bookId: 'book', stored, hidden: false, filter,
+      items: [item], bookId: 'book', stored, hidden: false, filter,
       onError: () => undefined, subscribeLeave: () => () => undefined,
     });
     if (spread.target === 0) spread.setWidth(390);
@@ -47,44 +39,35 @@ async function setup(os, filtered = false, overrides = {}) {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
-  vi.stubEnv('EXPO_OS', undefined);
   save.mockClear();
 });
 afterEach(() => {
-  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 
-it('Android 이동은 지연 타이머 없이 저장 큐에 들어간다', async () => {
-  const { spread, before } = await setup('android');
+it('이동은 기다리지 않고 저장해 300ms 안에 끝난다(FR-COL-07)', async () => {
+  const done = vi.fn();
+  // 저장 자체가 250ms 걸려도 기준 안에 끝나야 한다. 앞에 지연을 두면 넘친다.
+  save.mockImplementationOnce(() => new Promise((resolve) => { setTimeout(() => { done(); resolve(); }, 250); }));
+  const { spread, before } = await setup();
   spread.move(before, point);
-  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(300);
   expect(save).toHaveBeenCalledExactlyOnceWith('book', expect.objectContaining({
     placements: [expect.objectContaining({ ...point, z: before.z + 1 })],
   }));
+  expect(done).toHaveBeenCalledOnce();
 });
 
-it.each(['web', 'ios'])('%s 이동은 300ms 뒤에 저장한다', async (os) => {
-  const { spread, before } = await setup(os);
-  spread.move(before, point);
-  await vi.advanceTimersByTimeAsync(collageAlgoConfig.saveDebounceMs - 1);
-  expect(save).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(1);
-  expect(save).toHaveBeenCalledExactlyOnceWith('book', expect.objectContaining({
-    placements: [expect.objectContaining({ ...point, z: before.z + 1 })],
-  }));
-});
-
-it.each(['android', 'web', 'ios'])('%s 필터 중 이동·섞기는 배치를 저장하지 않는다', async (os) => {
-  const { spread, before } = await setup(os, true);
+it('필터 중 이동·섞기는 배치를 저장하지 않는다', async () => {
+  const { spread, before } = await setup(true);
   spread.move(before, point);
   spread.shuffle();
   await vi.runAllTimersAsync();
   expect(save).not.toHaveBeenCalled();
 });
 
-it.each(['android', 'ios', 'web'])('%s 끄는 중 같은 조각이 동기화돼도 손을 놓은 위치를 최신 배치에 반영한다', async (os) => {
-  const { spread, before } = await setup(os, false, { updatedAt: NOW + 1 });
+it('끄는 중 같은 조각이 동기화돼도 손을 놓은 위치를 최신 배치에 반영한다', async () => {
+  const { spread, before } = await setup(false, { updatedAt: NOW + 1 });
   // 시작 때 잡은 배치는 이전 버전이고, 놓을 때 훅이 보는 before는 동기화된 최신 버전이다.
   const start = { ...before, updatedAt: before.updatedAt - 1, rotation: before.rotation + 1 };
   spread.move(start, point);
@@ -95,7 +78,7 @@ it.each(['android', 'ios', 'web'])('%s 끄는 중 같은 조각이 동기화돼�
 });
 
 it('끌기 시작 후 빠졌다가 새로 배치된 조각에는 이전 이동을 적용하지 않는다', async () => {
-  const { spread, before } = await setup('android', false, { placedAt: NOW + 1, updatedAt: NOW + 1 });
+  const { spread, before } = await setup(false, { placedAt: NOW + 1, updatedAt: NOW + 1 });
   spread.move({ ...before, placedAt: NOW, updatedAt: NOW }, point);
   spread.move({ ...before, itemId: 'gone' }, point);
   await vi.runAllTimersAsync();

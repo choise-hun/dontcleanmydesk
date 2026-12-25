@@ -76,11 +76,11 @@ export default function useUndoNotice() {
 
   const undoNotice = <View accessibilityLiveRegion="polite">
     {undo && <View style={styles.bar}>
-      <Text style={styles.text}>{text}</Text>
+      <Text maxFontSizeMultiplier={2} style={styles.text}>{text}</Text>
       {undo.run && !undo.failed && <PressBox testID="itemUndoAction" disabled={undo.busy}
         accessibilityState={{ busy: undo.busy }} style={[styles.action, undo.busy && styles.busy]}
         onPress={() => void runUndo(undo)}>
-        <Text style={styles.actionText}>되돌리기</Text>
+        <Text maxFontSizeMultiplier={2} style={styles.actionText}>되돌리기</Text>
       </PressBox>}
     </View>}
   </View>;
