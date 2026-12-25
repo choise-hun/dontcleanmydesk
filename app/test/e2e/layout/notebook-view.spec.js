@@ -18,11 +18,11 @@ function trackErrors(page) {
   pageErrors.set(page, errors);
 }
 
-async function seedNotebook(page, { books = [], items = [], includePhoto = false } = {}) {
+async function seedNotebook(page, { books = [], items = [], includePhoto = false, photoItem } = {}) {
   trackErrors(page);
   await page.goto(HOME);
   await expect(page.locator('#memoEmpty')).toBeVisible();
-  return page.evaluate(async ({ books, items, includePhoto }) => {
+  return page.evaluate(async ({ books, items, includePhoto, photoItem }) => {
     const db = await new Promise((resolve, reject) => {
       const req = indexedDB.open('collage-notes');
       req.onsuccess = () => resolve(req.result);
@@ -48,7 +48,12 @@ async function seedNotebook(page, { books = [], items = [], includePhoto = false
       ctx.fillRect(0, 0, 160, 100);
       photoBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
     }
-    const tx = db.transaction(['books', 'items', 'files'], 'readwrite');
+    const tx = db.transaction(['books', 'items', 'files', 'attachments'], 'readwrite');
+    if (photoItem) tx.objectStore('attachments').put({
+      id: 'original', itemId: photoItem, kind: 'image', mimeType: 'image/png', localUri: 'idb-file:seed-photo',
+      remoteKey: null, bytes: photoBlob.size, width: 160, height: 100, durationMs: null,
+      uploadState: 'local', createdAt: 1, updatedAt: 1, deletedAt: null,
+    });
     if (photoBlob) {
       tx.objectStore('files').put({
         key: 'seed-photo', blob: photoBlob, bytes: photoBlob.size, mimeType: photoBlob.type, createdAt: 1,
@@ -73,7 +78,7 @@ async function seedNotebook(page, { books = [], items = [], includePhoto = false
     await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = reject; });
     db.close();
     return { defaultBookId };
-  }, { books, items, includePhoto });
+  }, { books, items, includePhoto, photoItem });
 }
 
 async function readStoreRow(page, store, key) {
@@ -328,7 +333,7 @@ test('E-5R-10 드래그 직후 같은 조각을 눌러도 옮긴 위치가 유�
   expect(await storedX(page)).not.toBe(before);
 });
 
-for (const width of WIDTHS) {
+for (const width of [...new Set([...WIDTHS, 320])]) {
   for (const colorScheme of ['light', 'dark']) {
     test(`E-5R-08 노트 펼침·목록·작성 시트 레이아웃 ${width} ${colorScheme}`, async ({ page }) => {
       await page.setViewportSize({ width, height: width === 768 ? 600 : 900 });
@@ -398,6 +403,7 @@ test('E-5R-10 링크 조각은 자동 수집한 대표 이미지를 보이고 �
   await page.setViewportSize({ width: 1280, height: 820 });
   await page.goto(`${HOME}/book/link-book`);
   await expect(page.locator('#nbSpread button[data-item-id="link-og"] img')).toBeVisible();
+  await expect(page.locator('#nbSpread button[data-item-id="link-og"] img')).toHaveCSS('filter', 'none');
   await expect(page.locator('#nbSpread button[data-item-id="text-plain"] img')).toHaveCount(0);
 });
 
@@ -644,7 +650,7 @@ test('E-6-10 필터로만 보인 조각은 본 것으로 세지 않는다', asyn
   expect((await readStoreRow(page, 'items', `f-${tuckedIndex}`)).seenCount).toBe(0);
 });
 
-for (const width of WIDTHS) {
+for (const width of [...new Set([...WIDTHS, 320])]) {
   for (const colorScheme of ['light', 'dark']) {
     test(`E-6-11 노트 검색·필터 배치 ${width} ${colorScheme}`, async ({ page }) => {
       await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
@@ -686,3 +692,56 @@ for (const width of WIDTHS) {
     });
   }
 }
+
+test('R3 두 면과 한 면에서 같은 사진을 원색으로 편집한다', async ({ page }) => {
+  await seedNotebook(page, { books: [{ id: 'issue', name: '여름' }], includePhoto: true, photoItem: 'pic',
+    items: [{ id: 'pic', bookId: 'issue', type: 'image', content: '바다\n![[original]]', thumbnailLocalUri: 'idb-file:seed-photo' }] });
+  await page.goto(`${HOME}/book/issue`);
+  const piece = page.locator('#nbSpread [data-item-id="pic"]');
+  await expect(piece).toContainText('fig. 01');
+  await expect(piece).toContainText('p.001');
+  await expect(page.locator('header')).toContainText('No.01');
+  await expect(page.locator('#nbShuffleBtn')).toHaveText('다음 장 넘기기');
+  await expect(piece.locator('img')).toHaveCSS('filter', 'grayscale(1)');
+  await expect(page.locator('#nbFold')).toBeVisible();
+  await expect(page.locator('#nbSpread footer b:visible')).toHaveText(['01', '02']);
+  await expect.poll(() => readStoreRow(page, 'collageStates', 'issue')).toBeTruthy();
+  const before = await readStoreRow(page, 'collageStates', 'issue');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('#nbFold')).toBeHidden();
+  await expect(page.locator('#nbSpread footer b:visible')).toHaveText(['01']);
+  await expect(page.locator('#nbToggleViewBtn')).toHaveText('목차');
+  await page.locator('#nbToggleViewBtn').click();
+  await expect(page.locator('#nbList')).toContainText('p.001');
+  await expect(page.locator('#nbToggleViewBtn')).toHaveText('스프레드');
+  await page.locator('#nbToggleViewBtn').click();
+  expect((await readStoreRow(page, 'items', 'pic')).seenCount).toBe(0);
+  expect(await readStoreRow(page, 'collageStates', 'issue')).toEqual(before);
+  await piece.click();
+  const original = page.locator('#memoDialog img[alt="첨부 이미지"]');
+  await expect(original).toBeVisible();
+  await expect(original).toHaveCSS('filter', 'none');
+  await expect.poll(() => original.evaluate(el => el.naturalWidth)).toBe(160);
+  await page.locator('#editorTitle').fill('여름 바다');
+  await page.locator('#editorSave').click();
+  await expect(piece).toContainText('여름 바다');
+  await page.locator('#nbEdit').click();
+  await expect(page.locator('#bookName')).toHaveValue('여름');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#nbEdit')).toBeFocused();
+  await expect(piece.locator('img')).toHaveCSS('filter', 'grayscale(1)');
+  await expect.poll(async () => (await readStoreRow(page, 'items', 'pic')).seenCount).toBe(1);
+});
+
+test('R3 사진이 깨져도 같은 조각에서 편집을 연다', async ({ page }) => {
+  await seedNotebook(page, { books: [{ id: 'issue', name: '사진' }], includePhoto: true,
+    items: [{ id: 'pic', bookId: 'issue', type: 'image', content: '모래', thumbnailLocalUri: 'idb-file:seed-photo' }] });
+  await page.goto(`${HOME}/book/issue`);
+  const piece = page.locator('#nbSpread [data-item-id="pic"]');
+  await piece.locator('img').dispatchEvent('error');
+  await expect(piece.locator('img')).toHaveCount(0);
+  await expect(piece).toContainText('모래');
+  await piece.press('Enter');
+  await expect(page.locator('#memoDialog')).toBeVisible();
+});

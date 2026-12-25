@@ -8,9 +8,9 @@ export interface Area { width: number; height: number }
 
 // NotebookSpread2D.web.tsx의 pieceGeometry와 같은 값이다.
 const pieceGeometry = {
-  text: { min: 118, ratio: 0.18, max: 194, verticalMargin: 39 },
-  link: { min: 134, ratio: 0.19, max: 208, verticalMargin: 39 },
-  media: { min: 108, ratio: 0.16, max: 176, verticalMargin: 68 },
+  text: { min: 118, ratio: 0.18, max: 194, verticalMargin: 46 },
+  link: { min: 134, ratio: 0.19, max: 208, verticalMargin: 58 },
+  media: { min: 108, ratio: 0.16, max: 176, verticalMargin: 90 },
 };
 const imageMargin = 45;
 const edge = 5;

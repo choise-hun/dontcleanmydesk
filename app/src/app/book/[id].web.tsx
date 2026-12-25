@@ -1,3 +1,4 @@
+import { contents, issueNumbers } from '@/features/home/zine';
 import { useOpenedBook } from '@/features/home/recent';
 // @ts-expect-error Expo web CSS side effect
 import '@/styles/tokens.css';
@@ -82,6 +83,8 @@ function OpenBook({ book, userId }: { book: Book; userId?: string }) {
   const router = useRouter();
   const { books, items, attachments, collageStates, defaultBookId } = useNotes();
   const active = useMemo(() => items.filter(item => item.bookId === book.id), [book.id, items]);
+  const issue = useMemo(() => issueNumbers(books).get(book.id), [book.id, books]);
+  const pages = useMemo(() => contents(active).pages, [active]);
   const stored = collageStates.find(state => state.bookId === book.id) ?? null;
   const deskCount = items.filter(item => item.bookId === defaultBookId).length;
   const memoFilter = useMemoFilter(active, attachments);
@@ -100,6 +103,7 @@ function OpenBook({ book, userId }: { book: Book; userId?: string }) {
   const operationBusy = useRef(false);
   const addButton = useRef<HTMLButtonElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
+  const sheetTrigger = useRef<HTMLButtonElement | null>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const spread = useRef<NotebookSpreadHandle>(null);
@@ -221,12 +225,11 @@ function OpenBook({ book, userId }: { book: Book; userId?: string }) {
   }}>
     <header className={styles.header}>
       <IconButton icon="back" label="노트 목록으로" size="back" group="nbHead:center-y" onClick={() => router.dismissTo('/')} />
+      {issue && <span data-align-group="nbHead:center-y">No.{issue}</span>}
       <h1 data-align-group="nbHead:center-y" data-layout-ignore="G3: 긴 노트 이름 한 줄 말줄임">{book.isDefault ? '책상 위' : book.name}</h1>
       <FilterToggle id="nbFilterBtn" barId="nbFilterBar" badgeId="nbFilterCount" group="nbHead:center-y"
         open={filterOpen && active.length > 0} count={filter ? memoFilter.count : 0} disabled={!active.length}
         onClick={() => setFilterOpen(!filterOpen)} />
-      <IconButton id="nbToggleViewBtn" ref={toggle} icon={list ? 'grid' : 'list'} group="nbHead:center-y"
-        label={list ? '콜라주로 전환' : '목록 보기로 전환'} onClick={() => { setList(!list); setMenu(false); }} />
       <IconButton id="nbMoreBtn" ref={menuButton} icon="more" label="더 보기" group="nbHead:center-y" ariaHasPopup="menu"
         ariaControls="nbMenu" ariaExpanded={menu} disabled={busy} onClick={() => setMenu(!menu)} />
       {menu && <div id="nbMenu" ref={panel} className={styles.menu} role="menu" onKeyDown={event => {
@@ -239,7 +242,7 @@ function OpenBook({ book, userId }: { book: Book; userId?: string }) {
           buttons[(index + buttons.length + (event.key === 'ArrowDown' ? 1 : -1)) % buttons.length]?.focus();
         }
       }}>
-        <button type="button" role="menuitem" onClick={() => { closeMenu(); setSheet(true); }}>노트 정보·속지 변경</button>
+        <button type="button" role="menuitem" onClick={() => { sheetTrigger.current = menuButton.current; closeMenu(); setSheet(true); }}>노트 정보·속지 변경</button>
         {!book.isDefault && deskCount > 0 && <button type="button" role="menuitem" onClick={() => void manage('pull')}>
           책상 위 메모 가져오기 ({deskCount})
         </button>}
@@ -249,11 +252,22 @@ function OpenBook({ book, userId }: { book: Book; userId?: string }) {
         </>}
       </div>}
     </header>
+    <div className={styles.tools}>
+      <div role="group" aria-label="보기">
+        {[false, true].map(isList => <button key={String(isList)} type="button" data-align-group="nbTools:center-y"
+          id={list !== isList ? 'nbToggleViewBtn' : undefined} ref={list === isList ? toggle : undefined}
+          aria-pressed={list === isList} onClick={() => { setList(isList); setMenu(false); }}>
+          {isList ? '목차' : '스프레드'}
+        </button>)}
+      </div>
+      <button id="nbEdit" type="button" data-align-group="nbTools:center-y" disabled={busy}
+        onClick={event => { sheetTrigger.current = event.currentTarget; setMenu(false); setSheet(true); }}>편집</button>
+    </div>
     {filterOpen && active.length > 0 && <div className={styles.filterBar}>
       <MemoFilterBar idPrefix="nb" state={memoFilter} focusOnMount />
     </div>}
     <div className={styles.stage}>
-      <NotebookSpread2D ref={spread} book={book} items={active} stored={stored} hidden={list} userId={userId}
+      <NotebookSpread2D ref={spread} issue={issue} pages={pages} book={book} items={active} stored={stored} hidden={list} userId={userId}
         filter={filter} onClearFilter={clearFilter} onOpen={openEditor} onError={onCollageError} />
       {list && <section id="nbList" className={styles.list} aria-label="전체 순서 목록">
         {!active.length && <p className={styles.empty}>{EMPTY_NOTEBOOK}</p>}
@@ -278,6 +292,7 @@ function OpenBook({ book, userId }: { book: Book; userId?: string }) {
               </span>
               <span className={styles.rowMeta} data-align-group={group}>
                 {[...badges].map(badge => <span key={badge}>{badge}</span>)}
+                <span>p.{pages.get(item.id)}</span>
                 <time dateTime={new Date(item.createdAt).toISOString()}>{formatMemoDate(item.createdAt, openedAt)}</time>
               </span>
             </button>
@@ -300,7 +315,7 @@ function OpenBook({ book, userId }: { book: Book; userId?: string }) {
     }} />}
     {sheet && <BookSheet open book={book} books={books} showDelete={false} onClose={() => {
       setSheet(false);
-      requestAnimationFrame(() => menuButton.current?.focus());
+      requestAnimationFrame(() => sheetTrigger.current?.focus());
     }} />}
     {editor && <MemoEditor sessionId={editor.session} itemId={editor.id} initialBookId={book.id}
       books={books} items={items} attachments={attachments} onClose={closeEditor}

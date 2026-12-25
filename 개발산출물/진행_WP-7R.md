@@ -1,6 +1,6 @@
 # 진행 — WP-7R 리소 진 개편
 
-- 2026-12-25 19:54 KST · 사용자 채팅 6개 응답으로 1단계 계약·불변식·배정 승인 완료. 당시에는 로컬 명세만 보완했다. 현재는 §4 구현 기록과 §5 인계를 따른다.
+- 2026-12-25 19:54 KST · 사용자 채팅 6개 응답으로 1단계 계약·불변식·배정 승인 완료. 당시에는 로컬 명세만 보완했다. 현재는 §9 구현 기록과 §10 인계를 따른다.
 - 기준 [상용 서비스 계획](../계획/상용_서비스_계획.md) · [세부 명세](명세/WP-7R_구현명세.md) · [영향 목록](명세/WP-7R_영향목록.md)
 - 명세 §1·§3~6을 따른다. WP-7B 실기기 잔여 조건을 승계하고 WP-8 전에 진행한다.
 
@@ -9,11 +9,11 @@
 | Step | 담당·근거 | 다음 수용 증거 | 상태 |
 | --- | --- | --- | --- |
 | WP-7R-1 홈·빠른 작성·공통 토큰 | 시니어 · 네이티브 외관 전파와 초안 유지 | 홈·실제 저장·키보드·셸·다크·미지 표지 무손실 편집 | PR #48 머지 ([결과](결과/WP-7R-1_홈_빠른작성.md)) |
-| WP-7R-2 노트 생성·표지 편집 | 시니어 · 영속 값과 구버전 호환 | 새 표지·기존 이미지·동기화·복원 왕복 | 주니어 4단계 전체 회귀 완료·PR 게시 대기 ([결과](결과/WP-7R-2_노트_생성_표지_편집.md)). §3.1 미충족, 전체 수용 보류 |
-| WP-7R-3 펼침·상세·나머지 디자인 통일 | 시니어 · 좌표·노출·미디어·필터 | 흑백→원색·이동·목록·전 화면 대조 | 선행 R-2 머지 |
+| WP-7R-2 노트 생성·표지 편집 | 시니어 · 영속 값과 구버전 호환 | 새 표지·기존 이미지·동기화·복원 왕복 | PR #49 머지 ([결과](결과/WP-7R-2_노트_생성_표지_편집.md)). §3.1 미충족, 전체 수용 보류 |
+| WP-7R-3 펼침·상세·나머지 디자인 통일 | 시니어 · 좌표·노출·미디어·필터 | 흑백→원색·이동·목록·전 화면 대조 | 주니어 4단계 전체 회귀 완료·PR 대기 ([결과](결과/WP-7R-3_펼침_상세_디자인통일.md)) |
 | WP-7R 관문 | 독립 적대적 리뷰 | 회귀·실기·시각 차이·미확인·결함 판정 | R-3 머지 후 |
 
-각 중간 Step마다 시니어 타깃 검증 후 주니어 4단계에서 전체 회귀와 승인된 Git 게시·CI·리뷰를 맡는다. 1단계에서는 구현·게시·배포를 제외했다. 이번 0단계는 R-1 구현과 타깃 검증까지다.
+각 중간 Step마다 시니어 타깃 검증 후 주니어 4단계에서 전체 회귀와 승인된 Git 게시·CI·리뷰를 맡는다. 1단계에서는 구현·게시·배포를 제외했다. 이번 0단계는 R-3 구현과 타깃 검증까지다.
 
 ## 2. 사전 검토 당시 기록(5652b2c)
 
@@ -294,3 +294,32 @@ Git 처리: step/WP-7R-2-book-sheet에서 §6.1과 4단계 산출물만 커밋·
 - app/src/styles/tokens.test.ts는 두 모드 네이티브 16개 매핑, app/test/e2e/layout/book-sheet.spec.js는 양 모드 웹 16개 선택지·미리보기와 4번 저장·재방문·홈·칩 일치를 검사. 기존 빌드에서 새 검사 실패(red.log), 수정 후 app에서 npm run typecheck, npm run lint, node --test test/design_rules.test.js 12/12, npx vitest run src/styles/tokens.test.ts src/data/notes.test.ts 84/84 통과. 증거 /tmp/desk7r2/palette/.
 - ~/Documents/RemoteBuild/desk web 성공. 원격 dist 복사 후 SW 038a1350e123·선캐시 67개 존재 확인. bash /tmp/desk7r2/pw palette/full book-sheet.spec 34/34 통과. 1280 양 모드 단색·무늬와 390 다크 코발트 캡처 확인. bash /tmp/desk7r2/palette/ios 빌드 성공, Debug arm64 앱·위젯·공유 확장 확인.
 - iOS DeskR1 시뮬레이터 설치·XCUITest(harness/run) 통과. 기존 R2 Winter 5번 주황 무늬가 양 모드에서 표시됨. 기본·단색 전환과 4번 선택 후 취소/버리기. Android ~/Documents/RemoteBuild/desk android exit 0(28s), evidence/20261225-215333/ui.log·XML·PNG 대조, 홈→설정→복귀 PASS. desk apk의 artifacts/20261225-215335/desk-debug.apk unzip 정상, 빌드·다운로드·설치 SHA-256 3c2af5d2b69d876d15c40c3d6512d3acd5689cac2842e47e16821884037849a4 일치. ui.py로 에뮬레이터의 기본·단색 4열 두 줄과 취소 확인. 제품 소스 일치, 빌드 시작 뒤 tokens.test.ts만 보완. Expo·Gradle·NO_COLOR 경고와 §6.2 실기·호환성 미검증 범위 승계. git diff --check 통과, 전체 회귀·Git 게시 없음. 다음 담당은 §7의 주니어 4단계.
+
+## 9. WP-7R-3 시니어 구현
+- gh pr view 49 MERGED → git switch main && git pull --ff-only → b51fe12 → step/WP-7R-3-spread. 사용자 요청은 구현·타깃·빌드까지. 계획·명세 2개·중앙 변경 보존.
+- §3.1 별도 사용자 결정 대기. 구 클라이언트의 변경 의도를 구분할 수 없으므로 최소 쓰기 버전 강제(버전 누락 포함)와 거절된 대기 쓰기의 보존·재조정 계약을 별도 서버 작업으로 승인할지 결정한다. 그때까지 읽기·미변경 보존만, 신규 선택·쓰기 금지. R-2 수용 보류.
+- 검증안은 격리 계정 A의 실기 2대에서 4종 및 기존 표지·이미지 pull→이름만 편집→push→상호 재수신, 구 탭·이전 SW 캐시·구 앱·오프라인 선취 큐를 각각 재연결해 원격 원값 및 대기 수정 보존 확인. B로 전환해 A의 지연 응답·파일·큐 비노출 확인 후 A 재진입. 웹·앱 ZIP data.json과 이미지 해시 비교, 격리 복원 후 재대조. ZIP 가져오기 경로 미확인, 새 기기 pull과 구분. 이번 세션 실행 제외.
+
+### 9.1 변경 파일과 동작 (2026-12-25, 미커밋)
+
+- 개발산출물/명세/화면계약_앱_노트.md에 선택·배치·접근성·예외와 셀렉터를 먼저 추가. 개발산출물/진행_WP-7R.md의 상태·근거·인계 갱신. 아래 11개는 app/ 기준(+233/−52).
+- src/app/book/[id].tsx:93 및 [id].web.tsx:86. home/zine.ts:7–28의 issueNumbers·contents로 기본 책상 외 No.와 필터 전 p. 계산, 목차 행 및 펼침에 전달. 전환 아이콘을 선택 상태가 있는 ‘스프레드’·‘목차’로 교체. ‘편집’은 기존 정보 시트에 직결, 더 보기 유지. 웹 포커스는 진입 버튼으로 복귀.
+- src/features/collage/NotebookSpread2D.tsx:46,151 및 NotebookSpread2D.web.tsx:59,174, collage2d.module.css. 표시 props issue·pages와 내부 행·조각 page 추가. fig. 표시순, p. 소속순, 하단 DON’T CLEAN MY DESK와 면 번호 01·02. 화면 폭 960부터 두 면으로 정하고 중앙선은 단일 판 뒤에 표시. ‘↻ 다른 조각 섞기’ → ‘다음 장 넘기기’와 먹색 채움. 사진(image) 미리보기만 grayscale(1), 로드 오류 URI는 대체 문구와 편집 버튼 유지. 노트 양옆 안쪽 여백 18. 앱 조각 선은 seamHairline.
+- src/features/collage/pieceLayout.ts:9–30과 웹 표시 경계에서 캡션 포함 세로 여백을 글 39→46, 링크 39→58, 미디어 68→90으로 조정. pieceLayout.test.ts 경계 기대값 갱신. 정규화 변환·저장·노출·필터·셔플 알고리즘과 원본 바이트 불변.
+- src/features/editor/MemoEditor.tsx 및 editor.module.css 날짜는 모노 12, 앱 편집 머리도 모노 12. src/app/capture.tsx 공유 제목 19→16, 저장 15→14. 공유 B·위젯 A·저장 문구 유지. 전체 메모·필터·설정·로그인·백업·오류는 기존 공통 테마 사용. 서버·DB·API·표지 쓰기 변경 없음.
+- test/e2e/layout/notebook-view.spec.js. 실제 파일·첨부 시드, 링크 색 유지, 320 양 모드 추가, 면·캡션·사진 필터·원색 상세·제목 저장·열람 횟수·폭 변경 전후 저장 상태·편집 포커스·사진 실패 후 Enter 검증.
+
+### 9.2 명령과 증거
+
+증거 D=/tmp/desk7r3. app/에서 실행. 사용자 파일 3개 shasum -c 및 중앙 git diff 해시 전후 일치. git diff --check 통과.
+- 기존 038a1350e123에서 bash $D/pw red notebook-view.spec -g R3 실패(바다만 표시, fig. 01 누락). G8 보기 버튼 묶음·각주 간격 조정. E-78의 기존 첫 div 선택자가 접힘을 가리켜 x=0 발생, 장식을 span으로 변경해 원래 좌표 단언 통과. 첫 동기화 실행은 기본 접속 설정에서 실패(당시 8787은 기존 SSH 포워딩, 해당 서버의 처리 여부 미확인). 격리 서버 기본 CORS에서도 실패해 명시 origin 적용.
+- npm run typecheck, npm run lint 성공. node_modules/.bin/vitest run src/features/{collage,editor,filter,home,incoming} src/styles/tokens.test.ts 96/96. node --test test/design_rules.test.js test/build_sw.test.js 13/13. type2·lint2·unit2·design2.
+- ~/Documents/RemoteBuild/desk web 성공. runs/check/dist를 app/dist로 복사, index.html·manifest·SW 2294cd4b8d4e와 선캐시 67개 경로·woff2 3개 확인. Chromium localhost:18749, remote-docker desk-server:latest 임시 /data, CORS_ORIGINS=http://localhost:18749, Chromium에서 localhost:8787을 격리 포트 18784로 연결. bash $D/pwc accepted --config=$D/cors.cjs notebook-view.spec collage-book.spec memo-editor.spec memo-filter.spec pwa.spec sync-settings.spec 119/119 (36+8+38+13+7+17, accepted.log). JS gzip 한도·SW 교체·오프라인·계정 격리·ZIP 내보내기 포함. 임시 컨테이너·터널·웹 서버 종료.
+- LAYOUT_SHOTS=1과 last/에서 NODE_PATH=/tmp/r1desk/node_modules node ../matrix.cjs. 320/390/768/1150/1280 양 모드 4장면 40장(last/shots). 합성 표지는 격리 IndexedDB에만 주입. 좁은 폭 각주 줄바꿈, 기존 조각 간 부분 겹침, 넓은 폭 중앙선 뒤로 통과, 앱 목차·편집·설정 등을 표본 대조. 전체 시각 수용은 독립 관문에 남김.
+- bash $D/ios (lock 일치 격리 workspace 소스 동기화, xcodebuild Debug arm64 CODE_SIGNING_ALLOWED=NO), simctl install DeskR1 iOS 27.2. 앱·ExpoWidgetsTarget·expo-sharing-extension 실행 파일 cmp 일치. Metro 18752, harness/run과 run2 XCUITest 작성·열기·저장·양 모드·목차·편집 취소·복귀 성공(probe.log, probe2.log, iosshots2). 시뮬레이터·Metro 종료.
+- ~/Documents/RemoteBuild/desk android와 apk 성공(android2, apk2). evidence/20261225-222211 PNG·XML·ui.log 홈→설정→복귀 PASS. artifacts/20261225-222212/desk-debug.apk unzip 정상, 빌드·다운로드·설치 SHA-256 5d97fb0e296c87d69cb3e7be6129cc7d05ff610c99c9466cdcd00474d089be72 일치. Debug JS는 Metro 제공. 최초 작성 직후 탭은 안내 소멸로 위치가 달라져 실패, 재측정 뒤 편집·저장·다크·목차·편집 취소 통과(ui2.log). 하단 면 번호 반영 후 재설치해 펼침·목차·홈 확인(lastAndroid.log, droid/last.png). 각 가상 기기에 합성 R3 메모 남음.
+- 경고는 Expo CoreModule, 시뮬레이터 접근성 번들, Gradle deprecated, NO_COLOR. 실제 서명 기기·네이티브 사진 색/권한·실기 회전/큰 글자/스크린리더·공유/위젯 실조작·16장 전체·대비 전수·4G 성능·§3.1 실기 및 복원 미검증. WP-7B 잔여 조건 승계. 전체 회귀·결과 파일·커밋·push·PR·CI 대기·머지·배포 미실행.
+
+## 10. 다음 행동 — 독립 관문 (R-3 PR 머지 후)
+
+PR #49 머지·`main` `b51fe12` 동기화 완료. 주니어 4단계에서 `step/WP-7R-3-spread`의 §9 변경을 대조하고 전체 회귀 1회(Vitest 292/292, Node 19/19, E2E 256 passed / 레거시 `W1-04` 1 failed) 및 [결과](결과/WP-7R-3_펼침_상세_디자인통일.md) 정리를 마쳤다. 사용자 PR 머지 후 독립 관문을 수행한다. §3.1은 별도 결정 및 실증 전까지 보류한다.
