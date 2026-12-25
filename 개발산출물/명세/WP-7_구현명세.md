@@ -42,7 +42,7 @@
 | P22 | 지원 하한은 iOS **16.4**, Android 7. 빌드에 Xcode 26.4 이상이 필요하다. `NFR-09`는 iOS 16이다 | [SDK 58 표](https://docs.expo.dev/versions/v58.0.0/) | 확인 |
 | P23 | `withTransactionAsync`는 다른 비동기 쿼리가 끼어들 수 있다. `withExclusiveTransactionAsync`는 새 연결에서 `BEGIN`을 쓰고, 동시 쓰기는 `database is locked`로 실패할 수 있다 | [SQLite](https://docs.expo.dev/versions/v58.0.0/sdk/sqlite/), `expo-sqlite/src/SQLiteDatabase.ts:140-204` | 확인 |
 | P24 | `expo-sharing`은 공유 **받기**를 지원하지만 실험 단계다. iOS 확장은 **본 앱을 연다**. Apple이 공식 지원하지 않는 방식이라 이후 iOS에서 멈출 수 있다고 문서에 적혀 있다 | [Sharing](https://docs.expo.dev/versions/v58.0.0/sdk/sharing/), 패키지 `ShareIntoViewController.swift`(`openParentApp`) | 확인 |
-| P25 | iOS 공유 내용은 한 칸에 덮어쓴다. 앱이 처리하기 전에 또 공유하면 앞의 것이 사라진다. 임시 파일은 24시간 뒤 지워진다 | 패키지 `saveToUserDefaults`, `ShareIntoFileStore.swift` | 확인 |
+| P25 | iOS 공유 내용은 한 칸에 덮어쓴다. 앱이 처리하기 전에 또 공유하면 앞의 것이 사라진다. 확장 사본은 같은 이름으로 교체될 수 있고 24시간 만료는 보장되지 않는다. 목록 삭제는 파일을 지우지 않는다 | expo-sharing 58.0.19 `ShareIntoViewController.swift:202–219`, `SharingModule.swift:92–93` | DEF-040·041, 관문 결과 참조 |
 | P26 | `getResolvedSharedPayloadsAsync`와 `useIncomingShare`는 URL 내용을 알아내려 네트워크를 쓸 수 있다 → `FR-THM-05`(클라이언트는 외부 사이트를 직접 요청하지 않음)와 충돌 | Sharing 문서 | 확인 |
 | P27 | `expo-widgets`는 iOS와 Android(`enableAndroid`) 홈 위젯을 TypeScript로 만든다. Swift·Kotlin을 직접 쓰지 않는다 | [Widgets](https://docs.expo.dev/versions/v58.0.0/sdk/widgets/) | 확인 |
 | P28 | 위젯 탭으로 주소 열기: iOS는 `widgetURL`. Android는 소스에 `openURL`·`clickable`이 있지만 문서의 지원 목록에는 없다 | SwiftUI modifiers 문서, 패키지 `ExpoWidgetEmittableTree.kt:430-435` | 소스 확인, 실기 **미확인** |
