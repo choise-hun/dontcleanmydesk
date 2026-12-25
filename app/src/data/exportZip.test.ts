@@ -2,7 +2,7 @@
 import { crc32 } from 'node:zlib';
 import { expect, test } from 'vitest';
 
-import { buildBackupZip } from './exportZip';
+import { buildBackupZip, writeBackupZip, type ZipTarget } from './exportZip';
 import type { NoteRows, StoredFile } from './notes';
 
 const EMPTY: NoteRows = { books: [], items: [], attachments: [], collageStates: [] };
@@ -84,4 +84,36 @@ test('U-62 빈 백업·빈 파일·대용량 파일과 뒤따르는 파일의 �
   expect(Buffer.compare(output.get('files/large') ?? new Uint8Array(), media)).toBe(0);
   expect(output.get('files/empty')).toHaveLength(0);
   expect(output.get('files/tail')).toEqual(tail);
+});
+
+/** 파일 핸들처럼 현재 위치에 쓰고 위치를 옮긴다. */
+function memoryTarget() {
+  const bytes: number[] = [];
+  const target: ZipTarget = {
+    offset: 0,
+    async writeBytes(chunk) {
+      const start = target.offset ?? 0;
+      chunk.forEach((byte, index) => { bytes[start + index] = byte; });
+      target.offset = start + chunk.length;
+    },
+  };
+  return { target, bytes: () => Uint8Array.from(bytes) };
+}
+
+async function* inPieces(blob: Blob) {
+  const all = new Uint8Array(await blob.arrayBuffer());
+  for (let at = 0; at < all.length; at += 3) yield all.subarray(at, at + 3);
+}
+
+test('WP-7B-1 앱의 이어 쓰기 ZIP은 웹 ZIP과 바이트까지 같다', async () => {
+  const files = [storedFile('attachment:사진:1', new Uint8Array([0, 255, 128, 13, 10, 80, 75])), storedFile('empty', new Uint8Array())];
+  const { target, bytes } = memoryTarget();
+  await writeBackupZip(target, { ...EMPTY, files }, inPieces);
+  expect(bytes()).toEqual(new Uint8Array(await (await buildBackupZip({ ...EMPTY, files })).arrayBuffer()));
+});
+
+test('WP-7B-1 읽는 동안 크기가 달라진 파일은 백업을 실패시킨다', async () => {
+  const files = [storedFile('short', new Uint8Array([1, 2, 3]))];
+  await expect(writeBackupZip(memoryTarget().target, { ...EMPTY, files }, async function* () { yield new Uint8Array([1]); }))
+    .rejects.toThrow('backup_file_changed');
 });

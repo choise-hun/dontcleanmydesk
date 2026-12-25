@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
+import { transport } from '@/platform/transport';
+
 import { type NoteRows, type NotesRepo, notes, type SyncAsset } from './notes';
 import { createV1Client, decodeRows, SYNC_PAGE_SIZE, V1ApiError, type V1Client, type V1User } from './v1Client';
 
@@ -30,7 +32,7 @@ interface PlatformEvents {
   subscribeSignOut?(listener: () => void): () => void;
   withAuthCookies?<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T>;
   readUser(): V1User | null;
-  writeUser(user: V1User | null): void;
+  writeUser(user: V1User | null): void | Promise<void>;
 }
 
 function* pushBatches(rows: NoteRows) {
@@ -112,8 +114,8 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
   }
 
   function forgetUser() {
+    void platform?.writeUser(null);
     clearSession();
-    platform?.writeUser(null);
   }
 
   function active(current: Session) {
@@ -147,10 +149,14 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
     if (original === current.token) {
       current.refresh ??= withAuthCookies(signal, () => rotateRefresh(signal)).then(({ accessToken }) => {
         signal.throwIfAborted();
-        if (tokenUser(accessToken) !== current.user.id) throw new Error('sync_account_changed');
+        if (tokenUser(accessToken) !== current.user.id) {
+          if (active(current)) forgetUser();
+          throw new Error('sync_account_changed');
+        }
         current.token = accessToken;
       }).catch((error: unknown) => {
-        if (active(current)) forgetUser();
+        // 네트워크·서버 장애로는 로그아웃시키지 않는다. 다음 동기화에서 다시 갱신한다.
+        if (active(current) && error instanceof V1ApiError && error.status === 401) forgetUser();
         throw error;
       }).finally(() => { current.refresh = undefined; });
       await current.refresh;
@@ -168,8 +174,14 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
     const { signal } = current.abort;
     if (asset.remoteKey) {
       const key = asset.remoteKey;
-      const blob = await authorized(current, (token, signal) => client.downloadFile(key, token, signal));
-      await repo.applySyncAsset(asset, { blob }, current.user.id, signal);
+      const mimeType = asset.purpose === 'attachment'
+        ? repo.getSnapshot().attachments.find((row) => row.id === asset.id)?.mimeType : undefined;
+      const blob = await authorized(current, (token, signal) => client.downloadFile(key, token, signal, mimeType));
+      try {
+        await repo.applySyncAsset(asset, { blob }, current.user.id, signal);
+      } finally {
+        await client.discardFile(blob);
+      }
       return;
     }
     if (!asset.localUri) return;
@@ -335,7 +347,7 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
     signal.throwIfAborted();
     const current: Session = { user, token, abort: new AbortController(), rerun: false, assetFailures: new Set() };
     session = current;
-    platform?.writeUser(user);
+    await platform?.writeUser(user);
     const saved = await repo.getSyncState();
     if (!active(current)) return;
     publish({ user, syncing: false, syncedAt: saved.syncedAt, pending: saved.pending, error: null });
@@ -423,22 +435,28 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
       const current = session;
       clearSession();
       return runAuth((signal) => withAuthCookies(signal, async () => {
-        platform?.writeUser(null);
-        if (!current) return;
-        try {
-          await client.logout(current.token, signal);
-        } catch (error) {
-          if (!(error instanceof V1ApiError) || error.status !== 401) throw error;
-          const { accessToken } = await rotateRefresh(signal);
-          await client.logout(accessToken, signal);
+        const remembered = platform?.readUser();
+        await platform?.writeUser(null);
+        publish(SIGNED_OUT);
+        if (!current && !remembered) return;
+        if (current) {
+          try {
+            await client.logout(current.token, signal);
+            return;
+          } catch (error) {
+            if (!(error instanceof V1ApiError) || error.status !== 401) throw error;
+          }
         }
+        // 접근 토큰이 만료됐거나, 오프라인으로 켜져 아직 복원하지 못한 로그인도 서버에서 끊는다.
+        const { accessToken } = await rotateRefresh(signal);
+        await client.logout(accessToken, signal);
       }));
     },
     syncNow,
   };
 }
 
-export const syncEngine = createSyncEngine(notes, createV1Client());
+export const syncEngine = createSyncEngine(notes, createV1Client(undefined, undefined, transport));
 
 export function useSyncStatus(): SyncStatus {
   return useSyncExternalStore(syncEngine.subscribe, syncEngine.getStatus, syncEngine.getStatus);

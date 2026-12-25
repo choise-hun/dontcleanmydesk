@@ -1,11 +1,12 @@
 import { memo, type Ref, useImperativeHandle, useRef, useState } from 'react';
 import {
-  AccessibilityInfo, Animated, AppState, type GestureResponderEvent, Image, Platform, StyleSheet, Text, useWindowDimensions, View,
+  Animated, AppState, type GestureResponderEvent, Image, Platform, StyleSheet, Text, useWindowDimensions, View,
 } from 'react-native';
 
 import { clamp } from '@/core/random';
 import { displayTitle, extractLinkCards, isValidLinkUrl, type Item, type PaperStyle, type Placement } from '@/data/notes';
 import type { Point2D } from '@/desk/preview/collageLayout';
+import { useReduceMotion } from '@/features/settings/reduceMotion';
 import { useFileUrl } from '@/platform/media';
 import { tokens } from '@/styles/tokens';
 import PressBox from '@/ui/PressBox';
@@ -115,12 +116,13 @@ export default function NotebookSpread2D({ ref, themeId, onOpen, onClearFilter, 
   const { target, visible, byId, pool, setWidth, place, shuffle, move, markOpened } = useNotebookSpread({ ...props, subscribeLeave });
   const [area, setArea] = useState<Area | null>(null);
   const [sheet, setSheet] = useState<Area>({ width: 0, height: 0 });
+  const reduceMotion = useReduceMotion();
   const [opacity] = useState(() => new Animated.Value(1));
   useImperativeHandle(ref, () => ({ place }));
 
-  async function mix() {
+  function mix() {
     shuffle();
-    if (await AccessibilityInfo.isReduceMotionEnabled()) return;
+    if (reduceMotion) return;
     opacity.setValue(0.4);
     Animated.timing(opacity, { toValue: 1, duration: 160, useNativeDriver: true }).start();
   }
@@ -128,7 +130,7 @@ export default function NotebookSpread2D({ ref, themeId, onOpen, onClearFilter, 
   return <View testID="spread" accessibilityLabel="콜라주" style={[styles.spread, hidden && styles.hidden]}>
     <View style={styles.pageHead}>
       <Text maxFontSizeMultiplier={2} style={styles.count}>{visible.length} / {pool.length} IN VIEW · {filter ? 'FILTERED' : 'RANDOM'}</Text>
-      {pool.length > 0 && <PressBox testID="shuffleBtn" accessibilityLabel="다른 조각 섞기" disabled={!target} style={styles.shuffle} onPress={() => void mix()}>
+      {pool.length > 0 && <PressBox testID="shuffleBtn" accessibilityLabel="다른 조각 섞기" disabled={!target} style={styles.shuffle} onPress={mix}>
         <Text style={styles.shuffleText}>↻ 다른 조각 섞기</Text>
       </PressBox>}
     </View>

@@ -60,7 +60,7 @@ function setup(initialUser: V1User | null = null, onFirstRefresh?: () => Respons
   });
   return {
     ...db, engine, stop, pull, push, refresh, put, preview, auth, fetcher,
-    focus: () => focus(), online: () => online(),
+    focus: () => focus(), online: () => online(), remembered: () => remembered,
     async login() {
       await engine.login(user.email, 'example-password');
       await vi.advanceTimersByTimeAsync(0);
@@ -302,6 +302,32 @@ describe('WP-3-3 sync engine', () => {
     fx.stop();
   });
 
+  it('WP-7B-1 keeps the session when a refresh fails for a reason other than 401', async () => {
+    const fx = setup();
+    await fx.login();
+    const expired = () => json({ error: { code: 'unauthorized', message: 'expired' } }, 401);
+    for (const failure of [() => { throw new TypeError('Network request failed'); }, () => json({}, 503)]) {
+      fx.pull.mockImplementationOnce(expired);
+      fx.refresh.mockImplementationOnce(failure);
+      await fx.engine.syncNow();
+      expect(fx.engine.getStatus()).toMatchObject({ user, syncing: false, error: expect.any(Error) });
+    }
+    fx.pull.mockImplementationOnce(expired);
+    await fx.engine.syncNow();
+    expect(fx.engine.getStatus()).toMatchObject({ user, error: null });
+    fx.stop();
+  });
+
+  it('WP-7B-1 signs out when a refresh returns another account', async () => {
+    const fx = setup();
+    await fx.login();
+    fx.pull.mockImplementationOnce(() => json({ error: { code: 'unauthorized', message: 'expired' } }, 401));
+    fx.refresh.mockImplementationOnce(() => json({ accessToken: token('other', 'new'), refreshToken: 'ignored' }));
+    await fx.engine.syncNow();
+    expect(fx.engine.getStatus().user).toBeNull();
+    fx.stop();
+  });
+
   it.each(['push', 'pull'] as const)('U-59 aborts an in-flight %s and discards its late response', async (path) => {
     const fx = setup();
     const local = await fx.repo.addTextItem('owner only');
@@ -346,6 +372,46 @@ describe('WP-3-3 sync engine', () => {
     expect(await fx.repo.readFile(saved.thumbnailLocalUri!)).toBeInstanceOf(Blob);
     expect(vi.mocked(fx.fetcher).mock.calls.every(([url]) => new URL(String(url)).hostname === 'api.example.com')).toBe(true);
     fx.stop();
+  });
+
+  it('WP-7B-1 revokes the saved session when logging out before it is restored', async () => {
+    const fx = setup(user, () => json({}, 503));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fx.engine.getStatus().user).toBeNull();
+    await fx.engine.logout();
+    const sent = vi.mocked(fx.fetcher).mock.calls.find(([url]) => String(url).endsWith('/v1/auth/logout'));
+    expect(new Headers(sent?.[1]?.headers).get('Authorization')).toBe('Bearer ' + token(user.id, 'new'));
+    fx.focus();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fx.refresh).toHaveBeenCalledTimes(2);
+
+    const offline = setup(user, () => json({}, 503));
+    await vi.advanceTimersByTimeAsync(0);
+    offline.refresh.mockImplementationOnce(() => { throw new TypeError('Network request failed'); });
+    await expect(offline.engine.logout()).rejects.toThrow('Network request failed');
+    offline.focus();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(offline.refresh).toHaveBeenCalledTimes(2);
+    fx.stop();
+    offline.stop();
+  });
+
+  it('WP-7B-1 tells listeners after the saved account is gone', async () => {
+    for (const signOut of ['refresh', 'logout'] as const) {
+      const fx = setup();
+      await fx.login();
+      let shown: V1User | null = user;
+      fx.engine.subscribe(() => { shown = fx.remembered(); });
+      if (signOut === 'logout') await fx.engine.logout();
+      else {
+        const expired = () => json({ error: { code: 'unauthorized', message: 'expired' } }, 401);
+        fx.pull.mockImplementationOnce(expired);
+        fx.refresh.mockImplementationOnce(expired);
+        await fx.engine.syncNow();
+      }
+      expect(shown, signOut).toBeNull();
+      fx.stop();
+    }
   });
 
   it('retries session restoration on focus and syncNow after transient startup failure', async () => {

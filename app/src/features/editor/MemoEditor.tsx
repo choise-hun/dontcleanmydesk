@@ -8,6 +8,7 @@ import {
   type Attachment, type Book, isValidLinkUrl, type Item, LIMITS, notes, normalizeTag, normalizeTags, QUICK_FILE_LIMIT, suggestTags, uuidv7,
 } from '@/data/notes';
 import { acceptFiles } from '@/features/capture/saveMessage';
+import { useReduceMotion } from '@/features/settings/reduceMotion';
 import { encodeUserThumbnail } from '@/platform/media';
 import { discardTemp, pickAudio, pickMedia } from '@/platform/pickFiles';
 import { fillRandom } from '@/platform/random';
@@ -55,6 +56,7 @@ export default function MemoEditor({ itemId, books, items, attachments, onSaved,
   onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
+  const reduceMotion = useReduceMotion();
   const [item, setItem] = useState(() => items.find((row) => row.id === itemId) ?? null);
   const [base, setBase] = useState(() => baseOf(item));
   const [draft, setDraft] = useState(() => draftOf(base));
@@ -330,7 +332,7 @@ export default function MemoEditor({ itemId, books, items, attachments, onSaved,
 
   const side = { paddingLeft: insets.left + theme.gutter, paddingRight: insets.right + theme.gutter };
   const sourceUrl = item?.sourceUrl ?? null;
-  return <Modal statusBarTranslucent navigationBarTranslucent animationType="fade"
+  return <Modal statusBarTranslucent navigationBarTranslucent animationType={reduceMotion ? 'none' : 'fade'}
     // Android 뒤로가기. 링크 입력 줄이 열려 있으면 그것부터 닫는다.
     onRequestClose={() => { if (link !== null && !busyRef.current) closeLink(); else requestClose(); }}>
     <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={-insets.bottom} accessibilityViewIsModal
