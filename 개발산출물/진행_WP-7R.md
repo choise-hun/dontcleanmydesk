@@ -1,0 +1,179 @@
+# 진행 — WP-7R 리소 진 개편
+
+- 2026-12-25 19:54 KST · 사용자 채팅 6개 응답으로 1단계 계약·불변식·배정 승인 완료. 당시에는 로컬 명세만 보완했다. 현재는 §4 구현 기록과 §5 인계를 따른다.
+- 기준 [상용 서비스 계획](../계획/상용_서비스_계획.md) · [세부 명세](명세/WP-7R_구현명세.md) · [영향 목록](명세/WP-7R_영향목록.md)
+- 명세 §1·§3~6을 따른다. WP-7B 실기기 잔여 조건을 승계하고 WP-8 전에 진행한다.
+
+## 1. Step과 증거
+
+| Step | 담당·근거 | 다음 수용 증거 | 상태 |
+| --- | --- | --- | --- |
+| WP-7R-1 홈·빠른 작성·공통 토큰 | 시니어 · 네이티브 외관 전파와 초안 유지 | 홈·실제 저장·키보드·셸·다크·미지 표지 무손실 편집 | 4단계 마무리 · PR 생성/CI 대기 ([결과](결과/WP-7R-1_홈_빠른작성.md)) |
+| WP-7R-2 노트 생성·표지 편집 | 시니어 · 영속 값과 구버전 호환 | 새 표지·기존 이미지·동기화·복원 왕복 | R-1 머지 후. 새 값 쓰기는 §3.1 충족 시에만 허용 |
+| WP-7R-3 펼침·상세·나머지 디자인 통일 | 시니어 · 좌표·노출·미디어·필터 | 흑백→원색·이동·목록·전 화면 대조 | 선행 R-2 머지 |
+| WP-7R 관문 | 독립 적대적 리뷰 | 회귀·실기·시각 차이·미확인·결함 판정 | R-3 머지 후 |
+
+각 중간 Step마다 시니어 타깃 검증 후 주니어 4단계에서 전체 회귀와 승인된 Git 게시·CI·리뷰를 맡는다. 1단계에서는 구현·게시·배포를 제외했다. 이번 0단계는 R-1 구현과 타깃 검증까지다.
+
+## 2. 사전 검토 당시 기록(5652b2c)
+
+- 5652b2c에서 첨부 HTML 642행과 웹·앱·서버 DTO·기존 검사·중앙 규칙을 읽고 48파일 7,840행을 정적 집계했다. 이 수치는 수정 행 수가 아니다.
+- 신규 명세·영향 목록·진행과 계획·인수인계만 변경했다. 기존 WP-7B-2 미커밋 변경을 보존했다. 앱 빌드·테스트·렌더링 및 시안과의 기기별 일치 검증은 미실행이다.
+- 착수 전 중앙 규칙의 기존 미커밋 변경 재확인, 원본 해시 확인, WP-7B-2 병합 후 범위 재산정. 순백 예외·네이티브 다크·최근 표시 수명·번호 정책·표지 값 호환성은 승인 없이 확정하지 않는다.
+
+## 3. 1단계 결정과 근거
+
+- gh pr view 47에서 main 대상 MERGED(2026-12-25 19:50:13 KST) 확인. git switch main 후 git pull --ff-only로 7a183d8 → 5940045. 열린 PR 없음. 인수인계 메모의 머지 대기는 이 확인으로 해소됐다.
+- 전환 전후 WP-7R 문서 3개·계획 파일과 중앙 config diff 해시 일치. 이후 진행·구현명세·영향목록만 미커밋 보완. 계획과 중앙 설정은 그대로 둔다. 시안 SHA-256 일치, 공유·위젯 포함 50파일 8,047행 재집계. 코드·빌드·테스트·렌더링·게시·배포 미실행.
+- **표지** · zine-1 백지 기본, zine-2 콘크리트, zine-3 슬레이트, zine-4 먹. 기존 16종·이미지 유지. 읽기 우선. 구버전 덮어쓰기 차단과 동기화·복원 확인 전 신규 쓰기 금지. 최소 버전 강제 방식은 미확인이고 서버 계약 변경은 승인 범위 밖이다.
+- **표현·모드** · #FFFFFF는 백지 표지와 배지 글자 두 토큰만 허용. 홈 격자·가로 제목, 띠지·우측 탭 제거, 직각 종이·버튼, 잉크 주 행동과 코발트 최근 배지, 제호·번호 전용 크기, 최소 12px·터치 44 이상. 네이티브 OS 자동 전환, 새 설정 없음. 후속 구현에서 디자인 문서·화면 계약·검사 동시 반영.
+- **표시 정보** · 세션 내 마지막 일반 노트 한 권. No.는 생성순으로 삭제·복원 시 재계산, p.는 소속 노트 전체 순번, fig.는 펼침 순번.
+- **순서** · 세 중간 Step 모두 시니어 0단계 → 주니어 4단계. WP-7B 조건부 통과와 [DEF-040 잔여 검증](결과/WP-7B-3_공유_사본.md) 승계. 실기 통과로 처리하지 않는다. R-3 후 독립 관문.
+
+## 4. WP-7R-1 시니어 0단계 · 2026-12-25 Mac
+
+- 사용자 승인 범위는 §3~7의 R-1. `git status -sb`, `gh pr view 47`, `gh pr list`, `git rev-parse HEAD origin/main`, `git ls-remote origin refs/heads/main` 대조. #47 MERGED, 열린 PR 없음. main·origin/main·서버 main 모두 594004508de081adeb388abb277f749739d62bb9. 동기화 작업 불필요. staging·브랜치 생성·게시·CI 대기·머지·배포·결과 파일 작성·전체 회귀 없음.
+- 선행 미커밋 `계획/상용_서비스_계획.md`, `개발산출물/명세/WP-7R_{구현명세,영향목록}.md` 원문 보존. 기존 진행 파일 §1~3은 상태만 현행화. 중앙 설정의 기존 AGENTS·CLAUDE·하네스 등 변경 보존. 앱 PR에 중앙 저장소나 기존 사용자 변경을 일괄 포함하지 않는다.
+- 읽은 규칙과 근거 — 루트와 app의 AGENTS.md, CLAUDE.md 불변식, DESIGN.md, .team_docs의 협업_시니어주니어·프롬프트_템플릿_4단계 §0/4·문서_운영 §2/4~6·프론트_정렬규격·하네스_엔지니어링_규칙 H-ARCH-05, rules의 frontend-design·frontend-layout·frontend-state·frontend-ux·ux-standards·ui-preview·testing-security·backend-kotlin 관련 절. 인수인계, 계획 WP-7R, 양 요구사항·상세명세·영향목록 및 아래 다섯 화면 계약과 코드 대조. 원안 `~/Downloads/DON'T CLEAN MY DESK 시안.html` SHA-256 `5f7904b632b12104cb2fc0b3182c340c460c84aaec6549715b755c7e33289c41`.
+- 한 여정에서 웹·앱 토큰, 소비 화면, 표지 읽기, 검사와 요구사항이 동시에 바뀌므로 한 중간 step으로 유지했다. R-2 선택기·새 기본값·쓰기, R-3 펼침/목차 개편·사진 흑백 처리 제외. DB·동기화·API·오류·권한·라우트 변경 없음.
+
+### 4.1 변경 파일과 의미·로직·문구
+
+desk 작업 트리 69개 경로(기존 진행 파일 포함). 아래 목록은 Git 명령의 인자 목록이 아니다.
+
+```text
+app/app.json
+app/assets/fonts/InstrumentSerif.ttf
+app/assets/fonts/NotoSerifKR.ttf
+app/assets/fonts/Pretendard-LICENSE.txt
+app/assets/fonts/Pretendard.ttf
+app/assets/fonts/instrumentserif-OFL.txt
+app/assets/fonts/notoserifkr-OFL.txt
+app/package-lock.json
+app/package.json
+app/public/fonts/InstrumentSerif.woff2
+app/public/fonts/NotoSerifKR.woff2
+app/public/fonts/Pretendard-LICENSE.txt
+app/public/fonts/Pretendard.woff2
+app/public/fonts/instrumentserif-OFL.txt
+app/public/fonts/notoserifkr-OFL.txt
+app/public/manifest.webmanifest
+app/scripts/build-sw.mjs
+app/src/app/_layout.tsx
+app/src/app/book/[id].tsx
+app/src/app/book/[id].web.tsx
+app/src/app/capture.tsx
+app/src/app/index.tsx
+app/src/app/index.web.tsx
+app/src/app/login.tsx
+app/src/app/settings.tsx
+app/src/features/books/BookSheet.tsx
+app/src/features/books/BookSheet.web.tsx
+app/src/features/books/CoverFace.tsx
+app/src/features/books/books.module.css
+app/src/features/books/cover.ts
+app/src/features/capture/TypingDock.tsx
+app/src/features/capture/TypingDock.web.tsx
+app/src/features/collage/NotebookSpread2D.tsx
+app/src/features/collage/collage2d.module.css
+app/src/features/editor/EditorBlocks.tsx
+app/src/features/editor/MemoEditor.tsx
+app/src/features/filter/MemoFilterBar.tsx
+app/src/features/home/AllMemos.tsx
+app/src/features/home/home.module.css
+app/src/features/home/recent.ts
+app/src/features/home/zine.test.ts
+app/src/features/home/zine.ts
+app/src/features/settings/SettingsScreen.tsx
+app/src/styles/tokens.css
+app/src/styles/tokens.test.ts
+app/src/styles/tokens.ts
+app/src/styles/useLocalFonts.ts
+app/src/styles/useLocalFonts.web.ts
+app/src/styles/usePalette.ts
+app/src/ui/BottomSheet.tsx
+app/src/ui/IconButton.tsx
+app/src/ui/MenuRow.tsx
+app/src/ui/PressBox.tsx
+app/src/ui/useUndoNotice.tsx
+app/src/widgets/QuickMemo.android.tsx
+app/src/widgets/QuickMemo.ios.tsx
+app/test/design_rules.test.js
+app/test/e2e/layout/book-sheet.spec.js
+app/test/e2e/layout/home.spec.js
+app/test/quick_memo.test.js
+docs/requirements.md
+개발산출물/명세/화면계약_앱_공유_위젯.md
+개발산출물/명세/화면계약_앱_노트.md
+개발산출물/명세/화면계약_앱_메모편집.md
+개발산출물/명세/화면계약_앱_설정.md
+개발산출물/명세/화면계약_앱_홈.md
+개발산출물/인수인계_메모.md
+개발산출물/진행_WP-7R.md
+계획/요구사항_정의서.md
+```
+
+- `~/config/dontcleanmydesk/` 별도 5개 — DESIGN.md §1~5·7(§6 오답 이력 보존), docs/rules/frontend-design.md, 개발산출물/프론트_정렬규격.md, CLAUDE.md 불변식 4, 계획/하네스_엔지니어링_규칙.md H-ARCH-05. 쿨 라이트·주황·고정 비율·곡면 규칙을 리소 진 양 모드·잉크 행동·최근 한 권 코발트·직각·제호/번호 역할로 바꾸고 순백 2용도만 허용. 좌측 띠·과잉 3D 금지 유지. 기존 변경과 분리해 취급한다.
+- 요구사항 2개는 S-01과 입력·테마·표지·성능 기준을 정렬하고 구 계획을 구분했다. 홈·노트·메모편집·설정·공유/위젯 계약에는 R-1 동선, 문구, 예외, 배치·낭독 식별자와 후속 경계를 명시했다. 인수인계와 이 파일은 #47 머지·증거·다음 담당 갱신.
+- app.json·package/lock·manifest·build-sw — automatic, 아이콘 바탕 및 PWA theme/background #E7E8E9, expo-font 58.0.9·expo-system-ui 58.0.6, 로컬 woff2 선캐시. 아이콘 이미지·공유 대상 유지. Pretendard 1.3.9 Variable(npm), Instrument Serif Regular와 Noto Serif KR 가변(Google Fonts ofl), 각 OFL 1.1 동봉. Noto 700~900, U+0000–00FF/1100–11FF/2000–206F/3000–318F/AC00–D7A3 부분집합, fonttools 4.69.1. TTF 22,605,620 B, woff2 4,813,372 B. 웹 swap, 앱 로딩 중/실패 시 시스템 글꼴로 입력 가능.
+- tokens.css/ts·useLocalFonts 양쪽·usePalette·_layout.tsx:26–37,63–76 — §4 배경/종이/본문/보조/선/모눈/오류/그림자/기존 8색·새 4색, 0 곡률, 3px 윤곽, 잉크 주 행동. OS 및 명시 다크 CSS, 네이티브 OS 구독·상태 표시줄·내비게이션·폰트 준비별 스타일 캐시. iOS 기존 입력에는 DynamicColorIOS. 별도 설정이나 테마 저장 없음.
+- index 양쪽·home.module.css·zine.ts:7–34 — 상단 +와 빈 책장 안내, 가로 끌기·띠지를 대체. ‘편집부 // 연도 계절’, ‘권 · 조각’, 두 줄 “Don't clean / my desk”, NOTES, 3:4 격자, ‘+ 새 호’·‘노트 만들기’, 편집 ⋯. 기본 책상 제외. 진열과 별도로 생성시각→ID 순 No.01, 메모는 소속 전체 p.001, 삭제·이동·복원 시 재계산. ‘조각 · 무지/모눈/줄 · 월.일’은 마지막 생성 메모 또는 노트 생성일 기준. RECENT·목차 4행과 초과 시 ‘전체 보기 (N) →’, 행 편집·저장 후 목차 스크롤·되돌리기 유지.
+- recent.ts:19–47, book/[id].tsx:208·web:321 — 준비된 일반 노트에 포커스가 온 경우에만 ‘최근에 열었음’ 표시·낭독. 세션 메모리 한 권, 삭제·계정 변경·새로고침 시 비우고 복구만으로 부활하지 않음. 계정/현재 목록 재확인. 표시를 위해 저장·동기화하지 않는다.
+- cover.ts·books.module.css·CoverFace.tsx·BookSheet 양쪽 — zine-1~4 백지/콘크리트/슬레이트/먹 읽기·칩·미리보기, 기존 16종과 이미지 위 가독성 보강, 로드 실패 시 대체 표시. 웹 CoverArtwork 분리. 앱 내부 표지의 count MEMOS 대신 issue·caption·recent·wide로 표시, small은 기존 선택기. BookSheet.tsx:65–92, web:95–141에서 변경 의사와 실제 값 차이를 구분. 미변경 coverPreset·themeId 생략, 기존 이미지 유지/제거/교체 구분. notes.ts:558–563,1553–1556,1578–1589의 검증·생성 정책 그대로. 새 ID는 테스트용 IndexedDB에서만 주입.
+- TypingDock 양쪽 — ‘책상 위’ 또는 ‘투고처 No.N · 이름’, 홈 ‘떠오른 걸 바로 적기’, 노트 ‘이름에 적기’, ‘저장’→‘넣기’. 고정 도크·760 상한, 칩·첨부 메뉴·키보드·붙여넣기·드롭·IME 가드 보존. 공유 저장 문구 유지.
+- capture·login·settings·SettingsScreen·MemoFilterBar·AllMemos·EditorBlocks·MemoEditor·NotebookSpread2D·collage2d·BottomSheet·IconButton·MenuRow·PressBox·useUndoNotice — 공통 색/본문/입력/선·버튼, 속지 grid 전용 색, iOS 전체 화면 모달 3곳 overFullScreen으로 외관 반영. 공유 사본·필터·좌표·첨부 처리 그대로. QuickMemo 양쪽은 고정 종이/잉크 쌍, ‘＋ 메모 쓰기’와 compose=1 유지.
+- 검사 — 디자인 DR-2/3/5/6/8 허용·거부, 양 모드 토큰 동등성·대비, 위젯 색, 번호·이동·삭제, 홈 열 수와 초안, 실제 브라우저 표지/이미지 보존 및 배지 수명, 긴 제목·대체 서체 추가. 진행·인수인계 외 결과 파일은 주니어 담당.
+
+### 4.2 배치 약속과 검증 증거
+
+증거 기준 경로는 이 Mac의 `/tmp/r1desk/`다. 임시 경로여서 다른 PC에서는 재생성해야 한다. 기기 화면·XML은 로컬 확인용이다. 결과 파일이나 PR에 사용자 데이터를 올리지 않는다.
+
+1. 홈·노트 계약과 영향목록의 동적 선택자 대조. homeHead/notesHead/recentHead 중앙, covers-{행} 위·아래, recentRow-/allRow- 뒤에 ID, destinations/dockFoot 중앙 약속. #notesStrip > ul > li[data-book-id] > button[data-book-id]와 별도 #homeAddNbBtn, #memoList·#allMemoList·#typingForm 유지. 기존 빌드에서 home.spec의 R1을 먼저 실행해 #notesStrip ul 없음으로 실패(`red.log`, `red/*/home.png`).
+2. 첫 원격 웹에서 입력 최소 높이 98→56, 단독 칩 정렬 그룹 오류를 확인하고 98 복구·복수 칩에만 그룹 지정. 둘째 빌드 122건 통과. 40자+배지 1150에서 scrollHeight가 5px 초과(`longred.log`), 글꼴 차단 시 320에서 No.04 배지 하단 428.875 > 표지 357.594(`fontred.log`)를 추가 재현했다. 번호 줄높이 .9, 숫자 0 폭 .46em 조정과 긴 번호 축소를 적용했다.
+3. app에서 `npm run typecheck`, `npm run lint`, `npx vitest run src/styles/tokens.test.ts src/data/{notes,capture}.test.ts src/features/{home/zine,filter/memoFilter,capture/inputMetrics,incoming/session}.test.ts` 7파일 108건, `node --test test/{design_rules,build_sw,quick_memo}.test.js` 15건 통과. 로그 type·lint·unit·design. 4.5:1 하한은 양 모드 본문/보조/주 행동/배지/표지 4색 쌍을 수치로 확인했다.
+4. 웹 — `~/Documents/RemoteBuild/desk web` exit 0, 소스 261개 확인. 원격 export를 dist/로 복사해 index.html·manifest·로컬 폰트 및 sw.js BUILD_ID=c9fcb8db2d1d(67개, woff2 세 개 포함) 확인. app에서 `bash /tmp/r1desk/pw third home.spec book-sheet.spec capture.spec memo-filter.spec pwa.spec`(Playwright 3 workers, LAYOUT_SHOTS=1, 127.0.0.1:18748) 125/125 통과. web.log·third.log·matrix3.log 참조. 추가한 긴 제목·대체 글꼴·이미지 해시 사례, 오프라인 재방문과 구 SW→대기→탭 종료→활성화 포함.
+5. iOS — Mac의 격리 사본에서 `npx expo prebuild -p ios --no-install`, `pod install`, Expo SDK 58 버전 정렬 후 `pod update ExpoFont ExpoSystemUI --no-repo-update`, `bash /tmp/r1desk/ios`(app 기준 xcodebuild workspace/scheme DONTCLEANMYDESK Debug, arm64, CODE_SIGNING_ALLOWED=NO) 성공. `dd/Build/Products/Debug-iphonesimulator/DONTCLEANMYDESK.app` arm64 실행 파일과 PlugIns의 ExpoWidgetsTarget.appex·expo-sharing-extension.appex 확인. simctl install, iPhone Duo iOS 27.2 DeskR1, Metro 18752. 독립 XCUITest `harness/run` 2경로 성공(`probe6.log`·`probe.log`, `ios6/`·`ios7/`). 홈/생성/노트/노트 안 작성 × 양 모드, 키보드 R1 입력→외관 전환→값 확인→넣기, 설정 왕복, 노트 생성·복귀·최근 행 편집·compose=1 키보드 확인. 이후 src 차이는 웹 전용 index.web.tsx와 CSS 및 tokens.test.ts뿐이다.
+6. Android — `~/Documents/RemoteBuild/desk android` exit 0. 최종 Gradle 13m52s, 376 tasks, apksigner 검증 후 전용 emulator-5564에 x86_64 debug 설치. `~/Documents/RemoteBuild/evidence/20261225-211045/`의 android.log·ui.log·PNG와 XML 대조, home→more→menu→settings→back→return PASS(pid 1695). inputs.json 261개와 최종 트리의 차이는 웹 전용 index.web.tsx·home.module.css와 tokens.test.ts·book-sheet.spec.js뿐이다. `~/Documents/RemoteBuild/desk apk`로 받은 `~/Documents/RemoteBuild/artifacts/20261225-211059/desk-debug.apk` unzip -tq 정상, 빌드/다운로드/설치 base.apk SHA-256 모두 3641b08ac1cf1a25bbc3cb09de9dc86950f2ebcec0c42e167679b158c3c84944. 자동 검사 종료 후 droid.py로 compose=1 VIEW 진입·입력 포커스·소프트 키보드·R1Winter 초안의 외관 전환 전후 값·저장 직후 최근 행을 확인했다. 홈·생성·노트·노트 안 작성 양 모드 8장, 실제 노트 생성·열기·뒤로·최근 낭독 레이블 확인 후 야간 모드를 원래 no로 복귀했다(droid.log 및 droid/ PNG·XML). 전용 에뮬레이터에 합성 R1Winter 노트와 메모가 남는다. Mac 임시 서버와 DeskR1은 검증 후 종료했다. 화면 모음 review.html은 이미지 64개 디코딩을 확인했다.
+
+**수정·경고 기록** — 첫 iOS 시도에서 expo-font 58.0.12와 ExpoModulesCore 심볼 불일치로 DYLD 종료, SDK 동봉 버전으로 맞춰 해결. 기존 시뮬레이터의 외관 전환 실패는 통과에서 제외하고 새 전용 기기에서 검증했다. 기존 입력색 유지와 전체 화면 편집 배경 미전환은 값 단언만으로 놓쳐 캡처로 확인 후 각각 수정했다. iOS 시뮬레이터 최초 부팅 Data Migration Failed 뒤 재부팅 확인, Xcode Expo CoreModule/시뮬레이터 접근성 번들 경고, Android 의존성 deprecated 경고, Playwright NO_COLOR 경고 있음. npm 설치 시 의존성 경고 20건(moderate 14, high 4, critical 2) 보고. 기원·영향도 미판정, 일괄 audit fix 미실행.
+
+### 4.3 화면 대조와 흐름
+
+원안은 네트워크를 막고 동일 로컬 서체로도 렌더링했다. `refwidth-{m,d}{light,dark}{home,form,open}.png`와 동일 폭 구현 `aligned/`, 좌 원안·우 구현 `pairs/`를 대조한다. 390×844와 1280×800은 시안 크기, 나머지 폭은 반응형 계약 기준이다. `shots/`는 320·390·768·1150·1280 × light/dark × home/form/open/compose 총 40장이다. 생성/펼침은 R-1 공통 스타일과 기존 기능만 확인한다. 아래는 관찰 기록이며 Q1~Q13 최종 판정은 사용자에게 남긴다.
+
+| 요소 | 시안 | 구현 | 일치 여부·이유 |
+| --- | --- | --- | --- |
+| 헤더·제호 | 편집부, 계절·수량, 두 줄 | 실계수·두 줄 60/118, 더 보기 | 메뉴는 설정·기존 기능 진입을 위해 유지 |
+| 표지 | 3:4 가로 제목과 큰 No., 상단 배지 | 19px 두 줄, 76/96 번호, 배지는 정보 아래, 별도 ⋯ | 배지와 제목 겹침 방지, 정보성 번호는 고대비. No. 접두 32, 웹 3자리 이상 32, 앱은 한 줄 자동 맞춤. 이 위치·보조 크기는 구현 선택 |
+| 격자·목차 | 모바일 2열, 데스크톱 4열과 오른쪽 목차 | 320/390 2열·12, 768 3열, 1150/1280 4열·18과 우측 340, 최대 폭 1160 | 최근 4행, 초과 시 검색 가능한 전체 보기. 마지막 행은 내부 스크롤 |
+| 빠른 작성 | 하단 칩, 입력, 미디어와 넣기 | 하단 고정, 종이클립 메뉴, 노트 안 + 시트 | 복수 첨부·실제 소스 경로와 Enter 개행 유지. 시안 Enter 저장 안내 제외 |
+| 생성·펼침 | 인쇄·새 표지, 흑백 사진·펼침 | 기존 생성·속지·원색 자료와 노트 기능 | R-2·3까지 보류. 원본·저장 좌표를 변환하지 않음 |
+
+- Q1~4·6 — 320/390은 제호→NOTES→목차, 768은 3열 아래 목차, 1150/1280은 두 제목이 나란하고 목차와 격자 분리. 320에서 칩은 가로로 더 보이고 글 긴 표지는 두 줄 말줄임, 접근성 이름은 전체. 동적 이름 길이와 배지에 따라 번호 시작선 차이가 있다. 웹 768 간격 18, 앱 768 간격 12. 앱 좁은 폭 글자 배율 1.5 초과 시 한 열로 재배치한다.
+- Q5·7~9 — 0권은 새 호, 0행은 입력 안내. 잉크 기본 행동과 배지·테두리·문구를 분리했다. 표지/사진 원색과 오류 색 유지, 직각·어긋난 윤곽. 양 모드 키보드와 시트·편집기 이미지 대조. 고정 도크가 첫 화면의 아래 행을 일부 가리므로 스크롤해서 접근한다.
+- Q10~13·F1~5 — 위 표와 흐름이 근거다. 처음 온 사용자 5초 관찰은 하지 않았다. 웹 입력칸→넣기 2회, 가장 최근 행→편집 1회, 전체 보기→필터 2회, 새 호→이름→만들기 3회, 표지→+ 2회. 설정은 ⋯ 안. 저장 직후 행/되돌리기, 시트 Esc, 삭제 후 복구, 열기 실패 재시도, quota 초안·칩 유지, 권한 없는 클립보드 생략, 키보드 이동·44px 배치·조합 중 단축키 거부·연타·저장 중 추가 입력 확인. reducedMotion=reduce로 화면 수집, 모든 애니메이션 시간 검증은 아님.
+- 보존 증거 — 웹에서 zine 4종·미지 값·null과 미지/빈 속지를 심어 이름만 편집한 뒤 직접 읽었다. 사용자 이미지 포함 시 모드 변경·취소 전후 책 행 전체 동일, 이름 변경·재진입 뒤 같은 ID·이미지 URI·SHA-256·zine-3·null 유지. 최근 한 권, 전환·삭제·복구·새로고침 검사 포함. 동기화 송수신이나 ZIP 복원 증거로 간주하지 않는다.
+
+**성능 표본** — Chromium 134.0.6998.35, 기존 로컬 app/dist와 이번 원격 export를 동일 조건에서 각각 측정했다. 기존 dist는 이 세션에서 다시 빌드한 main이 아니다. `node perf.cjs`(perf4, 390×844·SW 차단) 초기 요청 JS 개별 gzip 합 21개 368,952 B → 23개 372,095 B, Skia·CanvasKit·matter.js 검색 일치 없음. 비어 있는 홈에서 직접 요청한 Pretendard·Instrument Serif 2,085,848 B, SW 선캐시까지 합치면 폰트 4,813,372 B. 저장 클릭→새 행 DOM 삽입 5회 1.2~2.3 → 1.2~2.8 ms. 물리 화면 표시 지연은 별도다. `node four.cjs`(four2.log, 1280×900, SW 차단, 로컬 gzip·HTTP 캐시, CDP 50 ms 4/1 Mbit/s) 실제 S-03 텍스트 1개 직접 탐색→첫 조각 표시 cold/warm 1597/101 → 1580/104 ms. 새 글꼴 준비까지 cold 5612 ms. 대용량·실제 통신망·실기 일반화 불가.
+
+### 4.4 남은 범위
+
+- 사용자 시각 판정과 실제 로컬 조작, 실기기 서명·설치·실물 위젯 배치/탭과 OS 색조, VoiceOver/TalkBack, 실기 한글 조합·회전·큰 글자 전 범위, 네이티브 공유 원본·대용량/권한 거절 및 WP-7B 조건부 통과·DEF-040 잔여 실기(T1/T9·200MB 등)는 미확인이다. 에뮬레이터·시뮬레이터와 딥 링크 증거로 대체하지 않는다.
+- 두 기기 pull→재편집·재동기화, 구버전/오프라인 대기 쓰기 차단·계정 A↔B, ZIP 원본/내보내기, 전체 첨부·대기열 비교, 모든 표지·속지 조합·실제 장문/오류 조합, 회전·재실행 좌표 왕복 미검증. R-2 새 ID 쓰기 차단 유지. R-3·운영·전체 회귀·PR·CI·독립 관문 미실행.
+- 중앙 config는 별도 변경으로 남긴다. 계획의 기존 ‘구현 전’ 문구는 사용자 변경 보존을 위해 이번에 수정하지 않았다. 최신 단계는 이 진행 파일이다.
+
+## 5. 다음 행동
+
+```text
+4단계 — 주니어 Gemini: 문서·PR/CI 마무리 (중간 step 끝이면 전체 회귀 포함) 템플릿을 사용한다.
+이번 목표: WP-7R-1 최종 검증·문서·PR 마무리. 마감 종류는 중간 step 끝.
+작업 범위: WP-7R_구현명세.md §3~7의 R-1, 영향목록, 진행_WP-7R.md §4.1의 desk 69개 경로와 검증 근거. 충돌·staged/unstaged·미추적을 확인하고 전체 회귀 1회, 결과/WP-7R-1_홈_빠른작성.md·진행·인수인계 갱신. 새 표지 쓰기·R-2·3 제외.
+Git 처리: main 5940045와 PR #47 머지 상태 재확인 후 step/WP-7R-1-home에서 인계 변경만 커밋·push, main 대상 PR 생성/갱신. 기존 계획·명세·영향목록 원문과 중앙 config·다른 작업 보존. 머지·배포 금지.
+완료 기준: 최신 head에서 bash ~/config/bin/pr-wait.sh <PR 번호>로 CI 종료와 리뷰까지 확인·판정하고 PR diff와 기록을 맞춘다. 사용자 머지 후 main 안전 동기화를 포함한 다음 시니어 시작 멘트를 제공한다.
+권장 effort / 추천 모델: 중간 / Gemini
+인수인계_메모.md에서 현재 상태와 작업 충돌을 확인한다.
+신규 착수는 계획/상용_서비스_계획.md의 해당 ID를,
+재개는 개발산출물/진행_WP-7R.md의 다음 행동을 따른다.
+해당 요구사항·상세 명세를 실제 코드와 대조하고,
+실행 결과와 미실행 범위를 구분해 기록한다.
+```

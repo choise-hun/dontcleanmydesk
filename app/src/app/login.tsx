@@ -5,11 +5,12 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { syncEngine } from '@/data/syncEngine';
 import { authMessage, CHECK_FIELDS } from '@/features/settings/authMessage';
 import { Action, Card, ErrorText, SettingsScreen } from '@/features/settings/SettingsScreen';
-import { tokens } from '@/styles/tokens';
+import { inputInk, themed } from '@/styles/usePalette';
 
 const MISMATCH = '이 기기의 노트는 다른 계정에 연결되어 있어요. 처음 연결한 계정으로 로그인해 주세요.';
 
 export default function Login() {
+  const styles = useStyles();
   const router = useRouter();
   const [register, setRegister] = useState(false);
   const [email, setEmail] = useState('');
@@ -80,11 +81,11 @@ export default function Login() {
   </SettingsScreen>;
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((tokens, fonts) => StyleSheet.create({
   group: { gap: 4 },
-  label: { fontSize: 14, color: tokens.ink },
-  field: {
+  label: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, color: tokens.ink },
+  field: { fontFamily: fonts ? 'Pretendard' : undefined,
     minHeight: 44, paddingHorizontal: 12, borderWidth: 1, borderColor: tokens.line, borderRadius: tokens.radiusBlock,
-    backgroundColor: tokens.surface, fontSize: 14, color: tokens.ink,
+    backgroundColor: tokens.surface, fontSize: 14, color: inputInk(tokens),
   },
-});
+}));

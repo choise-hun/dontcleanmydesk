@@ -1,3 +1,4 @@
+import { useOpenedBook } from '@/features/home/recent';
 // @ts-expect-error Expo web CSS side effect
 import '@/styles/tokens.css';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -317,6 +318,7 @@ export default function BookScreen() {
   const { user } = useSyncStatus();
   useEffect(() => { void notes.init().catch(error => console.warn('Book storage unavailable', error)); }, []);
   const book = books.find(row => row.id === id);
+  useOpenedBook(status === 'ready' ? book : undefined, user?.id);
   if (status === 'ready' && book) return <OpenBook book={book} userId={user?.id} key={`${user?.id ?? ''}:${book.id}`} />;
   return <main className={styles.root}>
     <section className={styles.center}>

@@ -4,9 +4,9 @@ import { createWidget } from 'expo-widgets';
 
 function QuickMemo() {
   'widget';
-  return <VStack modifiers={[containerBackground('#F1F4F7', 'widget'), widgetURL('dontcleanmydesk:///?compose=1')]}>
-    <Text modifiers={[font({ size: 32 }), foregroundStyle('#B83D00')]}>＋</Text>
-    <Text modifiers={[font({ size: 15 }), foregroundStyle('#1D1D1F')]}>메모 쓰기</Text>
+  return <VStack modifiers={[containerBackground('#F8F9F9', 'widget'), widgetURL('dontcleanmydesk:///?compose=1')]}>
+    <Text modifiers={[font({ size: 32 }), foregroundStyle('#141516')]}>＋</Text>
+    <Text modifiers={[font({ size: 15 }), foregroundStyle('#141516')]}>메모 쓰기</Text>
   </VStack>;
 }
 

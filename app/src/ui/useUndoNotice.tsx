@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, StyleSheet, Text, View } from 'react-native';
 
-import { tokens } from '@/styles/tokens';
+import { themed } from '@/styles/usePalette';
 import PressBox from '@/ui/PressBox';
 
 const UNDO_MS = 5000;
@@ -34,6 +34,7 @@ interface UndoState {
 
 /** 웹 useUndoNotice의 네이티브 짝. 화면 낭독기를 쓰는 동안에는 저절로 사라지지 않는다(WCAG 2.2.1). */
 export default function useUndoNotice() {
+  const styles = useStyles();
   const [undo, setUndo] = useState<UndoState | null>(null);
   const [reader, setReader] = useState(false);
   const seq = useRef(0);
@@ -88,12 +89,12 @@ export default function useUndoNotice() {
   return { offerUndo, undoNotice, fresh: undo?.fresh };
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((tokens, fonts) => StyleSheet.create({
   bar: {
     flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: tokens.gutter, backgroundColor: tokens.cream,
   },
-  text: { flex: 1, fontSize: 13, color: tokens.ink },
+  text: { fontFamily: fonts ? 'Pretendard' : undefined, flex: 1, fontSize: 13, color: tokens.ink },
   action: { minHeight: 44, minWidth: 44, justifyContent: 'center' },
   busy: { opacity: 0.4 },
-  actionText: { fontSize: 14, fontWeight: '600', color: tokens.ink },
-});
+  actionText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, fontWeight: '600', color: tokens.ink },
+}));

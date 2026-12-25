@@ -5,9 +5,9 @@ import { createWidget } from 'expo-widgets';
 function QuickMemo() {
   'widget';
   return <Column horizontalAlignment="center" verticalArrangement="center"
-    modifiers={[fillMaxSize(), background('#F1F4F7'), openURL('dontcleanmydesk:///?compose=1')]}>
-    <Text color="#B83D00" style={{ fontSize: 32 }}>＋</Text>
-    <Text color="#1D1D1F" style={{ fontSize: 15 }}>메모 쓰기</Text>
+    modifiers={[fillMaxSize(), background('#F8F9F9'), openURL('dontcleanmydesk:///?compose=1')]}>
+    <Text color="#141516" style={{ fontSize: 32 }}>＋</Text>
+    <Text color="#141516" style={{ fontSize: 15 }}>메모 쓰기</Text>
   </Column>;
 }
 

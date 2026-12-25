@@ -1,7 +1,7 @@
 import { type ComponentRef, useEffect, useRef } from 'react';
 import { AccessibilityInfo, Image, Keyboard, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { tokens } from '@/styles/tokens';
+import { inputInk, themed, usePalette } from '@/styles/usePalette';
 import IconButton from '@/ui/IconButton';
 import PressBox from '@/ui/PressBox';
 
@@ -10,6 +10,7 @@ import { filterConfig, MEMO_TYPE_LABELS, toggled } from './memoFilter';
 import type { MemoFilterState } from './useMemoFilter';
 
 export function FilterToggle({ open, count, disabled, onPress }: { open: boolean; count: number; disabled: boolean; onPress: () => void }) {
+  const styles = useStyles();
   return <View>
     <IconButton testID="filterToggle" icon="search" label={count ? `검색·필터, ${count}개 적용` : '검색·필터'} expanded={open} disabled={disabled} onPress={onPress} />
     {count > 0 && <View pointerEvents="none" style={styles.badge}><Text accessible={false} maxFontSizeMultiplier={1.2} style={styles.badgeText}>{count}</Text></View>}
@@ -17,6 +18,7 @@ export function FilterToggle({ open, count, disabled, onPress }: { open: boolean
 }
 
 function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
+  const styles = useStyles();
   return <PressBox testID="filterChip" accessibilityState={{ selected: on }} style={[styles.chip, on && styles.chipOn]}
     // 키보드가 고른 결과를 가리지 않게 내린다.
     onPress={() => { Keyboard.dismiss(); onPress(); }}>
@@ -26,6 +28,8 @@ function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () 
 
 /** 웹 MemoFilterBar의 네이티브 짝. 칩 줄은 밀어서 넘긴다. */
 export default function MemoFilterBar({ state }: { state: MemoFilterState }) {
+  const styles = useStyles();
+  const tokens = usePalette();
   const { filter, types, tags, count, matched, change } = state;
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const status = count ? `${matched.length}개 찾음` : '';
@@ -54,14 +58,14 @@ export default function MemoFilterBar({ state }: { state: MemoFilterState }) {
   </View>;
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((tokens, fonts) => StyleSheet.create({
   bar: { gap: 8, paddingVertical: 8, paddingHorizontal: tokens.gutter, borderBottomWidth: 1, borderBottomColor: tokens.line },
   searchRow: {
     flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 10, borderWidth: 1, borderColor: tokens.line, borderRadius: tokens.radiusBlock,
   },
   searchIcon: { width: 20, height: 20 },
-  input: { flex: 1, minHeight: 44, paddingVertical: 0, fontSize: 16, color: tokens.ink },
-  status: { paddingRight: 10, fontSize: 12, color: tokens.muted },
+  input: { fontFamily: fonts ? 'Pretendard' : undefined, flex: 1, minHeight: 44, paddingVertical: 0, fontSize: 16, color: inputInk(tokens) },
+  status: { fontFamily: fonts ? 'Pretendard' : undefined, paddingRight: 10, fontSize: 12, color: tokens.muted },
   // 칩은 화면 끝까지 밀리고, 첫 칩만 검색 칸에 맞춘다.
   rail: { flexGrow: 0, marginHorizontal: -tokens.gutter },
   chips: { gap: 8, paddingHorizontal: tokens.gutter },
@@ -70,10 +74,10 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: tokens.line, borderRadius: tokens.radiusPill,
   },
   chipOn: { backgroundColor: tokens.selectBg, borderColor: tokens.selectLine },
-  chipText: { fontSize: 13, color: tokens.ink },
+  chipText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 13, color: tokens.ink },
   chipTextOn: { fontWeight: '700' },
   badge: {
     position: 'absolute', top: 2, right: 0, minWidth: 18, alignItems: 'center', paddingHorizontal: 4, borderRadius: tokens.radiusPill, backgroundColor: tokens.ink,
   },
-  badgeText: { fontSize: 12, lineHeight: 18, color: tokens.paper },
-});
+  badgeText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 12, lineHeight: 18, color: tokens.paper },
+}));

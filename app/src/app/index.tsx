@@ -1,6 +1,8 @@
+import { useRecent } from '@/features/home/recent';
+import { edition, issueNumbers, contents } from '@/features/home/zine';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useWindowDimensions, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -8,7 +10,6 @@ import {
 } from '@/data/notes';
 import { syncEngine } from '@/data/syncEngine';
 import BookSheet from '@/features/books/BookSheet';
-import { coverIndex } from '@/features/books/cover';
 import CoverFace from '@/features/books/CoverFace';
 import TypingDock from '@/features/capture/TypingDock';
 import { saveMessage } from '@/features/capture/saveMessage';
@@ -16,7 +17,7 @@ import { useClipboardSuggest } from '@/features/capture/useClipboardSuggest';
 import MemoEditor from '@/features/editor/MemoEditor';
 import AllMemos from '@/features/home/AllMemos';
 import { relative } from '@/features/home/relativeTime';
-import { coverTints, tokens } from '@/styles/tokens';
+import { themed, usePalette, coverTint } from '@/styles/usePalette';
 import BottomSheet from '@/ui/BottomSheet';
 import IconButton from '@/ui/IconButton';
 import MenuRow from '@/ui/MenuRow';
@@ -34,7 +35,18 @@ function initialize() {
 }
 
 export default function HomeScreen() {
+  const styles = useStyles();
+  const tokens = usePalette();
   const insets = useSafeAreaInsets();
+  const recent = useRecent();
+  const { width, fontScale } = useWindowDimensions();
+  const available = width - insets.left - insets.right;
+  const wide = available >= 1150;
+  const columns = fontScale > 1.5 && available < 480 ? 1 : wide ? 4 : available >= 768 ? 3 : 2;
+  const gap = wide ? 18 : 12;
+  const gutter = columns > 2 ? 40 : 16;
+  const contentWidth = Math.min(1160, available - gutter * 2);
+  const cell = Math.floor((contentWidth - (wide ? 380 : 0) - gap * (columns - 1)) / columns);
   const router = useRouter();
   const { compose } = useLocalSearchParams<{ compose?: string }>();
   const consumeCompose = useCallback(() => router.setParams({ compose: undefined }), [router]);
@@ -49,6 +61,8 @@ export default function HomeScreen() {
   const [clipError, setClipError] = useState('');
   const clip = useClipboardSuggest(status === 'ready');
   const shelf = useMemo(() => shelfBooks(books, items).filter((book) => !book.isDefault), [books, items]);
+  const numbers = useMemo(() => issueNumbers(shelf), [shelf]);
+  const { caption, pages } = useMemo(() => contents(items), [items]);
   // 고른 노트가 지워지면 책상 위로 돌아간다.
   const selected = shelf.some((book) => book.id === dest) ? dest : defaultBookId ?? '';
   // 위젯으로 들어오면 입력이 없는 창은 닫는다. 편집기와 노트 만들기는 사용자가 끝낼 때까지 기다린다.
@@ -57,6 +71,7 @@ export default function HomeScreen() {
     setAll(false);
     setMenu(false);
   }
+  const offsets = useRef({ columns: 0, recent: 0 });
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const bottomInset = Math.max(16, insets.bottom);
 
@@ -84,7 +99,10 @@ export default function HomeScreen() {
 
   function saved(item: Item) {
     setNow(Date.now());
-    list.current?.scrollTo({ y: 0, animated: false });
+    requestAnimationFrame(() => {
+      const { columns, recent } = offsets.current;
+      list.current?.scrollTo({ y: columns + recent, animated: false });
+    });
     offerUndo('메모를 저장했어요', () => notes.deleteItem(item.id), item.id);
   }
 
@@ -116,7 +134,8 @@ export default function HomeScreen() {
     const book = shelf.find((row) => row.id === item.bookId);
     return <PressBox key={item.id} testID="recentRow" style={[styles.row, fresh === item.id && styles.rowFresh]}
       onPress={() => setEditing(item.id)}>
-      <View style={[styles.dot, book && { borderWidth: 0, backgroundColor: coverTints[coverIndex(book.coverPreset)] }]} />
+      <Text style={meta}>p.{pages.get(item.id)}</Text>
+      <View style={[styles.dot, book && { borderWidth: 0, backgroundColor: coverTint(tokens, book.coverPreset) }]} />
       <Text numberOfLines={1} style={styles.rowTitle}>{displayTitle(item)}</Text>
       {codesOf(item).map((code) => <Text key={code} style={meta}>{code}</Text>)}
       <Text style={meta}>{relative(item.createdAt, now)}</Text>
@@ -134,11 +153,11 @@ export default function HomeScreen() {
     keyboardVerticalOffset={8 - bottomInset}>
     {/* 큰 글자에서는 목록 자리가 없어 여기를 눌러야 키보드를 닫을 수 있다. */}
     <View style={styles.header} onStartShouldSetResponder={() => true} onResponderRelease={() => Keyboard.dismiss()}>
-      <Text accessibilityRole="header" maxFontSizeMultiplier={1.5} style={styles.title}>DON&apos;T CLEAN MY DESK</Text>
-      <IconButton testID="homeAddBook" icon="plus" label="새 노트 만들기" disabled={status !== 'ready'} onPress={() => setSheet({ book: null })} />
+      <Text style={styles.title}>{edition(now)}</Text>
+      <Text style={styles.mono}>{shelf.length}권 · {items.length}조각</Text>
       <IconButton testID="homeMore" icon="more" label="더 보기" onPress={() => setMenu(true)} />
     </View>
-    <ScrollView ref={list} style={styles.scroll} contentContainerStyle={styles.content}
+    <ScrollView ref={list} style={styles.scroll} contentContainerStyle={[styles.content, { width: contentWidth, alignSelf: 'center' }]}
       keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
       {status === 'error' ? <View>
         <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.empty}>이 기기에 메모를 저장할 수 없어요.</Text>
@@ -146,34 +165,43 @@ export default function HomeScreen() {
           <Text style={styles.retryText}>다시 시도</Text>
         </PressBox>
       </View> : status !== 'ready' ? <Text style={styles.empty}>불러오는 중…</Text> : <>
+        <Text accessibilityRole="header" maxFontSizeMultiplier={1.2} adjustsFontSizeToFit numberOfLines={2} style={[styles.mast, wide && styles.mastWide]}>Don&apos;t clean{'\n'}my desk</Text>
+        <View style={wide && styles.columns} onLayout={e => { offsets.current.columns = e.nativeEvent.layout.y; }}>
+        <View style={wide && { flex: 1 }}>
         <View style={styles.heading}>
           <Text accessibilityRole="header" style={[styles.mono, styles.headingText]}>NOTES</Text>
           <Text style={styles.mono}>{shelf.length}</Text>
         </View>
-        {!shelf.length ? <Text style={styles.empty}>만든 노트가 없어요. 오른쪽 위 + 버튼으로 첫 노트를 만들어 보세요.</Text>
-          : <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" accessibilityLabel="노트"
-            style={styles.strip} contentContainerStyle={styles.stripContent}>
-            {shelf.map((book) => {
-              const count = items.filter((item) => item.bookId === book.id).length;
-              return <View key={book.id} testID="bookCover">
-                <View style={[styles.tab, styles.tabLow]} />
-                <View style={styles.tab} />
-                <PressBox testID="openBook" accessibilityLabel={`${book.name}, 메모 ${count}개`}
-                  onPress={() => router.navigate({ pathname: '/book/[id]', params: { id: book.id } })}>
-                  <CoverFace preset={book.coverPreset} uri={book.coverLocalUri} name={book.name} count={count} />
-                </PressBox>
-                <View style={styles.coverMore}><IconButton icon="more" label={`${book.name} 편집`} onPress={() => setSheet({ book })} /></View>
-              </View>;
-            })}
-          </ScrollView>}
+        <View style={[styles.grid, { gap }]}>
+          {shelf.map(book => {
+            const last = book.id === recent;
+            const issue = numbers.get(book.id);
+            return <View key={book.id} testID="bookCover" style={{ width: cell }}>
+              <PressBox testID="openBook" accessibilityLabel={`${book.name}, No.${issue}, ${caption(book)}${last ? ', 최근에 열었음' : ''}`}
+                onPress={() => router.navigate({ pathname: '/book/[id]', params: { id: book.id } })}>
+                <CoverFace preset={book.coverPreset} uri={book.coverLocalUri} name={book.name}
+                  issue={issue} caption={caption(book)} recent={last} wide={wide} />
+              </PressBox>
+              <View style={styles.coverMore}><IconButton icon="more" label={`${book.name} 편집`} onPress={() => setSheet({ book })} /></View>
+            </View>;
+          })}
+          <PressBox testID="homeAddBook" accessibilityLabel="새 노트 만들기" style={[styles.newIssue,{ width: cell }]} onPress={() => setSheet({ book: null })}>
+            <Text style={styles.newTitle}>+ 새 호</Text><Text style={styles.mono}>노트 만들기</Text>
+          </PressBox>
+        </View>
+        </View>
+        <View style={wide && { width: 340 }} onLayout={e => { offsets.current.recent = e.nativeEvent.layout.y; }}>
         <View style={styles.heading}>
           <Text accessibilityRole="header" style={[styles.mono, styles.headingText]}>RECENT</Text>
+          <Text style={styles.mono}>목차 </Text>
           {items.length > RECENT_LIMIT ? <PressBox testID="openAll" style={styles.openAll} onPress={() => setAll(true)}>
             <Text style={styles.mono}>{`전체 보기 (${items.length}) →`}</Text>
           </PressBox> : <Text style={styles.mono}>{items.length}</Text>}
         </View>
         {!items.length ? <Text style={styles.empty}>아직 쌓인 메모가 없어요. 아래 연습장에 바로 적어보세요.</Text>
           : items.slice(0, RECENT_LIMIT).map(renderRow)}
+        </View>
+        </View>
         {clip.offered && <View accessibilityLiveRegion="polite" style={styles.clip}>
           <Text style={styles.clipText}>복사한 링크를 저장할까요?</Text>
           <PressBox testID="clipSave" style={styles.clipSave} onPress={() => void saveSuggested()}><Text style={styles.retryText}>저장</Text></PressBox>
@@ -196,7 +224,7 @@ export default function HomeScreen() {
 }
 
 const mono = Platform.select({ ios: 'Menlo', default: 'monospace' });
-const styles = StyleSheet.create({
+const useStyles = themed((tokens, fonts) => StyleSheet.create({
   root: { flex: 1, backgroundColor: tokens.bg },
   header: {
     minHeight: 52, flexDirection: 'row', alignItems: 'center', paddingLeft: tokens.gutter, paddingRight: 8,
@@ -205,32 +233,31 @@ const styles = StyleSheet.create({
   title: { flex: 1, fontFamily: mono, fontSize: 12, fontWeight: '700', letterSpacing: 0.96, color: tokens.ink },
   mono: { fontFamily: mono, fontSize: 12, fontWeight: '500', letterSpacing: 0.96, color: tokens.muted },
   scroll: { flex: 1 },
-  content: { paddingTop: 8, paddingHorizontal: tokens.gutter, paddingBottom: 20 },
+  content: { paddingTop: 8, paddingBottom: 20 },
   heading: { minHeight: 44, flexDirection: 'row', alignItems: 'center' },
   headingText: { flex: 1 },
-  // 가로 목록은 화면 끝까지 밀리고, 첫 표지만 본문 여백에 맞춘다.
-  strip: { marginHorizontal: -tokens.gutter },
-  stripContent: { gap: 20, paddingTop: 8, paddingHorizontal: tokens.gutter },
+  columns: { flexDirection: 'row', gap: 40 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start' },
+  newIssue: { aspectRatio: 3/4, borderStyle: 'dashed', borderWidth: 1, borderColor: tokens.ink, alignItems: 'center', justifyContent: 'center' },
+  newTitle: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 18, color: tokens.ink },
+  mast: { fontFamily: fonts ? 'InstrumentSerif' : undefined, fontSize: 60, lineHeight: 64, color: tokens.ink, marginBottom: 20 },
+  mastWide: { fontSize: 118, lineHeight: 124 },
   coverMore: { alignSelf: 'flex-end' },
-  tab: {
-    position: 'absolute', top: 26, right: -6, width: 8, height: 30, borderWidth: 1, borderColor: tokens.line, backgroundColor: tokens.surface,
-  },
-  tabLow: { top: 64, right: -8, backgroundColor: tokens.surface2 },
   openAll: { minHeight: 44, justifyContent: 'center' },
   clip: { flexDirection: 'row', alignItems: 'center', paddingLeft: 8, backgroundColor: tokens.surface },
-  clipText: { flex: 1, fontSize: 14, color: tokens.ink },
+  clipText: { fontFamily: fonts ? 'Pretendard' : undefined, flex: 1, fontSize: 14, color: tokens.ink },
   clipSave: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
-  clipError: { paddingVertical: 8, fontSize: 14, color: tokens.bad },
-  empty: { paddingTop: 18, paddingBottom: 26, fontSize: 14, lineHeight: 22, color: tokens.muted },
+  clipError: { fontFamily: fonts ? 'Pretendard' : undefined, paddingVertical: 8, fontSize: 14, color: tokens.bad },
+  empty: { fontFamily: fonts ? 'Pretendard' : undefined, paddingTop: 18, paddingBottom: 26, fontSize: 14, lineHeight: 22, color: tokens.muted },
   retry: { minHeight: 44, minWidth: 44, alignSelf: 'flex-start', justifyContent: 'center' },
-  retryText: { fontSize: 14, fontWeight: '600', color: tokens.ink },
+  retryText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, fontWeight: '600', color: tokens.ink },
   row: {
-    minHeight: 45, flexDirection: 'row', alignItems: 'center', gap: 10,
+    minHeight: 45, flexDirection: 'row', alignItems: 'center', gap: 5,
     borderTopWidth: 1, borderTopColor: tokens.line,
   },
   rowFresh: { backgroundColor: tokens.selectBg },
   // 선택 면 위의 글자는 대비를 위해 먹색으로 쓴다.
   metaFresh: { color: tokens.ink },
   dot: { width: 8, height: 8, borderRadius: 4, borderWidth: 1, borderColor: tokens.muted },
-  rowTitle: { flex: 1, fontSize: 13, color: tokens.ink },
-});
+  rowTitle: { fontFamily: fonts ? 'Pretendard' : undefined, flex: 1, fontSize: 13, color: tokens.ink },
+}));

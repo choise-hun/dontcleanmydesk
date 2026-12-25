@@ -1,6 +1,6 @@
 import { Image, StyleSheet } from 'react-native';
 
-import { tokens } from '@/styles/tokens';
+import { themed, usePalette } from '@/styles/usePalette';
 import PressBox from '@/ui/PressBox';
 
 import back from '../../assets/icons/back.png';
@@ -27,14 +27,16 @@ interface IconButtonProps {
 }
 
 export default function IconButton({ icon, label, disabled, expanded, ...props }: IconButtonProps) {
+  const styles = useStyles();
+  const tokens = usePalette();
   return <PressBox {...props} accessibilityLabel={label} accessibilityState={{ disabled, expanded }} disabled={disabled}
     style={[styles.box, expanded && styles.expanded]}>
     <Image source={icons[icon]} style={styles.icon} tintColor={disabled ? tokens.muted : tokens.ink} />
   </PressBox>;
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((tokens) => StyleSheet.create({
   box: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   expanded: { backgroundColor: tokens.surface2 },
   icon: { width: 22, height: 22 },
-});
+}));

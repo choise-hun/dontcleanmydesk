@@ -1,3 +1,4 @@
+import { useOpenedBook } from '@/features/home/recent';
 import { cancelWidget, useEntryGuard } from '@/features/incoming/entry';
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -13,7 +14,7 @@ import { EMPTY_NOTEBOOK } from '@/features/collage/useNotebookSpread';
 import MemoEditor from '@/features/editor/MemoEditor';
 import MemoFilterBar, { FilterToggle } from '@/features/filter/MemoFilterBar';
 import { useMemoFilter } from '@/features/filter/useMemoFilter';
-import { tokens } from '@/styles/tokens';
+import { themed } from '@/styles/usePalette';
 import BottomSheet from '@/ui/BottomSheet';
 import IconButton from '@/ui/IconButton';
 import MenuRow from '@/ui/MenuRow';
@@ -23,12 +24,14 @@ import useUndoNotice, { handoffBookRemoval } from '@/ui/useUndoNotice';
 const MEDIA_LABELS = { image: '이미지', video: '동영상', music: '오디오' } as const;
 
 function TextButton({ label, testID, bad, onPress }: { label: string; testID: string; bad?: boolean; onPress: () => void }) {
+  const styles = useStyles();
   return <PressBox testID={testID} style={styles.textButton} onPress={onPress}>
     <Text style={[styles.textButtonText, bad && styles.bad]}>{label}</Text>
   </PressBox>;
 }
 
 function Compose({ bookId, name, onClose, onSaved }: { bookId: string; name: string; onClose: () => void; onSaved: (item: Item) => void }) {
+  const styles = useStyles();
   const dock = useRef<TypingDockHandle>(null);
   const [confirm, setConfirm] = useState(false);
 
@@ -60,6 +63,7 @@ function Compose({ bookId, name, onClose, onSaved }: { bookId: string; name: str
 }
 
 function MemoRow({ item, attachments, openedAt, onPress }: { item: Item; attachments: readonly Attachment[]; openedAt: number; onPress: () => void }) {
+  const styles = useStyles();
   const label = displayTitle(item);
   const summary = item.content.split('\n').map((line) => line.trim())
     .filter((line) => line && !line.startsWith('![[') && line !== label).join(' ');
@@ -79,6 +83,7 @@ function MemoRow({ item, attachments, openedAt, onPress }: { item: Item; attachm
 }
 
 function OpenBook({ book, userId, onRemoving }: { book: Book; userId?: string; onRemoving: (removing: boolean) => void }) {
+  const styles = useStyles();
   const router = useRouter();
   const navigation = useNavigation();
   const { books, items, attachments, collageStates, defaultBookId } = useNotes();
@@ -177,6 +182,7 @@ function OpenBook({ book, userId, onRemoving }: { book: Book; userId?: string; o
 }
 
 function Frame({ title, actions, children }: { title: string; actions?: ReactNode; children?: ReactNode }) {
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   return <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}>
@@ -190,6 +196,7 @@ function Frame({ title, actions, children }: { title: string; actions?: ReactNod
 }
 
 export default function BookScreen() {
+  const styles = useStyles();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { status, books } = useNotes();
   const { user } = useSyncStatus();
@@ -198,6 +205,7 @@ export default function BookScreen() {
   const [removing, setRemoving] = useState(false);
   useEffect(() => { void notes.init().catch((error: unknown) => console.warn('Book storage unavailable', error)); }, []);
   const book = books.find((row) => row.id === id);
+  useOpenedBook(status === 'ready' ? book : undefined, user?.id);
   if (status === 'ready' && book) return <OpenBook book={book} userId={user?.id} onRemoving={setRemoving} key={`${user?.id ?? ''}:${book.id}`} />;
   return <Frame title="">
     {!removing && <View style={styles.center}>
@@ -210,7 +218,7 @@ export default function BookScreen() {
 }
 
 const mono = Platform.select({ ios: 'Menlo', default: 'monospace' });
-const styles = StyleSheet.create({
+const useStyles = themed((tokens, fonts) => StyleSheet.create({
   root: { flex: 1, backgroundColor: tokens.bg },
   header: {
     minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, borderBottomWidth: 1, borderBottomColor: tokens.line,
@@ -218,14 +226,14 @@ const styles = StyleSheet.create({
   title: { flex: 1, fontFamily: mono, fontSize: 12, fontWeight: '700', letterSpacing: 0.96, color: tokens.ink },
   stage: { flex: 1, paddingTop: 12, paddingHorizontal: 10, paddingBottom: 14 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
-  empty: { padding: 16, fontSize: 14, lineHeight: 22, textAlign: 'center', color: tokens.muted },
+  empty: { fontFamily: fonts ? 'Pretendard' : undefined, padding: 16, fontSize: 14, lineHeight: 22, textAlign: 'center', color: tokens.muted },
   list: { flex: 1, backgroundColor: tokens.paper, borderWidth: 1, borderColor: tokens.seamHairline, borderRadius: tokens.radiusBlock, overflow: 'hidden' },
   // 마지막 행이 + 버튼에 가리지 않게 한다.
   listContent: { paddingHorizontal: 10, paddingBottom: 76 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 52, paddingVertical: 8, paddingHorizontal: 6, borderBottomWidth: 1, borderBottomColor: tokens.line },
   rowContent: { flex: 1, gap: 4 },
-  rowTitle: { fontSize: 14, fontWeight: '700', color: tokens.ink },
-  rowSub: { fontSize: 12, color: tokens.muted },
+  rowTitle: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, fontWeight: '700', color: tokens.ink },
+  rowSub: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 12, color: tokens.muted },
   rowMeta: { maxWidth: 112, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', columnGap: 8, rowGap: 4 },
   rowDate: { fontFamily: mono, fontSize: 12, color: tokens.muted },
   fab: {
@@ -233,9 +241,9 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: tokens.seamHairline, borderRadius: tokens.radiusPill, backgroundColor: tokens.panelFrosted, boxShadow: tokens.shadowLift,
   },
   confirm: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: tokens.gutter, backgroundColor: tokens.cream },
-  confirmText: { flex: 1, fontSize: 14, color: tokens.ink },
+  confirmText: { fontFamily: fonts ? 'Pretendard' : undefined, flex: 1, fontSize: 14, color: tokens.ink },
   textButton: { minHeight: 48, minWidth: 44, justifyContent: 'center' },
-  textButtonText: { fontSize: 14, fontWeight: '600', color: tokens.ink },
+  textButtonText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, fontWeight: '600', color: tokens.ink },
   bad: { color: tokens.bad },
-  error: { paddingVertical: 8, paddingHorizontal: tokens.gutter, fontSize: 14, color: tokens.bad, backgroundColor: tokens.cream },
-});
+  error: { fontFamily: fonts ? 'Pretendard' : undefined, paddingVertical: 8, paddingHorizontal: tokens.gutter, fontSize: 14, color: tokens.bad, backgroundColor: tokens.cream },
+}));

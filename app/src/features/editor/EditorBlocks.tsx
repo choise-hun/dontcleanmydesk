@@ -9,7 +9,7 @@ import { type Attachment, isValidLinkUrl, notes } from '@/data/notes';
 import { useReduceMotion } from '@/features/settings/reduceMotion';
 import { discardTemp } from '@/platform/pickFiles';
 import { openPlayable } from '@/platform/playback';
-import { tokens } from '@/styles/tokens';
+import { themed } from '@/styles/usePalette';
 import IconButton from '@/ui/IconButton';
 import PressBox from '@/ui/PressBox';
 
@@ -38,6 +38,7 @@ function useStoredUri(localUri: string | null): string | null | undefined {
 }
 
 function VideoPlayer({ uri, ratio, onFail }: { uri: string; ratio: number; onFail: () => void }) {
+  const styles = useStyles();
   const player = useVideoPlayer({ uri }, (created) => created.play());
   const { status } = useEvent(player, 'statusChange', { status: player.status });
   const fail = useEffectEvent(onFail);
@@ -48,6 +49,7 @@ function VideoPlayer({ uri, ratio, onFail }: { uri: string; ratio: number; onFai
 }
 
 function AudioPlayer({ uri, onFail }: { uri: string; onFail: () => void }) {
+  const styles = useStyles();
   const player = useAudioPlayer(null, { updateInterval: 500 });
   const { playing, currentTime, duration } = useAudioPlayerStatus(player);
   // 멈춘 동안에는 상태 이벤트가 오지 않아 옮긴 위치를 직접 기억한다.
@@ -101,6 +103,7 @@ function AudioPlayer({ uri, onFail }: { uri: string; onFail: () => void }) {
 function Playing({ kind, stagedUri, localUri, ratio, onFail }: {
   kind: Attachment['kind']; stagedUri?: string; localUri: string | null; ratio: number; onFail: () => void;
 }) {
+  const styles = useStyles();
   const [uri, setUri] = useState(stagedUri ?? null);
   const fail = useEffectEvent(onFail);
   useEffect(() => {
@@ -129,6 +132,7 @@ export function FileBlock({ attachment, staged, title, actions, playing, onPlay,
   attachment: Attachment | null; staged?: StagedFile; title: string; actions: ReactNode;
   playing: boolean; onPlay: () => void; onStop: () => void; onZoom: (uri: string) => void;
 }) {
+  const styles = useStyles();
   const storedUri = useStoredUri(staged ? null : attachment?.localUri ?? null);
   const uri = staged?.uri ?? storedUri;
   const [failed, setFailed] = useState(false);
@@ -166,6 +170,7 @@ export function FileBlock({ attachment, staged, title, actions, playing, onPlay,
 }
 
 export function LinkBlock({ url, title, actions, onOpen }: { url: string; title: string | null; actions: ReactNode; onOpen: (url: string) => void }) {
+  const styles = useStyles();
   return <View testID="mediaBlock" style={styles.block}>
     {actions}
     {isValidLinkUrl(url) ? <PressBox testID="linkCard" accessibilityRole="link" style={styles.link} onPress={() => onOpen(url)}>
@@ -177,9 +182,10 @@ export function LinkBlock({ url, title, actions, onOpen }: { url: string; title:
 }
 
 export function ImageViewer({ uri, onClose }: { uri: string; onClose: () => void }) {
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   const reduceMotion = useReduceMotion();
-  return <Modal statusBarTranslucent navigationBarTranslucent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={onClose}>
+  return <Modal presentationStyle="overFullScreen" statusBarTranslucent navigationBarTranslucent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={onClose}>
     <View accessibilityViewIsModal style={[styles.viewer, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}>
       <View style={styles.viewerHead}><IconButton testID="viewerClose" icon="close" label="닫기" onPress={onClose} /></View>
       <Image source={{ uri }} resizeMode="contain" resizeMethod="resize" accessible accessibilityRole="image" accessibilityLabel="첨부 이미지 크게 보기"
@@ -189,10 +195,12 @@ export function ImageViewer({ uri, onClose }: { uri: string; onClose: () => void
 }
 
 function Inline({ line }: { line: string }) {
+  const styles = useStyles();
   return parseInline(line).map(({ text, mark }, index) => <Text key={index} style={mark && styles[mark]}>{text}</Text>);
 }
 
 export function MarkdownPreview({ texts, renderBlock }: { texts: readonly string[]; renderBlock: (index: number) => ReactNode }) {
+  const styles = useStyles();
   return <View testID="editorPreview" accessibilityLabel="미리보기" style={styles.preview}>
     {texts.map((_, index) => <View key={index} style={styles.previewPart}>
       {parseSegment(texts, index).map(({ kind, lines }, at) => lines.map((line, n) => <View key={`${at}-${n}`} style={styles.line}>
@@ -204,32 +212,32 @@ export function MarkdownPreview({ texts, renderBlock }: { texts: readonly string
   </View>;
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((tokens, fonts) => StyleSheet.create({
   block: { gap: 8, padding: 12, borderWidth: 1, borderColor: tokens.line, borderRadius: tokens.radiusBlock, backgroundColor: tokens.bg },
-  note: { fontSize: 13, color: tokens.muted },
+  note: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 13, color: tokens.muted },
   button: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  buttonText: { fontSize: 14, fontWeight: '600', color: tokens.ink },
+  buttonText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, fontWeight: '600', color: tokens.ink },
   zoom: { minHeight: 44, alignItems: 'flex-start' },
   image: { height: 160, maxWidth: '100%' },
   wide: { width: '100%' },
   video: { width: '100%', maxHeight: 360, backgroundColor: tokens.bg },
   media: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, minHeight: 44 },
-  mediaName: { flex: 1, fontSize: 14, fontWeight: '700', color: tokens.ink },
+  mediaName: { fontFamily: fonts ? 'Pretendard' : undefined, flex: 1, fontSize: 14, fontWeight: '700', color: tokens.ink },
   audio: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   seek: { flex: 1, minWidth: 80, minHeight: 44, justifyContent: 'center' },
   track: { height: 4, backgroundColor: tokens.surface2 },
   fill: { height: 4, backgroundColor: tokens.ink },
   link: { minHeight: 44, gap: 2 },
-  linkTitle: { fontSize: 14, color: tokens.ink },
-  linkDomain: { fontSize: 15, fontWeight: '700', color: tokens.ink },
+  linkTitle: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, color: tokens.ink },
+  linkDomain: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 15, fontWeight: '700', color: tokens.ink },
   viewer: { flex: 1, backgroundColor: tokens.surface },
   viewerHead: { alignItems: 'flex-end', paddingHorizontal: 8, paddingVertical: 4 },
   viewerImage: { flex: 1 },
   preview: { gap: 8, padding: 12, borderWidth: 1, borderColor: tokens.line, borderRadius: tokens.radiusBlock, backgroundColor: tokens.bg },
   previewPart: { gap: 8 },
-  previewText: { fontSize: 16, lineHeight: 26, color: tokens.ink },
+  previewText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 16, lineHeight: 26, color: tokens.ink },
   line: { flexDirection: 'row', gap: 8 },
   lineText: { flex: 1 },
   bold: { fontWeight: '700' },
   italic: { fontStyle: 'italic' },
-});
+}));

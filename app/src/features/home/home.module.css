@@ -36,14 +36,14 @@
   min-height: 52px;
   border-bottom: 1px solid var(--line);
 }
-.header h1, .heading, .heading h2, .row {
+.header, .heading, .heading h2, .row {
   font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 500;
   letter-spacing: .08em;
   color: var(--muted);
 }
-.header h1 { flex: 1; color: var(--ink); font-weight: 700; }
+.header span:first-child { flex: 1; }
 .menu {
   position: absolute;
   z-index: 3;
@@ -60,26 +60,42 @@
 .scroll { flex: 1; overflow-y: auto; padding: 8px var(--gutter) 20px; }
 .heading { min-height: 44px; }
 .heading button { font-family: var(--font-body); font-size: 13px; }
-.strip, .chips, .draftList { overflow-x: auto; scrollbar-width: none; }
-.strip ul { user-select: none; display: flex; gap: 20px; width: max-content; padding: 8px 10px 0 2px; }
-.nbCoverItem { display: flex; flex-direction: column; align-items: flex-end; position: relative; }
-.nbCoverItem::before, .nbCoverItem::after {
-  content: "";
-  position: absolute;
-  top: 26px;
-  right: -6px;
-  width: 8px;
-  height: 30px;
-  background: var(--surface);
-  border: 1px solid var(--line);
+.chips, .draftList { overflow-x: auto; scrollbar-width: none; }
+.header, .scroll { width: 100%; max-width: calc(1160px + 2 * var(--gutter)); margin-inline: auto; }
+.mast { font-family: var(--font-display); font-size: var(--mast-size); font-weight: 400; line-height: .98; letter-spacing: -.035em; padding-block: 12px 24px; }
+.columns { display: grid; gap: 24px; grid-template-columns: minmax(0,1fr); }
+.columns section { min-width: 0; border-top: 1px solid var(--ink); }
+.strip ul { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.nbCoverItem { display: flex; flex-direction: column; align-items: flex-end; min-width: 0; }
+.nbCoverItem .coverButton, .newIssue {
+  width: 100%; aspect-ratio: 3/4; border: 1px solid var(--ink); padding: 10px;
+  display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start;
+  text-align: left; font-weight: 400; font-size: 12px; gap: 4px;
 }
-.nbCoverItem::after { top: 64px; background: var(--surface2); right: -8px; }
-.nbCoverItem .coverButton { width: 180px; height: 232px; z-index: 1; }
+.newIssue { align-items: center; justify-content: center; border-style: dashed; font-size: 18px; }
+.newIssue span { font-size: 13px; }
+.coverTitle { flex-shrink: 0; position: relative; max-width: 100%; font: inherit; font-family: var(--font-title); font-weight: 900; font-size: var(--title-size); line-height: 1.35;
+  overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.details { position: relative; display: grid; grid-template-columns: minmax(0,1fr); gap: 4px; max-width: 100%; }
+.coverButton[data-label=true] :is(.coverTitle,.details) { background: var(--paper); color: var(--ink); padding-inline: 3px; }
+.issue { font-family: var(--font-display); font-size: var(--issue-size); line-height: .9; letter-spacing: -.045em; overflow-wrap: anywhere; }
+.recentBadge { justify-self: start; padding: 3px 6px; border: 1px solid var(--cover-light); background: var(--recent-badge); color: var(--recent-ink); }
+@media (min-width: 768px) {
+  .root { --gutter: 40px; }
+  .strip ul { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 18px; }
+  .dock[data-mode="home"] { margin-bottom: 20px; }
+}
+@media (min-width: 1150px) {
+  .columns { grid-template-columns: minmax(0,1fr) 340px; gap: 40px; }
+  .strip ul { grid-template-columns: repeat(4,minmax(0,1fr)); }
+  .mast { font-size: var(--mast-wide); }
+  .issue { font-size: var(--issue-wide); }
+}
 .empty { color: var(--muted); font-size: 14px; padding: 18px 0 26px; line-height: 1.6; }
 .row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   width: 100%;
   border-top: 1px solid var(--line);
   text-align: left;
@@ -101,7 +117,8 @@
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
 .root li[data-desk=true] .dot { border: 1px solid var(--muted); }
 .dock {
-  flex: none;
+  flex: none; width: 100%; max-width: 760px; align-self: center; max-height: 72dvh;
+  background: var(--paper);
   padding: 8px var(--gutter) max(16px, env(safe-area-inset-bottom));
   border-top: 1px solid var(--line);
 }
@@ -126,7 +143,7 @@
 }
 .chip { gap: 6px; }
 .chip input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.chip:has(:checked), .chips [aria-pressed=true] { background: var(--select-bg); border-color: var(--select-line); font-weight: 700; }
+.chip:has(:checked), .chips [aria-pressed=true] { background: var(--select-bg); border-color: var(--ink); font-weight: 700; }
 .chip:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: -2px; }
 .scratchpadBox {
   background: var(--paper);
@@ -135,7 +152,7 @@
   box-shadow: var(--shadow-ambient);
   padding: 4px 10px 10px;
 }
-.scratchpadBox:focus-within { border-color: var(--select-line); }
+.scratchpadBox:focus-within { border-color: var(--ink); }
 .input {
   display: block;
   width: 100%;
@@ -215,10 +232,7 @@
 .clipText { min-width: 0; }
 .clipText small { display: block; font-size: 12px; }
 .storageActions a { display: flex; align-items: center; }
-@media (min-width: 768px) {
-  .root { --gutter: 28px; }
-  .nbCoverItem .coverButton { width: 200px; height: 256px; }
-}
+
 @media (max-height: 500px) {
   .dock { max-height: 74dvh; overflow-y: auto; }
 }
@@ -227,6 +241,17 @@
 .foot > div { display: flex; }
 
 .storageActions a, .menu a { color: var(--ink); }
-.strip { cursor: grab; }
-.strip:active { cursor: grabbing; }
 .storageNotice summary { cursor: pointer; line-height: 44px; font-size: 13px; }
+/* Instrument Serif의 숫자 0 폭은 0.46em이다. 로딩 중에도 두 자리 폭을 유지한다. */
+.issue { font-size-adjust: ch-width .46; }
+@supports not (font-size-adjust: ch-width .46) {
+  .issue { font-family: "Instrument Serif", "Times New Roman", serif; }
+  .issue > span:first-child { font-size: 24px; }
+}
+.issue[data-long=true] { font-size: 32px; line-height: 1.1; }
+.issue > span { font-size: 32px; letter-spacing: -.04em; }
+@media (max-width: 360px) {
+  .nbCoverItem .coverButton { padding: 5px; }
+  .details { gap: 2px; }
+  .row { gap: 4px; }
+}

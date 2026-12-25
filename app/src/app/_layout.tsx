@@ -6,14 +6,16 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { setupPwa } from '@/pwa';
 import { store } from '@/store/store';
-import { tokens } from '@/styles/tokens';
+import { useRecentLifetime } from '@/features/home/recent';
+import { FontReady, usePalette } from '@/styles/usePalette';
+import { useLocalFonts } from '@/styles/useLocalFonts';
+import { darkTokens } from '@/styles/tokens';
 import { startAutoSync } from '@/sync/sync';
 import { useStackAnimation } from '@/ui/useStackAnimation';
 
 const LEGACY_ROUTES = new Set(['legacy', 'desk', 'list', 'legacy-settings']);
 const WEB_SETTINGS_ROUTES = new Set(['index', 'settings', 'login', 'capture']);
 const WEB_SETTINGS_THEME = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: 'var(--bg)' } };
-const NATIVE_THEME = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: tokens.bg } };
 
 // 구 화면은 웹에만 남긴다(Q-50). 앱은 주소로 들어와도 홈으로 보낸다.
 function isLegacyRoute(name: string) {
@@ -21,11 +23,17 @@ function isLegacyRoute(name: string) {
 }
 
 export default function RootLayout() {
+  useRecentLifetime();
+  const fonts = useLocalFonts();
+  const tokens = usePalette();
+  const dark = tokens === darkTokens;
+  const nativeTheme = { ...DefaultTheme, dark, colors: { ...DefaultTheme.colors, background: tokens.bg,
+    card: tokens.paper, text: tokens.ink, primary: tokens.ink, border: tokens.line } };
   const pathname = usePathname();
   const animation = useStackAnimation();
   const routeName = pathname === '/' ? 'index' : pathname.slice(1);
   const isLegacy = isLegacyRoute(routeName);
-  const theme = Platform.OS !== 'web' ? NATIVE_THEME
+  const theme = Platform.OS !== 'web' ? nativeTheme
     : WEB_SETTINGS_ROUTES.has(routeName) || routeName.startsWith('book/') ? WEB_SETTINGS_THEME : DefaultTheme;
   const [legacyWanted, setLegacyWanted] = useState(isLegacy);
   const [ready, setReady] = useState(store.ready);
@@ -52,7 +60,8 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider>
-      <StatusBar style="dark" />
+      <StatusBar style={dark ? 'light' : 'dark'} />
+      <FontReady.Provider value={fonts}>
       <ThemeProvider value={theme}>
         <Stack
           screenOptions={{ headerShown: false, animation }}
@@ -65,6 +74,7 @@ export default function RootLayout() {
           )}
         />
       </ThemeProvider>
+      </FontReady.Provider>
     </SafeAreaProvider>
   );
 }

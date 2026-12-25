@@ -7,7 +7,7 @@ import { syncEngine, useSyncStatus } from '@/data/syncEngine';
 import { saveMotionPreference, useReduceMotion } from '@/features/settings/reduceMotion';
 import { Action, Card, ErrorText, Note, SettingsScreen } from '@/features/settings/SettingsScreen';
 import { authSession } from '@/platform/authSession';
-import { tokens } from '@/styles/tokens';
+import { themed, usePalette } from '@/styles/usePalette';
 
 const pad = (value: number) => String(value).padStart(2, '0');
 
@@ -31,6 +31,8 @@ function useTask(work: () => Promise<void>) {
 }
 
 export default function Settings() {
+  const styles = useStyles();
+  const tokens = usePalette();
   const router = useRouter();
   const sync = useSyncStatus();
   // 오프라인으로 켜면 로그인을 아직 복원하지 못한다. 그동안에도 로그아웃된 것처럼 보이지 않게 한다.
@@ -80,7 +82,7 @@ export default function Settings() {
   </SettingsScreen>;
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((tokens, fonts) => StyleSheet.create({
   switchRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  switchLabel: { flex: 1, fontSize: 14, color: tokens.ink },
-});
+  switchLabel: { fontFamily: fonts ? 'Pretendard' : undefined, flex: 1, fontSize: 14, color: tokens.ink },
+}));

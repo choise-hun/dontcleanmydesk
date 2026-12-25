@@ -29,7 +29,7 @@ const cssFiles = walkCss(CSS_ROOT)
   .sort((a, b) => a.rel.localeCompare(b.rel));
 
 const ALLOWED_RADIUS = new Set([
-  '0', '0px', '3px', '50%', '9999px',
+  '0', '0px', '50%', '9999px',
   'var(--radius-cover)', 'var(--radius-pill)', 'var(--radius-block)', 'var(--radius-block, 3px)', 'var(--radius-card)', 'var(--radius-card, 0)',
 ]);
 
@@ -47,7 +47,7 @@ test('DR-1: 검사 대상 CSS가 실제로 수집된다', () => {
   assert.ok(cssFiles.some((f) => f.rel === TOKENS), TOKENS + '가 대상에 없음');
 });
 
-test('DR-2: 모든 CSS에서 곡률은 필(9999px)·블록(3px)·직각(0)·표지·원(50%)만 쓴다', () => {
+test('DR-2: 모든 CSS에서 곡률은 필(9999px)·직각(0)·표지·원(50%)만 쓴다', () => {
   const bad = [];
   for (const { rel, src } of cssFiles) {
     for (const m of src.matchAll(/border(?:-[a-z]+){0,2}-radius\s*:\s*([^;!}]+)/gi)) {
@@ -58,13 +58,23 @@ test('DR-2: 모든 CSS에서 곡률은 필(9999px)·블록(3px)·직각(0)·표�
   assert.deepEqual(bad, [], '허용되지 않은 곡률');
 });
 
-test('DR-3: 모든 CSS에서 순백(#fff/#ffffff)을 쓰지 않는다', () => {
-  const bad = [];
-  for (const { rel, src } of cssFiles) {
-    const m = src.match(/#(?:ffffff|fff)\b/i);
-    if (m) bad.push(rel + ' → ' + m[0]);
-  }
-  assert.deepEqual(bad, [], '순백 사용');
+function invalidWhite(rel, css) {
+  if (rel === TOKENS) css = css.replace(/--(?:recent-ink|zine1):\s*#FFFFFF;/g, '');
+  if (rel === 'src/features/books/books.module.css')
+    css = css.replace(/\.zine1\s*\{\s*--cover-base:\s*var\(--zine1\);/g, '');
+  if (rel === 'src/features/home/home.module.css')
+    css = css.replace(/\.recentBadge\s*\{[^{}]*?;\s*color:\s*var\(--recent-ink\);/g,
+      match => match.slice(0, match.lastIndexOf('color:')));
+  return /#(?:ffffff|fff)\b|var\(\s*--(?:recent-ink|zine1)\b/i.test(css);
+}
+
+test('DR-3: 백지 표지와 최근 배지 글자 외 순백 금지', () => {
+  for (const {rel, src} of cssFiles) assert.equal(invalidWhite(rel, src), false, rel);
+  assert.equal(invalidWhite(TOKENS, '--zine1: #FFFFFF; --recent-ink: #FFFFFF;'), false);
+  for (const value of ['--paper: #FFFFFF;', '--fill1-ink: #fff;', '--other: var(--zine1);'])
+    assert.ok(invalidWhite(TOKENS, value));
+  for (const value of ['.dock { color: var(--recent-ink); }', '.save { background: var(--zine1); }'])
+    assert.ok(invalidWhite('src/features/home/home.module.css', value));
 });
 
 test('DR-4: tokens.css 밖에서 hex·rgb()·hsl()을 쓰지 않는다', () => {
@@ -84,11 +94,15 @@ test('DR-4: tokens.css 밖에서 hex·rgb()·hsl()을 쓰지 않는다', () => {
   }
 });
 
+function pointText(src) {
+  return [...src.matchAll(/(?:^|[\s;{])color\s*:\s*var\(\s*--(?:point|fill1|recent-badge)\s*\)/g)];
+}
+
 test('DR-5: 포인트 색(--point/--fill1)을 본문 글자색으로 쓰지 않는다', () => {
   const bad = [];
   for (const { rel, src } of cssFiles) {
     if (rel === TOKENS) continue;
-    for (const m of src.matchAll(/(?:^|[\s;{])color\s*:\s*var\(\s*--(?:point|fill1)\s*\)/g)) {
+    for (const m of pointText(src)) {
       bad.push(rel + ' → ' + m[0].trim());
     }
   }
@@ -116,6 +130,25 @@ function walkFiles(dir, exts, out = []) {
   return out;
 }
 
+function displaySize(rel, selector, value) {
+  if (rel !== 'src/features/home/home.module.css') return false;
+  return ({
+    '.mast': ['var(--mast-size)', 'var(--mast-wide)'],
+    '.issue': ['var(--issue-size)', 'var(--issue-wide)'],
+    '.coverTitle': ['var(--title-size)'],
+  })[selector]?.includes(value) === true;
+}
+
+test('DR-2·5·6 역할 제한', () => {
+  assert.equal(pointText('p { color:var(--ink) }').length,0);
+  for (const name of ['fill1','point','recent-badge']) assert.equal(pointText(`p{color:var(--${name})}`).length,1);
+  assert.ok(ALLOWED_RADIUS.has('0') && !ALLOWED_RADIUS.has('5px'));
+  const home = 'src/features/home/home.module.css';
+  assert.ok(displaySize(home,'.mast','var(--mast-size)'));
+  assert.ok(!displaySize(home,'.row','var(--mast-size)'));
+  assert.ok(!displaySize(home,'.mast','60px'));
+});
+
 test('DR-6: 글자 크기는 단계 값만 쓰고 11px 이하는 허용 표의 파일에만 있다', () => {
   const offStep = [];
   const shorthand = [];
@@ -126,7 +159,8 @@ test('DR-6: 글자 크기는 단계 값만 쓰고 11px 이하는 허용 표의 �
     for (const m of src.matchAll(/(?:^|[\s;{])font-size\s*:\s*([^;}]+)/g)) {
       const val = m[1].replace(/!important/i, '').trim().replace(/\s+/g, ' ');
       if (SMALL_TEXT.has(val)) small += 1;
-      else if (!FONT_STEPS.has(val)) offStep.push(rel + ' → font-size: ' + val);
+      else if (!FONT_STEPS.has(val) && !displaySize(rel,
+        src.slice(0,m.index+1).split('{').at(-2)?.split('}').at(-1).trim(),val)) offStep.push(rel + ' → font-size: ' + val);
     }
     for (const m of src.matchAll(/(?:^|[\s;{])font\s*:\s*([^;}]+)/g)) {
       if (/\d(?:px|rem|em|pt|%)/.test(m[1])) shorthand.push(rel + ' → font: ' + m[1].trim());
@@ -199,14 +233,18 @@ test('DR-8: 다크 두 블록(OS 다크·수동 다크)의 토큰 이름과 값�
   assert.ok(innerIdx >= 0, 'OS 다크 블록 안의 :root:not([data-theme="light"])를 찾아야 함');
 
   const light = varMap(blockBody(src, lightIdx));
-  assert.equal(light.get('--bg'), '#ECEEF0');
-  assert.equal(light.get('--paper'), '#F1F4F7');
-  assert.equal(light.get('--fill1'), '#E64D01');
-  assert.equal(light.get('--radius-cover'), '5px 9px 9px 5px');
+  assert.equal(light.get('--bg'), '#E7E8E9');
+  assert.equal(light.get('--paper'), '#F8F9F9');
+  assert.equal(light.get('--fill1'), '#141516');
+  assert.equal(light.get('--radius-cover'), '0px 0px 0px 0px');
   assert.ok(light.has('--panel-frosted'));
+  for (const [name,value] of Object.entries({'mast-size':'60px','mast-wide':'118px','title-size':'19px','issue-size':'76px','issue-wide':'96px','recent-badge':'#2A2C9C','recent-ink':'#FFFFFF',zine1:'#FFFFFF','radius-block':'0px'})) {
+    assert.equal(light.get('--'+name),value);
+    assert.equal(varMap(blockBody(src, manualIdx)).get('--'+name),value);
+  }
   const osDark = varMap(blockBody(mediaBody, innerIdx));
   assert.deepEqual([...light.keys()].sort(), [...osDark.keys()].sort());
-  assert.equal(osDark.get('--bg'), '#141619');
+  assert.equal(osDark.get('--bg'), '#111213');
   const manualDark = varMap(blockBody(src, manualIdx));
 
   assert.deepEqual(
