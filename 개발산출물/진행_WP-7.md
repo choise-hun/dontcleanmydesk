@@ -3,7 +3,7 @@
 - **계획 ID:** [상용 서비스 계획](../계획/상용_서비스_계획.md)의 `WP-7` (선행 `WP-6` 관문 PR #34 머지 확인)
 - **근거:** [WP-7 구현 명세](명세/WP-7_구현명세.md), [요구사항](../docs/requirements.md) FR-CAP-10·11·NFR-08·09·12, [DESIGN.md](../DESIGN.md), [완료/진행_WP-6](완료/진행_WP-6.md)
 - **승인 범위:** 2026-12-19 사용자가 명세·진행 파일·인수인계 현행화만 요청했다. 같은 날 `Q-45`~`Q-51`을 추천안대로 확정하고 모든 Step의 계약·불변식·새 의존성을 승인했다. 구현은 `WP-7-1` 세션부터 시작하고, 커밋·push·PR은 주니어 4단계 몫이다.
-- **현재 상태:** WP-7-4 PR #40 머지 완료. Android 후속 [PR #41](https://github.com/choise-hun/dontcleanmydesk/pull/41)의 플랫폼 분리와 전체 회귀 결과는 §4.12에 있다. PR #41 머지 확인(978d3e7). [WP-7 관문](결과/WP-7_관문.md) 조건부 통과(§4.13), [PR #42](https://github.com/choise-hun/dontcleanmydesk/pull/42) 머지 확인(f75d2b6). 관문이 기한을 정한 DEF-035·036을 수정했다(§4.15). 사용자 머지 대기.
+- **현재 상태:** WP-7-4 PR #40 머지 완료. Android 후속 [PR #41](https://github.com/choise-hun/dontcleanmydesk/pull/41)의 플랫폼 분리와 전체 회귀 결과는 §4.12에 있다. PR #41 머지 확인(978d3e7). [WP-7 관문](결과/WP-7_관문.md) 조건부 통과(§4.13), [PR #42](https://github.com/choise-hun/dontcleanmydesk/pull/42) 머지 확인(f75d2b6). 관문이 기한을 정한 DEF-035·036을 수정했다(§4.15). [PR #43](https://github.com/choise-hun/dontcleanmydesk/pull/43) 사용자 머지 대기.
 - **담당·충돌 파일:** `진행_레거시제거.md` 및 `server/bin/`의 기존 로컬 변경은 별도 작업으로 보존한다.
 
 ## 1. 전제 확인
@@ -216,6 +216,7 @@
 - **타깃 테스트:** `npm run typecheck`·`npm run lint` 종료 0, `npm test` Vitest 230건·Node 15건 통과. 웹 E2E `notebook-view`·`collage-book`·`wp5r-2` 48건 통과(`LAYOUT_STRICT=1`). 새 E2E `FR-COL-07`은 수정 전 302ms로 실패, 수정 후 통과. 도커 웹(8081)에도 반영해 통과했다.
 - **한계:** 최대 글자에서 저장 직후 `되돌리기`가 보이는 5초 동안은 입력창이 한 줄로 줄어 안내 문구 둘째 줄이 가려진다. 그 상태에서 첨부 링크·주소 칸·오류까지 모두 있으면 오류는 묶음 안에서 밀어야 보일 수 있다. iOS 끌기 직후 강제 종료 시험은 도구 지연이 300ms보다 길어 전후를 구별하지 못했다(유실 0건).
 - **미실행:** 전체 회귀(나머지 E2E spec, 서버 테스트), 실기기, 화면 낭독기, 가로 화면, 실제 동기화 중 끌기.
+- **게시:** [PR #43](https://github.com/choise-hun/dontcleanmydesk/pull/43). 커밋 `cebb7a9`에서 CI 통과, `pr-wait.sh` 종료 0, Codex 코드 리뷰 지적 0건(보안 리뷰 결과 없음).
 - **중앙 config:** 하네스 `DEF-035`·`036` 기록의 상태는 고치지 않았다(미커밋 변경 보존).
 
 ## 5. 겪은 문제
@@ -242,7 +243,7 @@
 1단계 — 시니어: WP-7B-1(로그인·동기화·설정) 을 시작해.
 이번 목표: 명세 §8의 계약을 현재 코드·서버와 대조해 확정하고, 구현 전에 바꿀 파일·이유·검증 방법을 알린다.
 먼저 읽어: 개발산출물/인수인계_메모.md, 개발산출물/진행_WP-7.md §4.15, 개발산출물/명세/WP-7_구현명세.md §3·§8, 개발산출물/명세/화면계약_앱_홈.md.
-선행 조건: DEF-035·036 PR(head step/WP-7-def-035-036)이 머지된 뒤 main을 fast-forward 동기화하고 step/WP-7B-1-sync 브랜치를 만든다. 중앙 config의 하네스 미커밋 변경은 보존한다.
+선행 조건: PR #43(DEF-035·036)이 머지된 뒤 main을 fast-forward 동기화하고 step/WP-7B-1-sync 브랜치를 만든다. 중앙 config의 하네스 미커밋 변경은 보존한다.
 시작하기 전에 확인: Expo SDK 58의 expo-secure-store·expo-network·expo-sharing 공식 문서와 app/node_modules/expo/bundledNativeModules.json 권장판, iOS 재설치 뒤 SecureStore 값이 남는지.
 범위: 명세 §8. 서버 API는 바꾸지 않는다. WP-7B-2(공유·위젯)는 시작하지 않는다. 700줄을 넘을 것 같으면 먼저 묻는다.
 Git 처리: 구현·타깃 테스트까지. 커밋·push·PR은 주니어 4단계 몫이다(이 세션에서 직접 지시하면 그 범위만 예외).
