@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { coverTints, tokens } from './tokens';
 
@@ -57,6 +57,20 @@ it('본문·보조 글자·양쪽 표지·최근 배지의 글자 대비는 두 
     ]) {
       const [a, b] = [luminance(fg), luminance(bg)];
       expect((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), fg + ' / ' + bg).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+});
+
+vi.mock('react-native', () => ({ Platform: { OS: 'android' } }));
+
+it('표지 16종은 두 모드에서 같은 9색을 쓰며 4번 무늬와 단색을 구분한다', async () => {
+  const { darkTokens } = await import('./tokens');
+  const { coverTint } = await import('./usePalette');
+  const art = ['#D8D6C9','#CDCDCB','#303236','#EF8E01','#E65416','#FA2D1A','#0032AC','#015551'];
+  for (const palette of [tokens, darkTokens]) {
+    for (const [i,color] of art.entries()) {
+      expect(coverTint(palette, `cover-${i+1}`)).toBe(color);
+      expect(coverTint(palette, `solid-${i+1}`)).toBe(i === 3 ? '#1E223D' : color);
     }
   }
 });

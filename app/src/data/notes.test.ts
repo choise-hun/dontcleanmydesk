@@ -869,6 +869,22 @@ describe('WP-2B-3 book cover', () => {
     }
   });
 
+  it('R2 신규 zine 생성과 명시 수정은 차단하고 기존 16종만 왕복한다', async () => {
+    for (const base of ['cover','solid']) for (let i=1; i<=8; i++) {
+      const { repo, read } = fixture();
+      const coverPreset = `${base}-${i}`;
+      const created = await repo.createBook({ name: '겨울', coverPreset });
+      const before = read().books;
+      for (const id of ['zine-1','zine-2','zine-3','zine-4']) {
+        const input = { name: '변경', coverPreset: id };
+        await expect(repo.createBook(input)).rejects.toMatchObject({ message: 'cover_invalid' });
+        await expect(repo.updateBook(created.id, input)).rejects.toMatchObject({ message: 'cover_invalid' });
+      }
+      expect(read().books).toEqual(before);
+      expect(read().books.find(b => b.id === created.id)?.coverPreset).toBe(coverPreset);
+    }
+  });
+
   it('U-39 기존 v2 행(cover-*, coverLocalUri=null)은 이관 없이 기본 표지로 읽힌다', async () => {
     const { repo, a } = fixture();
     await repo.init();

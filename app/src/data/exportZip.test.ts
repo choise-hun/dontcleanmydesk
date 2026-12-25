@@ -117,3 +117,21 @@ test('WP-7B-1 읽는 동안 크기가 달라진 파일은 백업을 실패시킨
   await expect(writeBackupZip(memoryTarget().target, { ...EMPTY, files }, async function* () { yield new Uint8Array([1]); }))
     .rejects.toThrow('backup_file_changed');
 });
+
+test('R2 웹·앱 ZIP은 표지 ID·시기·속지와 표지 파일을 함께 보존한다', async () => {
+  const covers = ['zine-1','zine-2','zine-3','zine-4','future',null];
+  const books = covers.map((coverPreset,i) => ({
+    id: String(i), name: '겨울', period: '12월', coverPreset, coverLocalUri: `idb-file:cover:${i}:test`,
+    coverRemoteKey: null, themeId: i%2 ? 'future' : null, isDefault: false, lastView: 'collage' as const,
+    createdAt: 1, updatedAt: 1, deletedAt: null,
+  }));
+  const files = books.map((b,i) => storedFile(b.coverLocalUri.slice(9), new Uint8Array([137,80,78,71,i])));
+  const data = { ...EMPTY, books, files };
+  const web = await buildBackupZip(data);
+  const {target,bytes} = memoryTarget();
+  await writeBackupZip(target,data,inPieces);
+  expect(bytes()).toEqual(new Uint8Array(await web.arrayBuffer()));
+  const zip = await readZip(web);
+  expect(JSON.parse(new TextDecoder().decode(zip.get('data.json'))).books).toEqual(books);
+  for (const [i,file] of files.entries()) expect(zip.get('files/'+file.key)).toEqual(new Uint8Array([137,80,78,71,i]));
+});

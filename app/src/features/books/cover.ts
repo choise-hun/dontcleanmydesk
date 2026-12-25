@@ -1,12 +1,13 @@
 // 노트 표지·속지의 선택지와 문구. 웹과 앱이 함께 쓴다.
-import { COVER_PRESET_IDS, NotesError, type PaperStyle, SOLID_COVER_IDS } from '@/data/notes';
+import { issueNumbers } from '../home/zine';
+import { type Book, COVER_PRESET_IDS, NotesError, type PaperStyle, SOLID_COVER_IDS } from '@/data/notes';
 
 export type CoverKind = 'solid' | 'preset' | 'image';
 export const KINDS: readonly { kind: CoverKind; label: string }[] = [
   { kind: 'solid', label: '단색' }, { kind: 'preset', label: '기본' }, { kind: 'image', label: '이미지' },
 ];
 export const IDS = { solid: SOLID_COVER_IDS, preset: COVER_PRESET_IDS } as const;
-export const papers: readonly (readonly [PaperStyle, string])[] = [['plain','무지'],['grid','모눈'],['ruled','줄노트']];
+export const papers: readonly (readonly [PaperStyle, string])[] = [['plain','무지'],['grid','모눈'],['ruled','줄']];
 
 /** 표지 색 번호(0~7). 모르는 값은 첫 색이다. */
 export function coverIndex(id: string | null) {
@@ -17,6 +18,7 @@ export function zineIndex(id: string | null) {
   return ['zine-1','zine-2','zine-3','zine-4'].indexOf(id ?? '');
 }
 export function coverColor(id: string | null) {
+  if (id === 'solid-4') return 'var(--cover-navy)';
   if (zineIndex(id) >= 0) return `var(--zine${zineIndex(id)+1})`;
   return `var(--art-${coverIndex(id) + 1})`;
 }
@@ -33,4 +35,17 @@ export function writeMessage(error: unknown, deleting: boolean) {
   }
   return deleting ? '노트를 삭제하지 못했어요. 다시 시도해 주세요.'
     : '노트를 저장하지 못했어요. 이름과 표지를 유지했어요.';
+}
+
+
+export function printProof(books: readonly Book[], book: Book | null, date: Date,
+  preset: string | null, image: boolean, paper: PaperStyle) {
+  const numbers = issueNumbers(books);
+  const issue = book ? numbers.get(book.id) ?? '—' : String(numbers.size + 1).padStart(2, '0');
+  const zine = ['백지', '콘크리트', '슬레이트', '먹'][zineIndex(preset)];
+  const kind = KINDS.find(k => k.kind !== 'image' && IDS[k.kind].some(id => id === preset));
+  const cover = image ? '이미지' : zine ?? (kind ? `${kind.label} ${coverIndex(preset)+1}` : '대체 표시');
+  const page = papers.find(([id]) => id === paper)?.[1];
+  const published = [date.getFullYear(), date.getMonth()+1, date.getDate()].map(n => String(n).padStart(2,'0')).join('.');
+  return { issue, published: `발행 ${published}`, description: `표지 ${cover} · 속지 ${page}` };
 }

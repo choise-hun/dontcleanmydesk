@@ -111,7 +111,7 @@ test('E-5R-03 속지 저장·수정과 Esc 버림 보호', async ({ page }) => {
   const paper = name => page.getByRole('radio',{name, exact:true});
   await expect(paper('모눈')).toHaveAttribute('aria-checked','true');
   await nameField(page).fill('여행');
-  await paper('줄노트').click();
+  await paper('줄').click();
   await page.locator('#coverKind-image').click();
   await page.locator('#coverFile').dispatchEvent('cancel',{bubbles:true});
   await expect(page.locator('#nbDiscardWarn')).toHaveCount(0);
@@ -121,7 +121,7 @@ test('E-5R-03 속지 저장·수정과 Esc 버림 보호', async ({ page }) => {
   await expect(cover(page,'여행')).toBeVisible();
   await page.reload();
   await edit(page,'여행').click();
-  await expect(paper('줄노트')).toHaveAttribute('aria-checked','true');
+  await expect(paper('줄')).toHaveAttribute('aria-checked','true');
   await paper('무지').click();
   await page.locator('#bookSave').click();
   await expect(sheet(page)).toBeHidden();
@@ -187,13 +187,13 @@ for (const width of [320,...WIDTHS]) for (const colorScheme of ['light','dark'])
     await create(page,'산책');
     await edit(page,'산책').click();
     const box = await sheet(page).boundingBox();
-    expect(box.width).toBe(Math.min(width-32,420));
+    expect(box.width).toBe(Math.min(width-32,1000));
     expect(Math.abs(box.x*2+box.width-width)).toBeLessThan(1);
     for (const selected of [1,5,8]) {
       await radio(page,selected).click();
       await expect(radio(page,selected)).toHaveAttribute('aria-checked','true');
       await expect(page.locator('#bookSave')).toBeInViewport({ratio:1});
-      await expect(page.locator('[data-align-group="dlgFoot:center-y"]')).toHaveCount(2);
+      await expect(page.locator('[data-align-group="dlgFoot:center-y"]')).toHaveCount(3);
       const {fails,warns}=await checkLayout(page,{width});
       expect(process.env.LAYOUT_STRICT==='1'?[...fails,...warns]:fails).toEqual([]);
     }
@@ -326,7 +326,13 @@ test('R1 표지 읽기와 이름만 수정, 최근 한 권과 새로고침', asy
     const b = cover(page,name);
     if (i<4) await expect(b).toHaveCSS('background-color',
       ['rgb(255, 255, 255)','rgb(217, 219, 221)','rgb(69, 74, 82)','rgb(23, 24, 26)'][i]);
+    const color = await b.evaluate(el => getComputedStyle(el).backgroundColor);
+    await expect(page.getByRole('radio',{name,exact:true}).locator('..').locator('i')).toHaveCSS('background-color',color);
     await edit(page,name).click();
+    await expect(page.locator('#coverPreview')).toHaveCSS('background-color',color);
+    await expect(page.locator('#coverStack [data-cover]')).toHaveCount(8);
+    await expect(page.locator('#coverStack [data-cover^="zine-"]')).toHaveCount(0);
+    if (i<4) await expect(page.locator('#bookEdition')).toContainText(['백지','콘크리트','슬레이트','먹'][i]);
     await nameField(page).fill(name+'호');
     await page.locator('#bookSave').click();
     await expect(sheet(page)).toBeHidden();
@@ -428,4 +434,169 @@ test('R1 모드 전환과 취소는 원본을 건드리지 않고 이름만 바�
   expect((await storedBooks(page))[0]).toMatchObject({
     id: before.id, coverLocalUri: before.coverLocalUri, coverPreset: 'zine-3', themeId: null,
   });
+});
+
+test('R2 발행 정보와 반응형 미리보기, 인쇄와 취소', async ({page}) => {
+  await start(page);
+  await newBook(page).click();
+  await expect(page.locator('#bookSheetTitle')).toHaveText('새 노트');
+  await expect(page.locator('#bookSave')).toHaveText('새 호 인쇄하기');
+  await nameField(page).fill('겨울 산책');
+  await radio(page, 6).click();
+  await page.getByRole('radio',{name:'줄',exact:true}).click();
+  for (const width of [320,...WIDTHS]) {
+    await page.setViewportSize({width,height:844});
+    const proof = page.locator('#coverPreview');
+    await expect(proof).toContainText('겨울 산책');
+    await expect(proof).toContainText('No.01');
+    await expect(page.locator('#bookEdition')).toContainText('표지 기본 6 · 속지 줄');
+    const a = await proof.boundingBox(), b = await page.locator('#bookFields').boundingBox();
+    expect(a.width/a.height).toBeCloseTo(.75);
+    if (width >= 960) {
+      expect(a.width).toBe(320);
+      expect(b.x-a.x-a.width).toBe(56);
+    } else expect(b.y).toBeGreaterThan(a.y+a.height);
+  }
+  await page.locator('#bookSave').click();
+  await edit(page,'겨울 산책').click();
+  await expect(page.locator('#bookSheetTitle')).toHaveText('노트 편집');
+  await expect(page.locator('#bookSave')).toHaveText('다시 인쇄하기');
+  await page.locator('#bookCancel').click();
+  await expect(sheet(page)).toBeHidden();
+});
+
+test('R2 이미지 준비 중 종류 전환·취소 후 늦은 요청을 버린다', async ({page}) => {
+  await start(page);
+  await page.evaluate(() => {
+    const decode = window.createImageBitmap.bind(window);
+    window.createImageBitmap = file => file.name === 'late.png'
+      ? new Promise(resolve => {
+        window.finishLate = async () => {
+          const bitmap = await decode(file);
+          return new Promise(done => {
+            const close = bitmap.close.bind(bitmap);
+            bitmap.close = () => { close(); done(); };
+            resolve(bitmap);
+          });
+        };
+      })
+      : decode(file);
+  });
+  const buffer = await pngBuffer(page);
+  const pick = name => page.locator('#coverFile').setInputFiles({name,mimeType:'image/png',buffer});
+  const image = page.locator('#coverPreview img');
+  const late = async () => {
+    await page.locator('#coverKind-image').click();
+    await pick('late.png');
+    await expect(page.locator('#bookSave')).toBeDisabled();
+  };
+  await newBook(page).click();
+  await late();
+  await page.locator('#coverKind-solid').click();
+  await page.locator('#coverKind-image').click();
+  await expect(page.locator('#bookSave')).toBeEnabled();
+  await pick('current.png');
+  await expect(image).toHaveCount(1);
+  const current = await image.getAttribute('src');
+  await page.evaluate(() => window.finishLate());
+  await expect(image).toHaveAttribute('src',current);
+  await late();
+  await page.locator('#bookCancel').click();
+  await page.locator('#nbDiscardWarn button').click();
+  await newBook(page).click();
+  await page.locator('#coverKind-image').click();
+  await page.evaluate(() => window.finishLate());
+  await expect(image).toHaveCount(0);
+  await expect(page.locator('#coverPick')).toHaveText('이미지 고르기');
+  await expect(covers(page)).toHaveCount(0);
+});
+
+test('R2 원격 표지 보존과 명시 제거', async ({page}) => {
+  await start(page);
+  await create(page,'원격');
+  const initial = { coverPreset: 'zine-2', coverRemoteKey: 'remote-key', coverLocalUri: null, period: '봄'.repeat(80) };
+  await storedBooks(page,{ 원격: initial });
+  await page.reload();
+  await edit(page,'원격').click();
+  await expect(page.locator('#coverKind-image')).toHaveAttribute('aria-checked','true');
+  await nameField(page).fill('보존');
+  await page.locator('#bookSave').click();
+  await expect(sheet(page)).toBeHidden();
+  expect((await storedBooks(page))[0]).toMatchObject(initial);
+  await edit(page,'보존').click();
+  await page.locator('#coverKind-preset').click();
+  await page.locator('#bookSave').click();
+  await expect(sheet(page)).toBeHidden();
+  expect((await storedBooks(page))[0]).toMatchObject({...initial,coverRemoteKey:null});
+});
+
+test('R2 20 MiB 초과 이미지는 디코딩 전에 거부하고 직전 선택을 유지한다', async ({ page }) => {
+  await start(page);
+  await newBook(page).click();
+  await nameField(page).fill('용량');
+  await page.locator('#coverKind-image').click();
+  await page.locator('#coverFile').setInputFiles({name:'ok.png',mimeType:'image/png',buffer:await pngBuffer(page)});
+  const image = page.locator('#coverPreview img');
+  await expect(image).toHaveCount(1);
+  const url = await image.getAttribute('src');
+  await page.locator('#coverFile').evaluate(input => {
+    window.decodeCount = 0;
+    window.createImageBitmap = () => { window.decodeCount++; throw new Error('unexpected decode'); };
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array(20*1024*1024+1)],'large.png',{type:'image/png'}));
+    input.files = transfer.files;
+    input.dispatchEvent(new Event('change',{bubbles:true}));
+  });
+  await expect(page.locator('#bookSheetError')).toContainText('이미지를 불러오지 못했어요');
+  expect(await page.evaluate(() => window.decodeCount)).toBe(0);
+  await expect(image).toHaveAttribute('src',url);
+  await expect(nameField(page)).toHaveValue('용량');
+  await expect(page.locator('#bookSave')).toBeEnabled();
+});
+
+test('R2 펼침의 더 보기에서 편집하고 같은 노트로 돌아온다', async ({page}) => {
+  await start(page);
+  await create(page,'산책',4);
+  await cover(page,'산책').click();
+  await page.locator('#nbMoreBtn').click();
+  await page.getByRole('menuitem',{name:'노트 정보·속지 변경'}).click();
+  await expect(page.locator('#bookDelete')).toHaveCount(0);
+  await expect(page.locator('#coverPreview')).toHaveClass(/preset4/);
+  const url = page.url();
+  await nameField(page).fill('저녁 산책');
+  await page.locator('#bookSave').click();
+  await expect(sheet(page)).toBeHidden();
+  await expect(page.locator('h1[data-align-group="nbHead:center-y"]')).toHaveText('저녁 산책');
+  expect(page.url()).toBe(url);
+  await page.getByRole('button',{name:'노트 목록으로'}).click();
+  await expect(cover(page,'저녁 산책')).toHaveClass(/preset4/);
+});
+
+test('R2 표지 팔레트 9색이 양 모드의 선택·미리보기·책장·칩에 일치한다', async ({page}) => {
+  await start(page);
+  const common = ['#D8D6C9','#CDCDCB','#303236','#EF8E01','#E65416','#FA2D1A','#0032AC','#015551'];
+  for (const kind of ['preset','solid']) {
+    await newBook(page).click();
+    await page.locator('#coverKind-'+kind).click();
+    const colors = common.map((hex,i) => kind === 'solid' && i === 3 ? '#1E223D' : hex);
+    const rgb = colors.map(hex => 'rgb('+hex.slice(1).match(/../g).map(n=>parseInt(n,16)).join(', ')+')');
+    const swatches = page.locator('#coverStack button');
+    for (const colorScheme of ['light','dark']) {
+      await page.emulateMedia({colorScheme});
+      expect(await swatches.evaluateAll(els => els.map(el => getComputedStyle(el,'::after').backgroundColor))).toEqual(rgb);
+      for (const i of [0,1,2,4,5,6,7,3]) {
+        await swatches.nth(i).click();
+        await expect(page.locator('#coverPreview')).toHaveCSS('background-color',rgb[i]);
+      }
+    }
+    await nameField(page).fill(kind);
+    await page.locator('#bookSave').click();
+    await expect(sheet(page)).toBeHidden();
+    await page.reload();
+    for (const colorScheme of ['dark','light']) {
+      await page.emulateMedia({colorScheme});
+      await expect(cover(page,kind)).toHaveCSS('background-color',rgb[3]);
+      await expect(page.getByRole('radio',{name:kind,exact:true}).locator('..').locator('i')).toHaveCSS('background-color',rgb[3]);
+    }
+  }
 });

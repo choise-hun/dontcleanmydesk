@@ -5,10 +5,13 @@ import {
 } from '@/data/notes';
 import IconButton from '@/ui/IconButton.web';
 import { cropCover, useFileUrl } from '@/platform/media.web';
-import { type CoverKind, coverColor, zineIndex, IDS, KINDS, papers, writeMessage } from './cover';
+import { type CoverKind, coverColor, zineIndex, IDS, KINDS, papers, printProof, writeMessage } from './cover';
 // @ts-expect-error Expo web CSS Module import
 import rawStyles from './books.module.css';
 
+// @ts-expect-error Expo web CSS Module import
+import homeStyles from '../home/home.module.css';
+const home = homeStyles as Record<string, string>;
 const styles = rawStyles as Record<string, string>;
 
 export { coverColor };
@@ -74,9 +77,10 @@ export default function BookSheet({ open, book, books, onClose, showDelete = tru
   const backdropDown = useRef(false);
   const [name, setName] = useState(book?.name ?? '');
   const [period, setPeriod] = useState(book?.period ?? '');
-  const fallbackId = book?.coverPreset ?? pickCoverPreset(books);
+  const savedImage = Boolean(book?.coverLocalUri || book?.coverRemoteKey);
+  const [fallbackId] = useState(() => book?.coverPreset ?? pickCoverPreset(books));
   const [base, setBase] = useState<'solid' | 'preset'>(fallbackId.startsWith('solid-') ? 'solid' : 'preset');
-  const [kind, setKind] = useState<CoverKind>(book?.coverLocalUri ? 'image' : base);
+  const [kind, setKind] = useState<CoverKind>(savedImage ? 'image' : base);
   const [selected, selectIndex] = useState(() => Math.max(0, [...IDS[base]].findIndex((id) => id === fallbackId)));
   const [pickedCover, setPickedCover] = useState<{ blob: Blob; url: string } | null>(null);
   const pickedRef = useRef<string | null>(null);
@@ -86,7 +90,7 @@ export default function BookSheet({ open, book, books, onClose, showDelete = tru
   const picked = pickedCover?.blob ?? null;
   const pickedUrl = pickedCover?.url ?? null;
   const savedUrl = useFileUrl(kind === 'image' && !picked ? book?.coverLocalUri ?? null : null);
-  const hasImage = Boolean(picked || book?.coverLocalUri);
+  const hasImage = Boolean(picked || savedImage);
   const ids = IDS[base];
   const [pending, setPending] = useState(false);
   const originalPaper = book?.themeId === 'plain' || book?.themeId === 'ruled' ? book.themeId : 'grid';
@@ -98,10 +102,13 @@ export default function BookSheet({ open, book, books, onClose, showDelete = tru
   function setPaper(value: PaperStyle) { markPaper(true); selectPaper(value); }
   const changeCover = !book || (coverChosen && ids[selected] !== book.coverPreset);
   const changePaper = !book || (paperChosen && paper !== book.themeId);
+  const [date] = useState(() => new Date(book?.createdAt ?? Date.now()));
+  const preset = changeCover ? ids[selected] : book?.coverPreset ?? null;
+  const proof = printProof(books, book, date, preset, kind === 'image', paper);
   function attemptClose() {
     if (pendingRef.current) return;
     if (name !== (book?.name ?? '') || period !== (book?.period ?? '') || (book ? changePaper : paper !== 'grid')
-        || (book ? changeCover : ids[selected] !== fallbackId) || (kind === 'image') !== Boolean(book?.coverLocalUri)
+        || (book ? changeCover : ids[selected] !== fallbackId) || (kind === 'image') !== savedImage
         || (kind === 'image' && (picked || cropping))) setWarn(true);
     else close();
   }
@@ -119,6 +126,7 @@ export default function BookSheet({ open, book, books, onClose, showDelete = tru
   }, [open]);
 
   function close(result: { deletedId?: string; undo?: BookUndo } = {}) {
+    cropToken.current++;
     dialog.current?.close();
     onClose(result);
   }
@@ -138,7 +146,7 @@ export default function BookSheet({ open, book, books, onClose, showDelete = tru
           name, period, ...(changePaper && { themeId: paper }),
           ...(changeCover && { coverPreset: ids[selected] }),
           // 이미지 종류가 아니면 있던 표지 이미지는 제거(null), 새로 고른 이미지는 교체, 그대로면 유지(생략).
-          coverImage: kind === 'image' ? picked ?? undefined : book?.coverLocalUri ? null : undefined,
+          coverImage: kind === 'image' ? picked ?? undefined : savedImage ? null : undefined,
         };
         if (book) await notes.updateBook(book.id, values);
         else await notes.createBook(values);
@@ -171,20 +179,25 @@ export default function BookSheet({ open, book, books, onClose, showDelete = tru
 
   function chooseKind(next: CoverKind) {
     setError('');
+    if (next !== kind) {
+      cropToken.current++;
+      setCropping(false);
+    }
     setKind(next);
     if (next !== 'image') { if (base !== next) markCover(true); setBase(next); }
   }
 
   async function pickImage(file: File | undefined) {
-    if (!file) return;
+    if (!file || pendingRef.current || kind !== 'image') return;
     const token = ++cropToken.current;
     setError('');
     setCropping(true);
     try {
       const blob = await cropCover(file);
       if (token === cropToken.current) {
+        const url = URL.createObjectURL(blob);
         if (pickedRef.current) URL.revokeObjectURL(pickedRef.current);
-        pickedRef.current = URL.createObjectURL(blob);
+        pickedRef.current = url;
         setPickedCover({ blob, url: pickedRef.current });
       }
     } catch {
@@ -212,8 +225,8 @@ export default function BookSheet({ open, book, books, onClose, showDelete = tru
         backdropDown.current = false;
       }}>
       <div className={styles.sheetHead}>
-        <h2 id="bookSheetTitle" data-align-group="dlgHead:center-y">{book ? '노트 정보 변경' : '새 노트 만들기'}</h2>
-        <IconButton label="닫기" icon="close" group="dlgHead:center-y" disabled={pending} onClick={attemptClose} />
+        <IconButton label="뒤로" icon="back" size="back" group="dlgHead:center-y" disabled={pending} onClick={attemptClose} />
+        <h2 id="bookSheetTitle" data-align-group="dlgHead:center-y">{book ? '노트 편집' : '새 노트'}</h2>
       </div>
       {warn && <div id="nbDiscardWarn" role="alert" className={styles.warning}>
         입력한 내용을 버릴까요?
@@ -221,98 +234,103 @@ export default function BookSheet({ open, book, books, onClose, showDelete = tru
       </div>}
       <form id="bookForm" className={styles.form} noValidate onSubmit={submit}>
           <div className={styles.dialogBody}>
-            <label htmlFor="bookName">노트 이름</label>
-            <input id="bookName" ref={nameField} required maxLength={LIMITS.bookName} value={name} readOnly={pending}
-              data-align-group={periodOpen || kind === 'image' ? 'sheet:left,right' : undefined}
-              placeholder="예: 산책의 기록" aria-invalid={nameError} aria-describedby={nameError ? 'bookNameError' : undefined}
-              onChange={(event) => { setName(event.target.value); setNameError(false); }} />
-            {nameError && <p id="bookNameError" className={styles.error}>노트 이름을 입력해 주세요.</p>}
-            <p id="coverLabel">표지</p>
-            <div id="coverKind" role="radiogroup" aria-labelledby="coverLabel" className={styles.kinds}>
-              {KINDS.map(({ kind: id, label }) => (
-                <button key={id} id={`coverKind-${id}`} type="button" role="radio" aria-checked={kind === id}
-                  tabIndex={kind === id ? 0 : -1} disabled={pending} className={styles.kind}
-                  onClick={() => chooseKind(id)} onKeyDown={(event) => {
-                    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-                    event.preventDefault();
-                    const at = KINDS.findIndex((entry) => entry.kind === id);
-                    const next = KINDS[(at + (event.key === 'ArrowLeft' ? KINDS.length - 1 : 1)) % KINDS.length].kind;
-                    chooseKind(next);
-                    document.getElementById(`coverKind-${next}`)?.focus();
-                  }}>{label}</button>
-              ))}
-            </div>
             <div className={styles.previewStage}>
-              {kind === 'image' && !hasImage ? (
-                <div id="coverPreview" className={styles.previewEmpty} role="img" aria-label="표지 이미지 없음" />
+              <div id="coverPreview" className={`${styles.preview} ${home.coverButton} ${coverClass(preset)}`}
+                data-label={kind === 'image' || zineIndex(preset) < 0} role="img"
+                aria-label={`표지 미리보기 ${name.trim() || '이름 없는 노트'} No.${proof.issue}`}>
+                <Art id={preset} />
+                {kind === 'image' && (pickedUrl ?? savedUrl) && (
+                  <img className={styles.coverImage} key={pickedUrl ?? savedUrl} onError={e => { e.currentTarget.hidden = true; }} src={(pickedUrl ?? savedUrl) as string} alt="" draggable={false} />
+                )}
+                <div className={styles.titleArea}><strong className={home.coverTitle} data-layout-ignore="G3: 표지 제목 두 줄 말줄임">{name.trim() || '이름 없는 노트'}</strong></div>
+                <span className={home.details}>
+                  <span className={home.issue} data-long={proof.issue.length > 2}><span>No.</span>{proof.issue}</span>
+                  {kind === 'image' && !hasImage ? '표지 이미지 없음' : null}
+                </span>
+              </div>
+              <p id="bookEdition">{proof.published}<br />{proof.description}<br />DON&apos;T CLEAN MY DESK 편집부</p>
+            </div>
+            <div id="bookFields" className={styles.fields}>
+              <label htmlFor="bookName">노트 이름</label>
+              <input id="bookName" ref={nameField} required maxLength={LIMITS.bookName} value={name} readOnly={pending}
+                data-align-group={periodOpen || kind === 'image' ? 'sheet:left,right' : undefined}
+                placeholder="예: 겨울 산책" aria-invalid={nameError} aria-describedby={nameError ? 'bookNameError' : undefined}
+                onChange={(event) => { setName(event.target.value); setNameError(false); }} />
+              {nameError && <p id="bookNameError" className={styles.error}>노트 이름을 입력해 주세요.</p>}
+              <p id="coverLabel">표지</p>
+              <div id="coverKind" role="radiogroup" aria-labelledby="coverLabel" className={styles.kinds}>
+                {KINDS.map(({ kind: id, label }) => (
+                  <button key={id} id={`coverKind-${id}`} type="button" role="radio" aria-checked={kind === id}
+                    tabIndex={kind === id ? 0 : -1} disabled={pending} className={styles.kind}
+                    onClick={() => chooseKind(id)} onKeyDown={(event) => {
+                      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                      event.preventDefault();
+                      const at = KINDS.findIndex((entry) => entry.kind === id);
+                      const next = KINDS[(at + (event.key === 'ArrowLeft' ? KINDS.length - 1 : 1)) % KINDS.length].kind;
+                      chooseKind(next);
+                      document.getElementById(`coverKind-${next}`)?.focus();
+                    }}>{label}</button>
+                ))}
+              </div>
+              {kind === 'image' ? (
+                <>
+                  <input id="coverFile" type="file" accept="image/*" hidden disabled={pending}
+                    onChange={(event) => { void pickImage(event.target.files?.[0]); event.target.value = ''; }} />
+                  <button id="coverPick" type="button"
+                    disabled={pending || cropping} data-align-group="sheet:left,right"
+                    onClick={() => document.getElementById('coverFile')?.click()}>
+                    {cropping ? '이미지 준비 중…' : hasImage ? '다른 이미지' : '이미지 고르기'}
+                  </button>
+                </>
               ) : (
-                <div key={kind === 'image' ? 'image' : selected} id="coverPreview"
-                  className={`${styles.preview} ${coverClass(changeCover ? ids[selected] : book?.coverPreset ?? null)}`} role="img" aria-label="선택한 표지 미리보기">
-                  {kind === 'image' && (pickedUrl ?? savedUrl) && (
-                    <img className={styles.coverImage} key={pickedUrl ?? savedUrl} onError={e => { e.currentTarget.hidden = true; }} src={(pickedUrl ?? savedUrl) as string} alt="" draggable={false} />
-                  )}
-                  {kind !== 'image' && <Art id={changeCover ? ids[selected] : book?.coverPreset ?? null} />}
-                  <CoverTitle name={name.trim() || '새 노트'} />
+                <div id="coverStack" ref={stack} role="radiogroup" aria-label="표지 색" className={styles.swatches}>
+                    {ids.map((id, index) => (
+                      <button key={id} type="button" role="radio" aria-checked={index === selected && (changeCover || book?.coverPreset === id)}
+                        aria-label={`${base === 'solid' ? '단색' : '기본'} 표지 ${index + 1}`}
+                        data-cover={id} tabIndex={index === selected ? 0 : -1} disabled={pending}
+                        className={`${styles.swatch} ${coverClass(id)}`} title={`표지 ${index + 1}`}
+                        onClick={() => setSelected(index)} onKeyDown={(event) => {
+                          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                          event.preventDefault();
+                          const next = Math.max(0, Math.min(ids.length - 1, index + (event.key === 'ArrowLeft' ? -1 : 1)));
+                          setSelected(next);
+                          (stack.current?.children[next] as HTMLButtonElement | undefined)?.focus({ preventScroll: true });
+                        }} />
+                    ))}
                 </div>
               )}
-            </div>
-            {kind === 'image' ? (
-              <>
-                <input id="coverFile" type="file" accept="image/*" hidden disabled={pending}
-                  onChange={(event) => { void pickImage(event.target.files?.[0]); event.target.value = ''; }} />
-                <button id="coverPick" type="button"
-                  disabled={pending || cropping} data-align-group="sheet:left,right"
-                  onClick={() => document.getElementById('coverFile')?.click()}>
-                  {cropping ? '이미지 준비 중…' : hasImage ? '다른 이미지' : '이미지 고르기'}
-                </button>
-              </>
-            ) : (
-              <div id="coverStack" ref={stack} role="radiogroup" aria-label="표지 색" className={styles.swatches}>
-                  {ids.map((id, index) => (
-                    <button key={id} type="button" role="radio" aria-checked={index === selected && (changeCover || book?.coverPreset === id)}
-                      aria-label={`${base === 'solid' ? '단색' : '기본'} 표지 ${index + 1}`}
-                      data-cover={id} tabIndex={index === selected ? 0 : -1} disabled={pending}
-                      className={`${styles.swatch} ${coverClass(id)}`} title={`표지 ${index + 1}`}
-                      onClick={() => setSelected(index)} onKeyDown={(event) => {
-                        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-                        event.preventDefault();
-                        const next = Math.max(0, Math.min(ids.length - 1, index + (event.key === 'ArrowLeft' ? -1 : 1)));
-                        setSelected(next);
-                        (stack.current?.children[next] as HTMLButtonElement | undefined)?.focus({ preventScroll: true });
-                      }} />
-                  ))}
+              <p>속지</p>
+              <div role="radiogroup" aria-label="노트 속지" className={styles.paperRow}>
+                {papers.map(([value,label],i) => <button key={value} type="button" role="radio"
+                  aria-checked={paper === value} tabIndex={paper === value ? 0 : -1}
+                  disabled={pending} className={styles.paperCard} onClick={() => setPaper(value)}
+                  onKeyDown={event => {
+                    if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) return;
+                    event.preventDefault();
+                    const next = (i + (['ArrowLeft','ArrowUp'].includes(event.key) ? 2 : 1)) % 3;
+                    setPaper(papers[next][0]);
+                    (event.currentTarget.parentElement?.children[next] as HTMLButtonElement).focus();
+                  }}><span className={styles.sample} data-paper={value} aria-hidden="true" />{label}</button>)}
               </div>
-            )}
-            <p>노트 속지</p>
-            <div role="radiogroup" aria-label="노트 속지" className={styles.kinds}>
-              {papers.map(([value,label],i) => <button key={value} type="button" role="radio"
-                aria-checked={paper === value} tabIndex={paper === value ? 0 : -1}
-                disabled={pending} className={styles.kind} onClick={() => setPaper(value)}
-                onKeyDown={event => {
-                  if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) return;
-                  event.preventDefault();
-                  const next = (i + (['ArrowLeft','ArrowUp'].includes(event.key) ? 2 : 1)) % 3;
-                  setPaper(papers[next][0]);
-                  (event.currentTarget.parentElement?.children[next] as HTMLButtonElement).focus();
-                }}>{label}</button>)}
+              <div className={styles.periodRow}>
+                <label id="bookPeriodLabel" htmlFor="bookPeriod">시기 설명 (선택)</label>
+                <button id="bookPeriodToggle" type="button" aria-expanded={periodOpen}
+                  aria-controls="bookPeriod" onClick={() => setPeriodOpen((value) => !value)}>
+                  {periodOpen ? '− 시기 설명' : '+ 시기 설명'}
+                </button>
+              </div>
+              <input id="bookPeriod" hidden={!periodOpen} maxLength={LIMITS.bookPeriod} value={period} readOnly={pending}
+                data-align-group={periodOpen ? 'sheet:left,right' : undefined}
+                placeholder="예: 11월의 산책" onChange={(event) => setPeriod(event.target.value)} />
             </div>
-            <div className={styles.periodRow}>
-              <label id="bookPeriodLabel" htmlFor="bookPeriod">시기 설명 (선택)</label>
-              <button id="bookPeriodToggle" type="button" aria-expanded={periodOpen}
-                aria-controls="bookPeriod" onClick={() => setPeriodOpen((value) => !value)}>
-                {periodOpen ? '− 시기 설명' : '+ 시기 설명'}
-              </button>
-            </div>
-            <input id="bookPeriod" hidden={!periodOpen} maxLength={LIMITS.bookPeriod} value={period} readOnly={pending}
-              data-align-group={periodOpen ? 'sheet:left,right' : undefined}
-              placeholder="예: 11월의 산책" onChange={(event) => setPeriod(event.target.value)} />
           </div>
           {error && <p id="bookSheetError" role="alert" className={styles.error}>{error}</p>}
           <div className={styles.actions}>
             <div>{showDelete && book && !book.isDefault && <button id="bookDelete" type="button" disabled={pending}
               data-align-group="dlgFoot:center-y" onClick={() => void write('move')}>삭제</button>}</div>
+            <button id="bookCancel" type="button" disabled={pending} data-align-group="dlgFoot:center-y" onClick={attemptClose}>취소</button>
             <button id="bookSave" type="submit" data-primary-cta="true" className={styles.save}
-              disabled={pending || cropping} data-align-group={showDelete && book && !book.isDefault ? 'dlgFoot:center-y' : undefined}>{book ? '저장' : '만들기'}</button>
+              disabled={pending || cropping} data-align-group="dlgFoot:center-y">{book ? '다시 인쇄하기' : '새 호 인쇄하기'}</button>
           </div>
       </form>
     </dialog>

@@ -8,8 +8,8 @@
 
 | Step | 담당·근거 | 다음 수용 증거 | 상태 |
 | --- | --- | --- | --- |
-| WP-7R-1 홈·빠른 작성·공통 토큰 | 시니어 · 네이티브 외관 전파와 초안 유지 | 홈·실제 저장·키보드·셸·다크·미지 표지 무손실 편집 | 4단계 마무리 · PR 생성/CI 대기 ([결과](결과/WP-7R-1_홈_빠른작성.md)) |
-| WP-7R-2 노트 생성·표지 편집 | 시니어 · 영속 값과 구버전 호환 | 새 표지·기존 이미지·동기화·복원 왕복 | R-1 머지 후. 새 값 쓰기는 §3.1 충족 시에만 허용 |
+| WP-7R-1 홈·빠른 작성·공통 토큰 | 시니어 · 네이티브 외관 전파와 초안 유지 | 홈·실제 저장·키보드·셸·다크·미지 표지 무손실 편집 | PR #48 머지 ([결과](결과/WP-7R-1_홈_빠른작성.md)) |
+| WP-7R-2 노트 생성·표지 편집 | 시니어 · 영속 값과 구버전 호환 | 새 표지·기존 이미지·동기화·복원 왕복 | 주니어 4단계 전체 회귀 완료·PR 게시 대기 ([결과](결과/WP-7R-2_노트_생성_표지_편집.md)). §3.1 미충족, 전체 수용 보류 |
 | WP-7R-3 펼침·상세·나머지 디자인 통일 | 시니어 · 좌표·노출·미디어·필터 | 흑백→원색·이동·목록·전 화면 대조 | 선행 R-2 머지 |
 | WP-7R 관문 | 독립 적대적 리뷰 | 회귀·실기·시각 차이·미확인·결함 판정 | R-3 머지 후 |
 
@@ -162,7 +162,7 @@ docs/requirements.md
 - 두 기기 pull→재편집·재동기화, 구버전/오프라인 대기 쓰기 차단·계정 A↔B, ZIP 원본/내보내기, 전체 첨부·대기열 비교, 모든 표지·속지 조합·실제 장문/오류 조합, 회전·재실행 좌표 왕복 미검증. R-2 새 ID 쓰기 차단 유지. R-3·운영·전체 회귀·PR·CI·독립 관문 미실행.
 - 중앙 config는 별도 변경으로 남긴다. 계획의 기존 ‘구현 전’ 문구는 사용자 변경 보존을 위해 이번에 수정하지 않았다. 최신 단계는 이 진행 파일이다.
 
-## 5. 다음 행동
+## 5. 이전 인계(R-1, #48 머지로 종료)
 
 ```text
 4단계 — 주니어 Gemini: 문서·PR/CI 마무리 (중간 step 끝이면 전체 회귀 포함) 템플릿을 사용한다.
@@ -177,3 +177,120 @@ Git 처리: main 5940045와 PR #47 머지 상태 재확인 후 step/WP-7R-1-home
 해당 요구사항·상세 명세를 실제 코드와 대조하고,
 실행 결과와 미실행 범위를 구분해 기록한다.
 ```
+
+## 6. WP-7R-2 시니어 착수
+
+- #48 MERGED 확인 후 main 5940045 → 9e3dd87 (git fetch origin main, git switch main, git merge --ff-only origin/main). 계획·명세 2개·중앙 config diff 해시 불변. 시안 SHA-256 §4와 일치. 인수인계의 R-1 대기 해소, 다른 작업과 충돌 없음.
+- 코드 전 읽을 규칙 목록 — AGENTS.md, app/AGENTS.md, CLAUDE.md 불변식, DESIGN.md, .team_docs의 협업_시니어주니어, 프롬프트_템플릿_4단계 §0·4, 문서_운영 §2·4~6, 프론트_정렬규격, rules/{frontend-design,frontend-layout,frontend-state,frontend-ux,ux-standards,ui-preview,testing-security}.md. S-05 요구사항·화면 계약·영향목록과 시안 H512–532 대조.
+- §3.1 미충족. 구 클라이언트·SW·대기 쓰기 차단과 기기 간 복원 증거 없음. notes.ts:558–564,1581–1589 및 V1SyncModels.kt:52–54 확인. 기존 생성 정책·16종 유지, 미변경 표지·속지·이미지 생략, 제거만 null, 교체만 Blob. 신규 zine 선택·쓰기와 서버 변경 제외.
+
+### 6.1 2026-12-25 변경 파일과 의미
+
+현재 main 9e3dd87 기준 아래 19개만 미커밋 인계한다. staged 없음. 기존 계획·구현명세·영향목록과 중앙 config는 제외한다.
+
+```text
+app/src/data/exportZip.test.ts
+app/src/data/notes.test.ts
+app/src/data/syncEngine.test.ts
+app/src/features/books/BookSheet.tsx
+app/src/features/books/BookSheet.web.tsx
+app/src/features/books/CoverFace.tsx
+app/src/features/books/books.module.css
+app/src/features/books/cover.ts
+app/src/styles/tokens.css
+app/src/styles/tokens.test.ts
+app/src/styles/tokens.ts
+app/src/styles/usePalette.ts
+app/src/ui/BottomSheet.tsx
+app/test/e2e/layout/book-sheet.spec.js
+docs/requirements.md
+개발산출물/명세/화면계약_앱_홈.md
+개발산출물/인수인계_메모.md
+개발산출물/진행_WP-7R.md
+계획/요구사항_정의서.md
+```
+
+- BookSheet.tsx:35–218, BookSheet.web.tsx:75–337, books.module.css, BottomSheet.tsx — 홈 + 새 호·표지 편집과 펼침 ⋯ → 노트 정보·속지 변경의 기존 진입점 유지. S-05 전용 printLayout 옵션으로 뒤로·직각 시트·제목 적용. 다른 시트는 기존 닫기. ‘새 노트 만들기/노트 정보 변경’ → ‘새 노트/노트 편집’, ‘만들기/저장’ → ‘새 호 인쇄하기/다시 인쇄하기’, ‘취소’ 추가, ‘예: 겨울 산책’, 이름 없는 노트는 미리보기만. 이름 밑줄·사각 색상표·‘속지’와 무지/모눈/줄 견본. 시기 설명은 접기, 이미지 선택/교체는 표지 안, 삭제는 기존 홈 편집에 유지. 취소·뒤로·Esc의 버림 확인과 저장 잠금 유지. 시스템 인쇄나 더미 메모 없음.
+- cover.ts:10,40–50 — 줄노트 → 줄, 공용 printProof로 일반 노트 생성순 No., 기존 생성일/새 시트 진입일의 ‘발행 YYYY.MM.DD’, ‘표지 … · 속지 …’, ‘DON'T CLEAN MY DESK 편집부’. 새 번호는 일반 권수+1 예상치. 기존 번호는 home/zine.ts:7, 웹 색은 coverClass/coverColor, 앱은 usePalette.ts:13–16 coverTint와 CoverFace 재사용. zine-1~4는 백지·콘크리트·슬레이트·먹, 그 외 미지/빈 값은 대체 표시. CoverFace.tsx는 캡션 없는 번호 아래 빈 배경 제거. 표지 이미지에 필터·원본 변환 추가 없음.
+- 양 BookSheet의 초기 자동 표지 고정, 원격 키만 있어도 기존 이미지로 인식. 이름만 변경 시 원본 보존, 다른 종류로 명시 전환 시 이미지 null, 교체 시 새 Blob. 종류 전환·시트 해제·다음 요청 시 이전 요청의 성공·오류·로딩 갱신 폐기. 앱 지연 결과와 임시 파일 정리, 웹 새 URL 생성 성공 후 기존 URL 해제. DB·API·동기화·저장소 제품 코드 불변.
+- notes.test.ts:872 기존 16종과 신규 4종 생성·수정 차단. syncEngine.test.ts:78 두 메모리 저장소와 모의 HTTP pull→이름 변경→push→다른 저장소 pull. exportZip.test.ts:121 합성 파일과 표지·속지·시기 data.json, 웹·앱 작성기 바이트 비교. book-sheet.spec.js는 문구·폭·footer 3개·색 일치·새 값 선택 차단, 이미지 지연/취소/20 MiB 초과/원격 키, 실제 펼침 편집 복귀 검사.
+- 두 요구사항의 S-05와 화면계약_앱_홈 최신 절은 위 선택·경계·셀렉터·동선 반영. 인수인계와 진행은 #48 및 보류 조건·담당 갱신.
+
+### 6.2 타깃 검증과 관찰
+
+증거는 Mac `/tmp/desk7r2/` 임시 경로. app 기준. 새 검사 선실행(red.log)에서 기존 제목 불일치 확인. 첫 웹 G6 10건은 제목 영역 분리, 발행일 이동 후 G1 6건은 No. 1px 넘침에 상하 여백 추가로 해결. 린트의 아포스트로피 JSX 이스케이프 수정. 펼침 h1은 숨은 홈까지 두 건이어서 nbHead로 한정했다.
+
+- `npm run typecheck`, `npm run lint`, `node --test test/design_rules.test.js` 12/12, `npx vitest run src/data/{notes,exportZip,syncEngine}.test.ts src/platform/media.test.ts src/features/home/zine.test.ts src/styles/tokens.test.ts` 6파일 116/116 통과(check4, lint-final, unit4). git diff --check 통과.
+- `~/Documents/RemoteBuild/desk web` 성공(web4). 원격 runs/check/dist → app/dist, index.html·manifest·sw.js BUILD_ID=a5e8e3811d48, 선캐시 67경로와 세 woff2 확인. `bash /tmp/desk7r2/pw final4 book-sheet.spec` 32/32, 이후 추가한 `bash /tmp/desk7r2/pw entry2 book-sheet.spec -g 'R2 펼침'` 1/1 통과(Chromium, 127.0.0.1:18749, LAYOUT_SHOTS=1). 33건 단일 실행은 아님. `NODE_PATH=/tmp/r1desk/node_modules node matrix.cjs`로 5폭 × 양 모드 × 홈·생성·펼침·작성 40장(shots), zine은 격리 IndexedDB 시드뿐이다.
+- H246–250·512–532 및 R-1 보관 시안과 S-05 캡처 대조. Q1~9 관찰은 320/390/768 세로 200, 1150/1280 표지 320+56+입력, 전체 1000 이하. 웹 편집 10장 검토. 짧은 화면은 입력 포커스·스크롤로 표지 일부가 위로 나가며 속지와 시기는 본문 스크롤, 버튼은 하단 고정. 원안의 백지 기본·4색은 §3.1로 제외. 이미지·무늬 가독성을 위해 글자 뒤 종이색 유지. Q10~13/F1~5 관련 생성→편집→취소·삭제 복구·오류 보존 확인. 최종 사용자 시각 판정은 남는다.
+- iOS는 lock 일치하는 R-1 격리 workspace에 src 동기화, `bash /tmp/desk7r2/ios` xcodebuild Debug arm64 CODE_SIGNING_ALLOWED=NO 성공(xcode.log). /tmp/r1desk/dd/Build/Products/Debug-iphonesimulator/DONTCLEANMYDESK.app 실행 파일과 ExpoWidgetsTarget·expo-sharing-extension.appex 확인. simctl install, DeskR1 iOS 27.2, Metro 18752. XCUITest probe.log 생성·외관 전환·저장·편집·취소 성공. 빈 캡션 제거 후 재빌드·재설치, probe2.log 편집 양 모드·줄 선택·취소·버리기 성공(iosshots2). 합성 R2 Winter 노트가 시뮬레이터에 남음. Metro 자동 tsconfig 변경만 원복, 임시 Mac 서버와 기기 종료.
+- Android `~/Documents/RemoteBuild/desk android` exit 0(android3), 18s 376 tasks, 전용 API 35 x86_64 설치. ~/Documents/RemoteBuild/evidence/20261225-214350/ ui.log·PNG·XML home→more→menu→settings→back→return PASS pid 1673. `~/Documents/RemoteBuild/desk apk` artifacts/20261225-214351/desk-debug.apk unzip -tq 정상. 빌드·다운로드·설치 base.apk SHA-256 5d97fb0e296c87d69cb3e7be6129cc7d05ff610c99c9466cdcd00474d089be72 일치. 첫 자동 조작은 타일이 화면 아래라 실패, 스크롤 방향 수정 후 `python3 android_ui.py` 입력 R2Winter·외관 유지·키보드·속지·취소/버리기 PASS, 야간 no 원복(droid2.log, droid/). 최종 제품 소스 일치, 빌드 뒤 추가한 파일 차이는 syncEngine.test.ts와 book-sheet.spec.js 검사뿐.
+- 경고는 Expo CoreModule·시뮬레이터 접근성 번들, Android Gradle deprecated 옵션, NO_COLOR. 실제 서명 기기·네이티브 사진 권한/교체 경합·실기 IME/회전/큰 글자/스크린리더·기기 16장 전체·전체 대비 재측정·WP-7B/DEF-040 잔여 실기 미검증. 실제 동일 계정 두 기기·A/B 격리·구 탭/SW/구 앱/오프라인 큐 차단·실제 ZIP 복원은 확인하지 못했다. 모의 동기화·ZIP 작성기 통과만으로 §3.1을 열지 않는다. 최소 버전 강제 등 별도 서버 계약은 사용자 결정. R-2 전체 수용 보류. R-3·전체 회귀·결과 파일·커밋·push·PR 생성·CI 대기·머지·배포 미실행.
+
+## 7. 다음 행동
+
+```text
+# Gemini(주니어) — WP-7R-2 최종 검증·문서·PR 마무리
+
+마감 종류: 중간 step 끝
+.team_docs/협업_시니어주니어.md와 .team_docs/프롬프트_템플릿_4단계.md의 4단계를 따른다.
+목표: 시니어의 검증 결과와 수정을 확인하고 최종 테스트·문서·PR/CI 상태를 일치시킨다.
+입력: 개발산출물/명세/WP-7R_구현명세.md §3~7, 개발산출물/진행_WP-7R.md §6.1의 19개 파일과 §6.2·§8, 개발산출물/결과/WP-7R-2_노트_생성_표지_편집.md(신규), step/WP-7R-2-book-sheet, main 9e3dd87
+선행 조건: AGENTS.md와 개발산출물/인수인계_메모.md에서 현재 상태와 충돌을 확인한다. PR #48 머지 및 main 9e3dd87 동기화 완료. 현재 브랜치·HEAD·staged/unstaged·미추적을 재확인하고 다른 변경을 보존한다.
+
+사용자 최종 결정(진행 §8 및 화면계약_앱_홈.md 우선)
+- 기존 노트의 표시색도 변경한다. 기존 색상 보존 규칙의 예외는 cover-1~8·solid-1~8의 표시색뿐이다. 이전 팔레트로 되돌리지 않는다.
+- 1~3은 #D8D6C9 #CDCDCB #303236, 4는 단색 #1E223D / 기본 무늬 #EF8E01, 5~8은 #E65416 #FA2D1A #0032AC #015551. 양 모드에서 선택기·미리보기·홈·칩이 일치해야 한다.
+- 저장 ID·이미지·시기·속지·기본 노트 보호와 이미지 지연 응답 폐기를 유지한다. 데이터 일괄 변경 금지.
+- §3.1 미충족. zine-1~4는 기존 값 읽기·무손실 편집만 유지하고 신규 선택·쓰기 금지. 모의 동기화·ZIP 작성기 통과는 구버전 덮어쓰기 차단·실기 복원 증거가 아니다. 서버 계약 변경은 사용자 결정으로 분리하고 R-3은 구현하지 않는다.
+
+시니어 검증 기준
+- §8 팔레트 반영 후 book-sheet 34/34, tokens·notes 84/84, 디자인 12/12, typecheck·lint 및 웹·iOS·Android 빌드 통과. 웹 SW 038a1350e123. 근거는 /tmp/desk7r2/palette/와 진행 §8.
+- §6.2는 팔레트 변경 전 기록이다. 앞선 116건과 후속 84건은 중복되므로 합산하지 않는다. 실제 두 기기·구 탭·SW 캐시·구 앱·오프라인 대기 쓰기·계정 격리·복원 미검증을 명시한다.
+
+시니어 미커밋 인계 19개
+app/src/data/exportZip.test.ts
+app/src/data/notes.test.ts
+app/src/data/syncEngine.test.ts
+app/src/features/books/BookSheet.tsx
+app/src/features/books/BookSheet.web.tsx
+app/src/features/books/CoverFace.tsx
+app/src/features/books/books.module.css
+app/src/features/books/cover.ts
+app/src/styles/tokens.css
+app/src/styles/tokens.test.ts
+app/src/styles/tokens.ts
+app/src/styles/usePalette.ts
+app/src/ui/BottomSheet.tsx
+app/test/e2e/layout/book-sheet.spec.js
+docs/requirements.md
+개발산출물/명세/화면계약_앱_홈.md
+개발산출물/인수인계_메모.md
+개발산출물/진행_WP-7R.md
+계획/요구사항_정의서.md
+
+범위: 승인 명세에 따른 시니어 수정 검토, 필요한 타깃 테스트(중간 step 끝이면 전체 회귀 1회), 해당 작업 결과/진행 문서 및 인수인계_메모.md, 기존 PR 갱신 또는 신규 PR 생성.
+Git 처리: step/WP-7R-2-book-sheet에서 §6.1과 4단계 산출물만 커밋·push·main 대상 PR 생성/갱신·CI와 리뷰 확인. 계획/요구사항_정의서.md는 포함한다. 계획/상용_서비스_계획.md, 개발산출물/명세/WP-7R_구현명세.md, 개발산출물/명세/WP-7R_영향목록.md, 중앙 config와 타 작업은 제외한다. 머지와 배포는 하지 않는다.
+
+진행 방법:
+1. 시니어 수정이 문제 재현을 해결하고 승인 명세·기존 계약과 맞는지 확인한다. 추가 설계 판단은 하지 않는다.
+2. 시니어의 타깃 테스트 결과가 현재 코드에 대응하는지 확인하고, 빠졌거나 그 뒤 코드가 바뀐 부분만 타깃 테스트를 실행한다. 이미 통과한 검사를 반복하지 않는다. `마감 종류`가 중간 step 끝이면 전체 회귀를 한 번 일괄 실행하고, 아니면 "전체 회귀 미실행 — 중간 step 끝에서 일괄"로 적는다. 실행 중 발견된 단순 에러·결함(기존 계약·설계를 바꾸지 않는 테스트 기대값 갱신·오타·단순 버그·누락 가드 등 — 줄 개수와 무관하게 수정 내용의 복잡함으로 판단)은 시니어로 넘기지 않고 주니어가 바로 수정·재검증한다. **계약을 바꾸는 경우(크기와 무관) 또는 파일 수정 범위가 넓은 경우**(또는 동시성·트랜잭션·보안 설계 판단이 필요한 경우)만 시니어(3단계/3-P)로 인계한다. 모든 결과가 최종 코드와 최신 head에 대응하는지 확인한다.
+3. 진행/결과 파일의 파일 목록·명령·실제 결과·미실행 범위·시니어 리뷰 판단을 갱신한다. 시니어의 근거와 불일치하면 차이를 기록한다.
+4. 시니어가 작업 트리에 남긴 변경 중 인계 목록의 파일을 작업 브랜치(없으면 생성)에 커밋·push한다. 승인된 변경을 담을 열린 PR이 있으면 갱신하고, 없으면 해당 변경의 main 대상 PR을 생성한다. 이미 게시한 소단계 PR은 재생성하지 않는다. 다른 작업·사용자 변경은 커밋에서 제외한다.
+5. `bash ~/config/bin/pr-wait.sh <PR 번호>`로 최신 head의 CI 종료와 뒤늦게 붙은 리뷰까지 확인한다. CI Completed만 보고 끝내지 않는다. 종료 코드 3이면 출력된 지적을 하나씩 판정해 결과 파일에 적는다. 리뷰 코멘트나 CI 실패는 **줄 개수가 아니라 수정 내용의 복잡함**으로 판단한다: 단순 수정(기존 계약·설계를 바꾸지 않는 버그·테스트 기대값 갱신·오타·문구·누락 가드·문서 보완 등)은 주니어가 바로 수정·검증·push 후 최신 CI를 다시 확인하고, **계약을 바꾸는 경우(크기와 무관) 또는 파일 수정 범위가 넓은 경우**(또는 동시성·트랜잭션·보안 설계 판단이 필요한 경우)만 시니어(3단계/3-P)에게 넘긴다. 코드가 바뀌면 이전 head의 CI를 최종 근거로 쓰지 않는다.
+6. PR 머지는 사용자가 한다. CI나 필수 리뷰가 미완료면 차단/대기로 표시하고 완료라고 보고하지 않는다.
+
+완료 기준: 최종 코드·검증 기록·PR diff가 일치하고 최신 head CI와 리뷰 확인 결과가 기록된다.
+최종 보고: PR 링크·최신 커밋·CI 결과·리뷰 판정·전체 회귀 1회 결과·미실행 범위를 기록한다. 게시·검증 상태와 §3.1에 따른 R-2 전체 수용 보류를 구분한다. 다음 세션 시작 멘트에 사용자 머지 확인과 main 안전 동기화, §3.1 잔여 결정과 검증을 명시한다.
+권장 effort / 추천 모델: 중간 / Gemini
+```
+
+## 8. WP-7R-2 팔레트 후속 변경
+
+사용자 채팅에서 기존 노트도 새 표시색으로 바꾸고 9색을 단색 8종과 무늬 8종에 배분하도록 확정. §6의 사전 규칙 목록 및 UI 시안 규칙의 구현된 화면 직접 개선 절차 적용. 기존 색상 보존의 예외는 cover/solid 표시색에 한정. 배치·저장 ID·이미지·서버·§3.1 경계 유지.
+
+- app/src/styles/tokens.css·tokens.ts의 기존 8색과 다크 전용 감색을 교체. 1 아이보리 #D8D6C9, 2 회색 #CDCDCB, 3 차콜 #303236, 4 무늬 앰버 #EF8E01/단색 네이비 #1E223D, 5 주황 #E65416, 6 빨강 #FA2D1A, 7 코발트 #0032AC, 8 딥 틸 #015551. CSS 표지색 별칭 이름을 실제 색에 맞추고 --cover-base 기본 참조는 차콜, 두 모드 coverNavy 추가. 최근 배지 #2A2C9C 유지.
+- app/src/features/books/books.module.css·cover.ts와 app/src/styles/usePalette.ts는 solid-4를 별도 네이비로 연결해 홈·미리보기·칩 일치. 원본 이미지·DB·저장 번호·동기화·레이아웃·UI 문구 변경 없음. 기존 설치본은 같은 ID를 구 색으로 표시할 수 있다. 화면계약_앱_홈.md에 사용자 결정, 진행과 인수인계에 파일 추가. 중앙 설정과 사용자 계획·명세·영향목록 그대로 유지.
+- app/src/styles/tokens.test.ts는 두 모드 네이티브 16개 매핑, app/test/e2e/layout/book-sheet.spec.js는 양 모드 웹 16개 선택지·미리보기와 4번 저장·재방문·홈·칩 일치를 검사. 기존 빌드에서 새 검사 실패(red.log), 수정 후 app에서 npm run typecheck, npm run lint, node --test test/design_rules.test.js 12/12, npx vitest run src/styles/tokens.test.ts src/data/notes.test.ts 84/84 통과. 증거 /tmp/desk7r2/palette/.
+- ~/Documents/RemoteBuild/desk web 성공. 원격 dist 복사 후 SW 038a1350e123·선캐시 67개 존재 확인. bash /tmp/desk7r2/pw palette/full book-sheet.spec 34/34 통과. 1280 양 모드 단색·무늬와 390 다크 코발트 캡처 확인. bash /tmp/desk7r2/palette/ios 빌드 성공, Debug arm64 앱·위젯·공유 확장 확인.
+- iOS DeskR1 시뮬레이터 설치·XCUITest(harness/run) 통과. 기존 R2 Winter 5번 주황 무늬가 양 모드에서 표시됨. 기본·단색 전환과 4번 선택 후 취소/버리기. Android ~/Documents/RemoteBuild/desk android exit 0(28s), evidence/20261225-215333/ui.log·XML·PNG 대조, 홈→설정→복귀 PASS. desk apk의 artifacts/20261225-215335/desk-debug.apk unzip 정상, 빌드·다운로드·설치 SHA-256 3c2af5d2b69d876d15c40c3d6512d3acd5689cac2842e47e16821884037849a4 일치. ui.py로 에뮬레이터의 기본·단색 4열 두 줄과 취소 확인. 제품 소스 일치, 빌드 시작 뒤 tokens.test.ts만 보완. Expo·Gradle·NO_COLOR 경고와 §6.2 실기·호환성 미검증 범위 승계. git diff --check 통과, 전체 회귀·Git 게시 없음. 다음 담당은 §7의 주니어 4단계.

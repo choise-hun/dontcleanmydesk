@@ -6,10 +6,10 @@ import { useReduceMotion } from '@/features/settings/reduceMotion';
 import { themed } from '@/styles/usePalette';
 import IconButton from '@/ui/IconButton';
 
-interface BottomSheetProps { title: string; busy?: boolean; onClose: () => void; notice?: ReactNode; footer?: ReactNode; children: ReactNode }
+interface BottomSheetProps { printLayout?: boolean; title: string; busy?: boolean; onClose: () => void; notice?: ReactNode; footer?: ReactNode; children: ReactNode }
 
 /** 하단 시트(S-02). 바깥 누르기·✕·Android 뒤로가기가 모두 onClose로 간다. 움직임 없이 흐리게만 바뀐다. */
-export default function BottomSheet({ title, busy = false, onClose, notice, footer, children }: BottomSheetProps) {
+export default function BottomSheet({ printLayout, title, busy = false, onClose, notice, footer, children }: BottomSheetProps) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   const reduceMotion = useReduceMotion();
@@ -17,10 +17,11 @@ export default function BottomSheet({ title, busy = false, onClose, notice, foot
   return <Modal transparent statusBarTranslucent navigationBarTranslucent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={onClose}>
     <KeyboardAvoidingView behavior="padding" style={[styles.root, { paddingTop: insets.top }]} keyboardVerticalOffset={-insets.bottom}>
       <Pressable style={[StyleSheet.absoluteFill, styles.scrim]} accessible={false} onPress={onClose} />
-      <View accessibilityViewIsModal style={[styles.panel, side, { paddingBottom: insets.bottom }]}>
+      <View accessibilityViewIsModal style={[styles.panel, printLayout && styles.printPanel, side, { paddingBottom: insets.bottom }]}>
         <View style={styles.head}>
-          <Text accessibilityRole="header" style={styles.title}>{title}</Text>
-          <IconButton testID="sheetClose" icon="close" label="닫기" disabled={busy} onPress={onClose} />
+          {printLayout && <IconButton testID="sheetClose" icon="back" label="뒤로" disabled={busy} onPress={onClose} />}
+          <Text accessibilityRole="header" style={[styles.title, printLayout && styles.printTitle]}>{title}</Text>
+          {!printLayout && <IconButton testID="sheetClose" icon="close" label="닫기" disabled={busy} onPress={onClose} />}
         </View>
         {notice}
         <ScrollView style={styles.body} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled"
@@ -38,6 +39,8 @@ const useStyles = themed((tokens, fonts) => StyleSheet.create({
     maxHeight: '90%', backgroundColor: tokens.surface, borderTopWidth: 1, borderColor: tokens.seamHairline,
     borderTopLeftRadius: tokens.radiusBlock, borderTopRightRadius: tokens.radiusBlock,
   },
+  printPanel: { width: '100%', maxWidth: 1000, alignSelf: 'center' },
+  printTitle: { fontFamily: fonts ? 'NotoSerifKR' : undefined, fontSize: 26, fontWeight: '900' },
   head: {
     flexDirection: 'row', alignItems: 'center', paddingVertical: 8, paddingLeft: tokens.gutter, paddingRight: 8,
     borderBottomWidth: 1, borderBottomColor: tokens.line,
