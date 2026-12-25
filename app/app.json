@@ -39,6 +39,7 @@
     },
     "plugins": [
       "./scripts/withExtensionPlists",
+      "./scripts/withShareInbox",
       "expo-router",
       "expo-sqlite",
       ["expo-secure-store", { "faceIDPermission": false }],

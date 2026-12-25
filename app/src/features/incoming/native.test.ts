@@ -4,6 +4,7 @@ const world = vi.hoisted(() => ({
   user: undefined as { id: string } | undefined,
   localOwner: null as string | null,
   notify: () => {},
+  inboxReads: 0,
   raw: [] as { shareType: string; value: string; mimeType?: string }[],
 }));
 const platform = vi.hoisted(() => ({ OS: 'android' }));
@@ -18,7 +19,7 @@ vi.mock('expo-file-system', () => ({
     async copy() {}
     delete() {}
   },
-  Paths: { cache: { uri: 'file:///cache/' } },
+  Paths: { cache: { uri: 'file:///cache/' }, get appleSharedContainers() { world.inboxReads++; return {}; } },
 }));
 vi.mock('expo-sharing', () => ({ getSharedPayloads: () => world.raw, clearSharedPayloads: () => { world.raw = []; } }));
 vi.mock('@/features/capture/mediaQueue', () => ({ enqueueMedia: vi.fn() }));
@@ -49,7 +50,7 @@ async function coldShare(localOwner: string | null) {
   return incoming;
 }
 
-beforeEach(() => { vi.resetModules(); platform.OS = 'android'; });
+beforeEach(() => { vi.resetModules(); platform.OS = 'android'; world.inboxReads = 0; });
 
 it('같은 계정의 로그인 복원은 받은 내용을 버리지 않는다', async () => {
   const incoming = await coldShare('owner');
@@ -103,4 +104,5 @@ it('Android 시작 때 이미 받은 공유는 다시 열지 않고 새 공유�
   expect(incoming.snapshot().draft?.content).toBe('B');
   incoming.discard(incoming.snapshot().id);
   expect(await redirectSystemPath(start)).toBe(start.path);
+  expect(world.inboxReads).toBe(0);
 });

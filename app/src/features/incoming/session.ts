@@ -2,7 +2,7 @@ import type { SharePayload } from 'expo-sharing';
 import { checkFile } from '@/data/capture';
 import { isValidLinkUrl, QUICK_FILE_LIMIT, type QuickItemInput } from '@/data/notes';
 
-export type Raw = SharePayload;
+export type Raw = SharePayload & { originalName?: string };
 export type Local = Blob & { name: string };
 type Copy = (input: Raw) => Promise<Local>;
 type Drop = (file: Local) => void;
@@ -65,7 +65,7 @@ export async function prepare(raw: Raw[], copy: Copy, drop: Drop, current = () =
 type Draft = Awaited<ReturnType<typeof prepare>>;
 type Phase = 'idle' | 'loading' | 'ready' | 'copyError' | 'saving' | 'failed' | 'saved' | 'discarded';
 type State = { id: number; phase: Phase; draft?: Draft; error?: unknown; clearFailed?: boolean };
-type Ports = {
+export type Ports = {
   read(): Raw[];
   clear(): void;
   copy: Copy;
@@ -80,7 +80,7 @@ function key(raw: Raw[]) {
 // 화면 수명과 분리한다. 쓰기 중인 건은 완료될 때까지 임시 파일을 소유한다.
 export class Incoming {
   private state: State = { id: 0, phase: 'idle' };
-  private raw: Raw[] = [];
+  protected raw: Raw[] = [];
   private pending?: Raw[];
   private blocked = new Set<string>();
   private listeners = new Set<() => void>();
@@ -90,7 +90,7 @@ export class Incoming {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
   };
-  private publish(state: State) {
+  protected publish(state: State) {
     this.state = state;
     this.listeners.forEach(fn => fn());
   }
@@ -101,7 +101,7 @@ export class Incoming {
     }
   }
   // 시작 경로의 보충 신호는 이미 처리 중이거나 정리에 실패한 건을 다시 열지 않는다.
-  isUnseen(raw: Raw[]) {
+  isUnseen(raw = this.ports.read()) {
     const id = key(raw);
     return raw.length > 0 && !this.blocked.has(id) && id !== key(this.raw)
       && (!this.pending || id !== key(this.pending));
@@ -122,12 +122,17 @@ export class Incoming {
     if (['saving', 'failed'].includes(this.state.phase)) { this.pending = raw; return; }
     void this.start(raw);
   }
+  protected unreadable() {
+    this.state.draft?.files.forEach(this.ports.drop);
+    this.raw = [];
+    this.publish({ id: this.state.id + 1, phase: 'copyError' });
+  }
   retry() {
     if (this.state.phase !== 'copyError') return;
     if (this.raw.length) void this.start(this.raw);
     else { this.reset(); this.receive(); }
   }
-  private async start(raw: Raw[]) {
+  protected async start(raw: Raw[]) {
     const id = this.state.id + 1;
     this.state.draft?.files.forEach(this.ports.drop);
     this.raw = raw;
@@ -162,7 +167,7 @@ export class Incoming {
     this.state.draft?.files.forEach(this.ports.drop);
     this.finish('discarded');
   }
-  private finish(phase: 'saved' | 'discarded') {
+  protected finish(phase: 'saved' | 'discarded') {
     let clearFailed = false;
     try {
       const latest = this.ports.read();
