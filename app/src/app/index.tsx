@@ -1,4 +1,4 @@
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -36,6 +36,8 @@ function initialize() {
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { compose } = useLocalSearchParams<{ compose?: string }>();
+  const consumeCompose = useCallback(() => router.setParams({ compose: undefined }), [router]);
   const { status, books, items, attachments, defaultBookId } = useNotes();
   const { offerUndo, undoNotice, fresh } = useUndoNotice();
   const [now, setNow] = useState(Date.now);
@@ -175,7 +177,8 @@ export default function HomeScreen() {
       </>}
     </ScrollView>
     {!all && undoNotice}
-    <TypingDock disabled={status !== 'ready'} focusOnReady={status === 'ready' && items.length === 0}
+    <TypingDock composeRequest={compose === '1' && !editing && !sheet && !menu && !all ? consumeCompose : undefined}
+      disabled={status !== 'ready'} focusOnReady={status === 'ready' && items.length === 0}
       bottomInset={bottomInset} books={shelf} defaultBookId={defaultBookId ?? ''} selectedBookId={selected} onSelectBookId={setDest} onSaved={saved} />
     {menu && <BottomSheet title="더 보기" onClose={() => setMenu(false)}>
       <MenuRow testID="menuSettings" label="설정" onPress={() => { setMenu(false); router.navigate('/settings'); }} />

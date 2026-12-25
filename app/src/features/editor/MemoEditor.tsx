@@ -1,3 +1,4 @@
+import { cancelWidget, useEntryGuard } from '@/features/incoming/entry';
 import { type ComponentRef, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo, AppState, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, View,
@@ -151,6 +152,12 @@ export default function MemoEditor({ itemId, books, items, attachments, onSaved,
     if (item && dirty) setDiscard(true);
     else onClose();
   }
+
+  useEntryGuard(() => {
+    setSheet(null);
+    setViewer(null);
+    requestClose();
+  });
 
   function save() {
     if (busyRef.current) return;
@@ -347,7 +354,7 @@ export default function MemoEditor({ itemId, books, items, attachments, onSaved,
       </Text> : <>
         {discard && <View accessibilityLiveRegion="assertive" style={[styles.bar, side]}>
           <Text style={styles.barText}>수정 중인 내용을 버릴까요?</Text>
-          <TextButton testID="discardKeep" label="계속 편집" onPress={() => setDiscard(false)} />
+          <TextButton testID="discardKeep" label="계속 편집" onPress={() => { cancelWidget(); setDiscard(false); }} />
           <TextButton testID="discardConfirm" label="버리기" bad onPress={onClose} />
         </View>}
         <ScrollView style={styles.scroll} contentContainerStyle={[styles.content, side]} keyboardShouldPersistTaps="handled">

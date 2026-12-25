@@ -26,6 +26,7 @@ interface TypingDockProps {
   ref?: Ref<TypingDockHandle>;
   disabled?: boolean;
   focusOnReady?: boolean;
+  composeRequest?: () => void;
   bottomInset?: number;
   /** 사용자 노트(책상 위 제외) */
   books?: readonly Book[];
@@ -40,7 +41,7 @@ interface TypingDockProps {
 
 /** 하단 백지 연습장. 저장 위치를 고르고 글·링크·파일을 함께 담는다. */
 export default function TypingDock({
-  ref, disabled = false, focusOnReady = false, bottomInset = 0, books = [], defaultBookId = '', selectedBookId, onSelectBookId, notebookName, onSaved,
+  ref, composeRequest, disabled = false, focusOnReady = false, bottomInset = 0, books = [], defaultBookId = '', selectedBookId, onSelectBookId, notebookName, onSaved,
 }: TypingDockProps) {
   const [draft, setDraft] = useState('');
   const [files, setFiles] = useState<readonly DraftFile[]>([]);
@@ -58,6 +59,17 @@ export default function TypingDock({
   const input = useLateFocus(notebookName !== undefined);
   const linkInput = useLateFocus(address !== null);
   useEffect(() => { if (focusOnReady) input.current?.focus(); }, [focusOnReady, input]);
+  useEffect(() => {
+    if (!composeRequest || disabled) return;
+    const timer = setTimeout(() => {
+      // Android에서 키보드만 닫은 경우에도 다시 연다.
+      input.current?.blur();
+      input.current?.focus();
+      input.current?.setSelection(draftRef.current.length, draftRef.current.length);
+      composeRequest();
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [composeRequest, disabled, input]);
   useImperativeHandle(ref, () => ({
     closeStatus: () => savingRef.current ? 'saving' : draft || files.length || links.length || address ? 'dirty' : 'clean',
     discard: () => files.forEach(discardTemp),
