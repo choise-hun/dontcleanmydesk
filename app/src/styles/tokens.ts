@@ -33,10 +33,11 @@ export const tokens = {
   zine3: '#454A52',
   zine4: '#17181A',
   coverLight: '#ECEEF0',
+  coverNavy: '#1E223D',
   coverDark: '#141516',
 } as const;
 
-export const coverTints = ['#C34811', '#6E7861', '#5C6470', '#C9BFA9', '#82718A', '#527878', '#AA7667', '#777B86'] as const;
+export const coverTints = ['#D8D6C9', '#CDCDCB', '#303236', '#EF8E01', '#E65416', '#FA2D1A', '#0032AC', '#015551'] as const;
 
 export const darkTokens = {
   bg: '#111213',
@@ -73,9 +74,10 @@ export const darkTokens = {
   zine3: '#454A52',
   zine4: '#17181A',
   coverLight: '#ECEEF0',
+  coverNavy: '#1E223D',
   coverDark: '#141516',
 } as const;
 
-export const darkCoverTints = ['#9A3B10', '#545D49', '#444B55', '#8C826D', '#61566A', '#405C5D', '#83594E', '#5C606A'] as const;
+export const darkCoverTints = coverTints;
 
 export type Palette = typeof tokens | typeof darkTokens;

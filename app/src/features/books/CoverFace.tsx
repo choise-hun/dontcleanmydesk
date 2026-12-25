@@ -42,7 +42,7 @@ export default function CoverFace({ preset, uri, pickedUrl, name, issue, caption
       <Text numberOfLines={2} style={[styles.title, text]}>{name}</Text>
       <View style={styles.info}>
         <Text adjustsFontSizeToFit maxFontSizeMultiplier={1} numberOfLines={1} style={[styles.issue, wide && styles.wide, text]}><Text style={{ fontSize: 32 }}>No.</Text>{issue}</Text>
-        <Text style={[styles.caption, text]}>{caption}</Text>
+        {caption && <Text style={[styles.caption, text]}>{caption}</Text>}
         {recent && <Text style={styles.badge}>최근에 열었음</Text>}
       </View>
     </> : <View style={[styles.band, small && styles.bandSmall]}>

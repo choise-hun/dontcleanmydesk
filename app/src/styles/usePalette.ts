@@ -11,6 +11,7 @@ export function usePalette() {
 }
 
 export function coverTint(palette: Palette, id: string | null) {
+  if (id === 'solid-4') return palette.coverNavy;
   const zine = zineIndex(id);
   return zine >= 0 ? [palette.zine1,palette.zine2,palette.zine3,palette.zine4][zine]
     : (palette === darkTokens ? darkCoverTints : coverTints)[coverIndex(id)];

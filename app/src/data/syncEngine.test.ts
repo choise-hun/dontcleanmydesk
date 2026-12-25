@@ -75,6 +75,26 @@ describe('WP-3-3 sync engine', () => {
     vi.useRealTimers();
   });
 
+  it('R2 두 로컬 저장소가 pull → 이름 수정 → push → 재수신 뒤 원래 표지와 속지를 유지한다', async () => {
+    const first = setup();
+    const second = setup();
+    const originals = ['zine-1','zine-2','zine-3','zine-4','future',null].map((coverPreset,i) =>
+      book('issue-'+i, { isDefault: false, coverPreset, themeId: i%2 ? 'future' : null, period: '겨울', updatedAt: NOW-1 }));
+    first.pull.mockImplementationOnce(() => json({ ...emptyRows, books: originals, nextCursor: 1, hasMore: false }));
+    await first.login();
+    for (const row of originals) await first.repo.updateBook(row.id,{name:row.id,period:row.period});
+    await first.engine.syncNow();
+    const sent = first.push.mock.calls.flatMap(([rows]) => rows.books).filter(b => !b.isDefault);
+    expect(sent).toHaveLength(originals.length);
+    second.pull.mockImplementationOnce(() => json({ ...emptyRows, books: sent, nextCursor: 2, hasMore: false }));
+    await second.login();
+    for (const {id, period, themeId, coverPreset} of originals) {
+      expect(second.repo.getSnapshot().books.find(b => b.id === id)).toMatchObject({ id, name:id, period, themeId, coverPreset });
+    }
+    first.stop();
+    second.stop();
+  });
+
   it('U-81 batches collage rows and preserves placements across a push conflict and pull', async () => {
     const fx = setup();
     const local = await fx.repo.addTextItem('local collage item');
