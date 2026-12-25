@@ -1,6 +1,6 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -121,8 +121,9 @@ export default function HomeScreen() {
     style={[styles.root, { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }]}
     // 키보드가 홈 표시줄을 덮는 만큼 아래 여백을 줄인다.
     keyboardVerticalOffset={8 - bottomInset}>
-    <View style={styles.header}>
-      <Text accessibilityRole="header" style={styles.title}>DON&apos;T CLEAN MY DESK</Text>
+    {/* 큰 글자에서는 목록 자리가 없어 여기를 눌러야 키보드를 닫을 수 있다. */}
+    <View style={styles.header} onStartShouldSetResponder={() => true} onResponderRelease={() => Keyboard.dismiss()}>
+      <Text accessibilityRole="header" maxFontSizeMultiplier={1.5} style={styles.title}>DON&apos;T CLEAN MY DESK</Text>
       <IconButton testID="homeAddBook" icon="plus" label="새 노트 만들기" disabled={status !== 'ready'} onPress={() => setSheet({ book: null })} />
     </View>
     <ScrollView ref={list} style={styles.scroll} contentContainerStyle={styles.content}

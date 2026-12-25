@@ -1,8 +1,9 @@
-import { type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { AccessibilityInfo, Image, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { type ComponentRef, type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { AccessibilityInfo, Image, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { type Book, type Item, isValidLinkUrl, notes, QUICK_FILE_LIMIT } from '@/data/notes';
 import { coverIndex } from '@/features/books/cover';
+import { inputMetrics } from '@/features/capture/inputMetrics';
 import { enqueueMedia } from '@/features/capture/mediaQueue';
 import { acceptFiles, LIMIT_MESSAGE, saveMessage } from '@/features/capture/saveMessage';
 import { discardTemp, pickAudio, pickMedia } from '@/platform/pickFiles';
@@ -52,6 +53,8 @@ export default function TypingDock({
   const savingRef = useRef(false);
   const pickingRef = useRef(false);
   const draftRef = useRef('');
+  const extras = useRef<ComponentRef<typeof ScrollView>>(null);
+  const { lineHeight, height, maxHeight } = inputMetrics(useWindowDimensions().fontScale);
   const input = useLateFocus(notebookName !== undefined);
   const linkInput = useLateFocus(address !== null);
   useEffect(() => { if (focusOnReady) input.current?.focus(); }, [focusOnReady, input]);
@@ -71,6 +74,7 @@ export default function TypingDock({
     if (message && Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(message);
   }
 
+  const showLatest = () => extras.current?.scrollToEnd({ animated: false });
   const room = QUICK_FILE_LIMIT - files.length - links.length;
 
   async function pick(open: () => Promise<DraftFile[]>) {
@@ -139,47 +143,55 @@ export default function TypingDock({
         return <PressBox key={book.id} testID="destChip" accessibilityRole="radio" accessibilityState={{ checked, disabled }} disabled={disabled}
           style={[styles.chip, checked && styles.chipOn]} onPress={() => onSelectBookId?.(book.id)}>
           {book.id !== defaultBookId && <View style={[styles.dot, { backgroundColor: coverTints[coverIndex(book.coverPreset)] }]} />}
-          <Text numberOfLines={1} style={[styles.chipText, checked && styles.chipTextOn]}>{book.name}</Text>
+          <Text maxFontSizeMultiplier={2} numberOfLines={1} style={[styles.chipText, checked && styles.chipTextOn]}>{book.name}</Text>
         </PressBox>;
       })}
     </ScrollView>}
     <View style={[styles.box, focused && styles.boxFocused]}>
-      <TextInput ref={input} testID="typingInput" accessibilityLabel="빠른 메모" style={styles.input} multiline
-        placeholder={notebookName ? `${notebookName}에 적기` : '아이디어를 적거나 붙여넣기'} placeholderTextColor={tokens.muted} selectionColor={tokens.ink}
-        editable={!disabled} value={draft} onChangeText={changeDraft}
-        onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} />
-      {files.length + links.length > 0 && <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
-        accessibilityLabel="첨부" contentContainerStyle={styles.drafts}>
-        {files.map((file) => <View key={file.uri} testID="draftChip" style={styles.draft}>
-          {file.type.startsWith('image/') ? <Image source={{ uri: file.uri }} style={styles.thumb} />
-            : <View style={styles.thumb}><Text style={styles.thumbText}>{file.type.startsWith('video/') ? 'V' : 'M'}</Text></View>}
-          <Text numberOfLines={1} style={styles.draftName}>{file.name}</Text>
-          <IconButton icon="close" label={`${file.name} 제거`} disabled={saving} onPress={() => {
-            setFiles(files.filter((other) => other !== file));
-            discardTemp(file);
-          }} />
-        </View>)}
-        {links.map((url, index) => <View key={index} testID="draftChip" style={styles.draft}>
-          <Text numberOfLines={1} style={styles.draftName}>{url}</Text>
-          <IconButton icon="close" label="링크 제거" disabled={saving} onPress={() => setLinks(links.filter((_, other) => other !== index))} />
-        </View>)}
-      </ScrollView>}
-      {address !== null && <View style={styles.linkBar}>
-        <TextInput ref={linkInput} testID="linkInput" accessibilityLabel="링크 주소" placeholder="https://" placeholderTextColor={tokens.muted}
-          selectionColor={tokens.ink} style={styles.linkInput} autoCapitalize="none" autoCorrect={false} keyboardType="url"
-          submitBehavior="submit" value={address} editable={!saving} onChangeText={setAddress} onSubmitEditing={addLink} />
-        <PressBox disabled={saving} style={styles.linkAdd} onPress={addLink}><Text style={styles.linkAddText}>추가</Text></PressBox>
-        <IconButton icon="close" label="링크 입력 닫기" disabled={saving} onPress={() => { setAddress(null); setError(''); }} />
-      </View>}
-      <View accessibilityLiveRegion="assertive">
-        {!!error && <Text testID="quickError" accessibilityRole="alert" style={styles.error}>{error}</Text>}
+      {/* 받침이 기본 높이를 정한다. 키보드와 큰 글자로 자리가 모자라면 입력창부터 줄고 저장 줄은 남는다. */}
+      <View style={[styles.inputRow, { maxHeight }]}>
+        <View style={{ height }} />
+        <TextInput ref={input} testID="typingInput" accessibilityLabel="빠른 메모" style={[styles.input, { lineHeight }]} multiline
+          placeholder={notebookName ? `${notebookName}에 적기` : '아이디어를 적거나 붙여넣기'} placeholderTextColor={tokens.muted} selectionColor={tokens.ink}
+          editable={!disabled} value={draft} onChangeText={changeDraft}
+          onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} />
       </View>
+      {/* 자리가 모자라면 이 안에서 밀린다. 방금 더한 첨부·주소 칸·오류가 보이게 끝을 맞춘다. */}
+      <ScrollView ref={extras} style={styles.extras} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
+        alwaysBounceVertical={false} onLayout={showLatest} onContentSizeChange={showLatest}>
+        {files.length + links.length > 0 && <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+          accessibilityLabel="첨부" contentContainerStyle={styles.drafts}>
+          {files.map((file) => <View key={file.uri} testID="draftChip" style={styles.draft}>
+            {file.type.startsWith('image/') ? <Image source={{ uri: file.uri }} style={styles.thumb} />
+              : <View style={styles.thumb}><Text style={styles.thumbText}>{file.type.startsWith('video/') ? 'V' : 'M'}</Text></View>}
+            <Text numberOfLines={1} style={styles.draftName}>{file.name}</Text>
+            <IconButton icon="close" label={`${file.name} 제거`} disabled={saving} onPress={() => {
+              setFiles(files.filter((other) => other !== file));
+              discardTemp(file);
+            }} />
+          </View>)}
+          {links.map((url, index) => <View key={index} testID="draftChip" style={styles.draft}>
+            <Text numberOfLines={1} style={styles.draftName}>{url}</Text>
+            <IconButton icon="close" label="링크 제거" disabled={saving} onPress={() => setLinks(links.filter((_, other) => other !== index))} />
+          </View>)}
+        </ScrollView>}
+        {address !== null && <View style={styles.linkBar}>
+          <TextInput ref={linkInput} testID="linkInput" accessibilityLabel="링크 주소" placeholder="https://" placeholderTextColor={tokens.muted}
+            selectionColor={tokens.ink} style={styles.linkInput} autoCapitalize="none" autoCorrect={false} keyboardType="url"
+            submitBehavior="submit" value={address} editable={!saving} onChangeText={setAddress} onSubmitEditing={addLink} />
+          <PressBox disabled={saving} style={styles.linkAdd} onPress={addLink}><Text style={styles.linkAddText}>추가</Text></PressBox>
+          <IconButton icon="close" label="링크 입력 닫기" disabled={saving} onPress={() => { setAddress(null); setError(''); }} />
+        </View>}
+        <View accessibilityLiveRegion="assertive">
+          {!!error && <Text testID="quickError" maxFontSizeMultiplier={2} accessibilityRole="alert" style={styles.error}>{error}</Text>}
+        </View>
+      </ScrollView>
       <View style={styles.foot}>
         <IconButton testID="mediaAddBtn" icon="paperclip" label="미디어 추가" disabled={off} onPress={() => setMenu(true)} />
         {/* 이름을 직접 적지 않으면 Android에서 busy가 풀린 뒤에도 낭독 이름이 busy로 남는다. */}
         <PressBox testID="typingSaveBtn" accessibilityLabel="저장" accessibilityState={{ disabled: off, busy: saving }}
           disabled={off} style={[styles.save, off && styles.saveOff]} onPress={() => void submit()}>
-          <Text style={[styles.saveText, off && styles.saveTextOff]}>저장</Text>
+          <Text maxFontSizeMultiplier={2} style={[styles.saveText, off && styles.saveTextOff]}>저장</Text>
         </PressBox>
       </View>
     </View>
@@ -192,9 +204,9 @@ export default function TypingDock({
 }
 
 const styles = StyleSheet.create({
-  dock: { paddingTop: 8, paddingHorizontal: tokens.gutter, borderTopWidth: 1, borderTopColor: tokens.line },
+  dock: { flexShrink: 1, paddingTop: 8, paddingHorizontal: tokens.gutter, borderTopWidth: 1, borderTopColor: tokens.line },
   // 가로 목록은 화면 끝까지 밀리고, 첫 항목만 본문 여백에 맞춘다.
-  bleed: { flexGrow: 0, marginHorizontal: -tokens.gutter },
+  bleed: { flexGrow: 0, flexShrink: 0, marginHorizontal: -tokens.gutter },
   chips: { gap: 8, paddingTop: 2, paddingBottom: 10, paddingHorizontal: tokens.gutter },
   chip: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minWidth: 44, maxWidth: 180, minHeight: 44,
@@ -205,14 +217,13 @@ const styles = StyleSheet.create({
   chipTextOn: { fontWeight: '700' },
   dot: { width: 8, height: 8, borderRadius: 4 },
   box: {
-    backgroundColor: tokens.paper, borderWidth: 1, borderColor: tokens.seamHairline, borderRadius: tokens.radiusBlock,
+    flexShrink: 1, backgroundColor: tokens.paper, borderWidth: 1, borderColor: tokens.seamHairline, borderRadius: tokens.radiusBlock,
     boxShadow: tokens.shadowAmbient, paddingTop: 4, paddingHorizontal: 10, paddingBottom: 10,
   },
   boxFocused: { borderColor: tokens.selectLine },
-  input: {
-    minHeight: 98, maxHeight: 150, paddingVertical: 10, paddingHorizontal: 4, textAlignVertical: 'top',
-    fontSize: 15, lineHeight: 24, color: tokens.ink,
-  },
+  inputRow: { flexDirection: 'row', flexShrink: 10, minHeight: 44 },
+  input: { flex: 1, paddingVertical: 10, paddingHorizontal: 4, textAlignVertical: 'top', fontSize: 15, color: tokens.ink },
+  extras: { flexGrow: 0, flexShrink: 1 },
   drafts: { gap: 8, paddingTop: 2, paddingBottom: 10 },
   draft: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: 210, backgroundColor: tokens.cream },
   thumb: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
