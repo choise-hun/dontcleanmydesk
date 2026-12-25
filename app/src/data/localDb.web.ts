@@ -1,6 +1,5 @@
-import {
-  NotesError, type LocalDb, type NotesErrorCode, type StoredFile, type StoreName, type TxGot, type TxRead, type TxWrite,
-} from './notes';
+import type { LocalDb, StoredFile, StoreName, TxGot, TxRead, TxWrite } from './notes';
+import { NotesError, type NotesErrorCode } from './notesError';
 
 // files(blob)는 초기 로드에서 읽지 않는다(D24).
 const LOAD_STORES: StoreName[] = ['books', 'items', 'attachments', 'collageStates', 'meta'];
