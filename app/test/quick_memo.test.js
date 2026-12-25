@@ -18,3 +18,25 @@ test('QuickMemo uses one fixed small target on each platform', () => {
     assert.equal(source.split('dontcleanmydesk:///?compose=1').length, 2);
   }
 });
+
+test('DEF-040 공유 확장 교체는 SDK 템플릿과 플러그인 순서가 맞을 때만 된다', async () => {
+  const os = require('node:os');
+  const path = require('node:path');
+  const withShareInbox = require('../scripts/withShareInbox');
+  const { plugins } = require('../app.json').expo;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'share-'));
+  const target = path.join(root, 'expo-sharing-extension/ShareIntoViewController.swift');
+  const sdk = path.join(path.dirname(require.resolve('expo-sharing/package.json')), 'plugin/template-files/ios/ShareIntoViewController.swift');
+  const run = () => withShareInbox({ name: 'x', slug: 'x', plugins }).mods.ios.dangerous({
+    modRequest: { platformProjectRoot: root }, modResults: {},
+  });
+  try {
+    fs.mkdirSync(path.dirname(target));
+    fs.copyFileSync(sdk, target);
+    await run();
+    assert.equal(fs.readFileSync(target, 'utf8'), fs.readFileSync('scripts/ios/ShareIntoViewController.swift', 'utf8'));
+    fs.writeFileSync(target, fs.readFileSync(sdk, 'utf8') + '\n');
+    await assert.rejects(run, /템플릿이 바뀌었습니다/);
+    assert.throws(() => withShareInbox({ plugins: [...plugins].reverse() }), /앞에 있어야/);
+  } finally { fs.rmSync(root, { recursive: true }); }
+});

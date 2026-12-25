@@ -1,12 +1,19 @@
 import { randomUUID } from 'expo-crypto';
-import { File, Paths } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 import { clearSharedPayloads, getSharedPayloads } from 'expo-sharing';
 import { Platform } from 'react-native';
 import { playableExtension } from '@/data/capture';
-import { notes } from '@/data/notes';
+import { notes, type QuickItemInput } from '@/data/notes';
 import { syncEngine } from '@/data/syncEngine';
 import { enqueueMedia } from '@/features/capture/mediaQueue';
+import { Inbox, InboxIncoming } from './inbox';
 import { Incoming, type Local, type Raw } from './session';
+
+function inboxFolder() {
+  const group = Paths.appleSharedContainers?.['group.com.choisehun.dontcleanmydesk'];
+  if (!group) throw Error('group');
+  return new Directory(group, 'share-inbox');
+}
 
 function drop(file: Local) {
   try {
@@ -14,18 +21,15 @@ function drop(file: Local) {
   } catch { console.warn('[share] 임시 파일 정리 실패'); }
 }
 
-async function copy({ value, mimeType }: Raw) {
+async function copy({ value, mimeType, originalName }: Raw) {
   const url = new URL(value);
   // Android DocumentsProvider의 마지막 부분은 인코딩한 디렉터리까지 포함할 수 있다.
-  const name = decodeURIComponent(url.pathname).split('/').pop() ?? '';
+  const name = (Platform.OS === 'ios' ? originalName : decodeURIComponent(url.pathname).split('/').pop()) ?? '';
   if (!name || /[/\\\0]/.test(name) || name === '.' || name === '..') throw Error('path');
   if (Platform.OS === 'android') {
     if (url.protocol !== 'content:' || !url.host || url.hostname.startsWith('com.choisehun.dontcleanmydesk')
       || url.username || url.password) throw Error('source');
-  } else {
-    const group = Paths.appleSharedContainers['group.com.choisehun.dontcleanmydesk'];
-    if (!group || url.protocol !== 'file:' || new File(group, name).uri !== value) throw Error('source');
-  }
+  } else if (!value.startsWith(inboxFolder().uri)) throw Error('source');
   const source = new File(value);
   // iOS는 확장자가 없으면 영상·음악의 길이와 장면을 읽지 못한다.
   const extension = mimeType && !/^image\//i.test(mimeType) ? '.' + playableExtension(mimeType) : '';
@@ -37,18 +41,32 @@ async function copy({ value, mimeType }: Raw) {
   } catch (error) { drop(target); throw error; }
 }
 
-export const incoming = new Incoming({
-  read: getSharedPayloads, clear: clearSharedPayloads, copy, drop,
-  async write(input) {
+const ports = {
+  copy, drop,
+  async write(input: QuickItemInput) {
     const { item, attachments } = await notes.addQuickItem(input);
     return () => { void enqueueMedia(item.id, input.files, attachments); };
   },
-});
+};
 
-/** Android가 백그라운드 앱을 회수한 뒤의 공유는 JS가 뜨기 전에 알림이 지나간다. 받은 내용은 이 프로세스에 남아 있다. */
+// Android는 SDK가 넘긴 내용을, iOS는 우리 공유 확장이 쓴 수신함을 읽는다.
+export const incoming = Platform.OS === 'ios' ? new InboxIncoming(new Inbox({
+  names() {
+    const folder = inboxFolder();
+    return folder.exists ? folder.list().filter(entry => entry instanceof Directory).map(entry => entry.name) : [];
+  },
+  manifest: id => new File(inboxFolder(), id, 'manifest.json').textSync(),
+  uri: (id, file) => new File(inboxFolder(), id, String(file)).uri,
+  rename: (from, to) => new Directory(inboxFolder(), from).rename(to),
+  remove: name => new Directory(inboxFolder(), name).delete(),
+}), ports) : new Incoming({ ...ports, read: getSharedPayloads, clear: clearSharedPayloads });
+
+/**
+ * JS가 뜨기 전에 놓친 공유나 저장하지 못한 공유를 앱이 켜질 때 찾는다.
+ * Android는 앱이 회수돼도 받은 내용이 프로세스에 남고, iOS는 수신함에 남는다.
+ */
 export function missedShare() {
-  if (Platform.OS !== 'android') return false;
-  try { return incoming.isUnseen(getSharedPayloads()); } catch { return false; }
+  try { return incoming.isUnseen(); } catch { return false; }
 }
 
 let owner = syncEngine.getStatus().user?.id;
