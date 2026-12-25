@@ -149,3 +149,23 @@ it('MIME 불일치·빈 입력·전체 제외에서 복사와 저장을 막고 �
     expect(network).not.toHaveBeenCalled();
   } finally { network.mockRestore(); }
 });
+
+it('계정 전환 때 clear 실패 후 재전달된 이전 입력은 새 계정에 보이지 않는다', async () => {
+  const { flow, send, clear, write } = harness();
+  send(text('A'));
+  await Promise.resolve();
+  clear.mockImplementationOnce(() => { throw Error('clear'); });
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    flow.ownerChanged();
+    expect(warning).toHaveBeenCalledOnce();
+  } finally { warning.mockRestore(); }
+  flow.receive();
+  await Promise.resolve();
+  expect(flow.snapshot().phase).toBe('idle');
+  await flow.save(flow.snapshot().id, 'default');
+  expect(write).not.toHaveBeenCalled();
+  send(text('B'));
+  await Promise.resolve();
+  expect(flow.snapshot().draft?.content).toBe('B');
+});
