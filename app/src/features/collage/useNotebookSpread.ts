@@ -131,7 +131,8 @@ export function useNotebookSpread({ bookId, items, stored, hidden, userId, filte
     },
     move(placement: Placement, point: Point2D) {
       const current = view?.placements.find(p => p.itemId === placement.itemId && p.removedAt === null);
-      if (!view || !current || current.updatedAt !== placement.updatedAt || !byId.has(placement.itemId)) return;
+      // 같은 조각이 동기화되면 최신 속성 위에 이동을 적용하고, 재배치된 조각은 건드리지 않는다.
+      if (!view || !current || current.placedAt !== placement.placedAt || !byId.has(placement.itemId)) return;
       const now = Date.now();
       const moved = { ...current, ...point, pageSide: pageSide(point, aspect), z: Math.max(...visible.map(p => p.z)) + 1,
         updatedAt: Math.max(now, current.updatedAt + 1), touchedAt: now };
