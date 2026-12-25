@@ -142,7 +142,7 @@ test('E-5R-06 WASM 0KB·속지 3종·가중치 랜덤 밀도·다른 조각 섞�
   ).not.toBe(beforeIds);
   await expect(scraps).toHaveCount(10);
 
-  // 최상위 조각을 2D 드래그 → 300ms 디바운스 저장 → 새로고침 후 좌표 복원
+  // 최상위 조각을 2D 드래그 → 저장 → 새로고침 후 좌표 복원
   await expect.poll(async () => (await readStoreRow(page, 'collageStates', 'grid-book'))?.placements?.length || 0)
     .toBeGreaterThanOrEqual(10);
   const topScrap = scraps.last();
@@ -293,6 +293,27 @@ test('E-5R-09 콜라주 저장이 실패하면 변경을 간직했다가 화면�
   await page.evaluate(() => window.__restorePut());
   await page.getByRole('button', { name: '노트 목록으로' }).click();
   await expect.poll(() => storedX(page)).not.toBe(before);
+});
+
+test('FR-COL-07 손을 놓은 뒤 300ms 안에 DB 저장이 끝난다', async ({ page }) => {
+  const before = await openSolo(page);
+  await page.evaluate(() => {
+    window.__commit = new Promise(resolve => {
+      let releasedAt = null;
+      addEventListener('pointerup', () => { releasedAt = performance.now(); }, true);
+      const open = IDBDatabase.prototype.transaction;
+      IDBDatabase.prototype.transaction = function (stores, mode, options) {
+        const tx = open.call(this, stores, mode, options);
+        if (mode === 'readwrite' && [stores].flat().includes('collageStates')) {
+          tx.addEventListener('complete', () => { if (releasedAt !== null) resolve(performance.now() - releasedAt); });
+        }
+        return tx;
+      };
+    });
+  });
+  await dragScrap(page, 160);
+  expect(await page.evaluate(() => window.__commit)).toBeLessThan(300);
+  expect(await storedX(page)).not.toBe(before);
 });
 
 test('E-5R-10 드래그 직후 같은 조각을 눌러도 옮긴 위치가 유지된다', async ({ page }) => {
