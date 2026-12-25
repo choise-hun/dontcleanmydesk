@@ -51,6 +51,12 @@ export default function HomeScreen() {
   const shelf = useMemo(() => shelfBooks(books, items).filter((book) => !book.isDefault), [books, items]);
   // 고른 노트가 지워지면 책상 위로 돌아간다.
   const selected = shelf.some((book) => book.id === dest) ? dest : defaultBookId ?? '';
+  // 위젯으로 들어오면 입력이 없는 창은 닫는다. 편집기와 노트 만들기는 사용자가 끝낼 때까지 기다린다.
+  const composing = compose === '1' && !editing && !sheet;
+  if (composing && (all || menu)) {
+    setAll(false);
+    setMenu(false);
+  }
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const bottomInset = Math.max(16, insets.bottom);
 
@@ -177,7 +183,7 @@ export default function HomeScreen() {
       </>}
     </ScrollView>
     {!all && undoNotice}
-    <TypingDock composeRequest={compose === '1' && !editing && !sheet && !menu && !all ? consumeCompose : undefined}
+    <TypingDock composeRequest={composing && !menu && !all ? consumeCompose : undefined}
       disabled={status !== 'ready'} focusOnReady={status === 'ready' && items.length === 0}
       bottomInset={bottomInset} books={shelf} defaultBookId={defaultBookId ?? ''} selectedBookId={selected} onSelectBookId={setDest} onSaved={saved} />
     {menu && <BottomSheet title="더 보기" onClose={() => setMenu(false)}>

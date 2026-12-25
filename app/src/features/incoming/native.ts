@@ -2,6 +2,7 @@ import { randomUUID } from 'expo-crypto';
 import { File, Paths } from 'expo-file-system';
 import { clearSharedPayloads, getSharedPayloads } from 'expo-sharing';
 import { Platform } from 'react-native';
+import { playableExtension } from '@/data/capture';
 import { notes } from '@/data/notes';
 import { syncEngine } from '@/data/syncEngine';
 import { enqueueMedia } from '@/features/capture/mediaQueue';
@@ -26,7 +27,9 @@ async function copy({ value, mimeType }: Raw) {
     if (!group || url.protocol !== 'file:' || new File(group, name).uri !== value) throw Error('source');
   }
   const source = new File(value);
-  const target = new File(Paths.cache, 'share-' + randomUUID());
+  // iOS는 확장자가 없으면 영상·음악의 길이와 장면을 읽지 못한다.
+  const extension = mimeType && !/^image\//i.test(mimeType) ? '.' + playableExtension(mimeType) : '';
+  const target = new File(Paths.cache, 'share-' + randomUUID() + extension);
   try {
     await source.copy(target);
     if (!target.exists || !Number.isSafeInteger(target.size) || target.size < 0) throw Error('copy');
@@ -41,6 +44,12 @@ export const incoming = new Incoming({
     return () => { void enqueueMedia(item.id, input.files, attachments); };
   },
 });
+
+/** Android가 백그라운드 앱을 회수한 뒤의 공유는 JS가 뜨기 전에 알림이 지나간다. 받은 내용은 이 프로세스에 남아 있다. */
+export function missedShare() {
+  if (Platform.OS !== 'android') return false;
+  try { return getSharedPayloads().length > 0; } catch { return false; }
+}
 
 let owner = syncEngine.getStatus().user?.id;
 let localOwner: string | null = null;

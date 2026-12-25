@@ -1,8 +1,8 @@
 import { permit, shareUrl, widgetUrl } from '@/features/incoming/entry';
-import { incoming } from '@/features/incoming/native';
+import { incoming, missedShare } from '@/features/incoming/native';
 
-export async function redirectSystemPath({ path }: { path: string | null; initial: boolean }) {
-  if (path === shareUrl) {
+export async function redirectSystemPath({ path, initial }: { path: string | null; initial: boolean }) {
+  if (path === shareUrl || (initial && missedShare())) {
     incoming.receive();
     return await permit('share') && incoming.snapshot().phase !== 'idle' ? '/capture' : null;
   }

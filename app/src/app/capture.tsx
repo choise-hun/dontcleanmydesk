@@ -1,6 +1,6 @@
 import { Stack, usePreventRemove, useRouter } from 'expo-router';
-import { useEffect, useState, useSyncExternalStore } from 'react';
-import { AccessibilityInfo, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react';
+import { AccessibilityInfo, BackHandler, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { notes, NotesError, useNotes } from '@/data/notes';
@@ -54,6 +54,16 @@ export default function Capture() {
     else incoming.discard(id);
   }
   usePreventRemove(!done, close);
+  // 공유로 앱이 켜지면 이 화면이 첫 화면이라 Android 뒤로가기가 위 확인을 거치지 않고 앱을 닫는다.
+  const back = useEffectEvent(() => {
+    if (done) return false;
+    close();
+    return true;
+  });
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => back());
+    return () => subscription.remove();
+  }, []);
   useEntryGuard(() => {
     if (saving) cancelWidget();
     else if (!done) show({ id, kind: 'discard' });
