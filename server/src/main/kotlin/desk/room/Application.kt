@@ -5,7 +5,6 @@ import desk.room.v1.V1ErrorCode
 import desk.room.v1.V1Services
 import desk.room.v1.isV1Path
 import desk.room.v1.respondV1Error
-import desk.room.v1.v1AuthRoutes
 import desk.room.v1.v1LinkPreviewRoute
 import desk.room.v1.v1SyncRoutes
 import desk.room.v1.v1UploadRoutes
@@ -115,8 +114,6 @@ fun Application.module(deps: Deps) {
         allowHeader(HttpHeaders.ContentType)
         allowMethod(HttpMethod.Put)
         allowMethod(HttpMethod.Post)
-        // refresh 쿠키(Q-31)는 명시한 origin 에서만 받는다. "*" 와 자격 증명은 함께 쓸 수 없다.
-        if ("*" !in deps.corsOrigins) allowCredentials = true
     }
     // `/api/*` 는 기존 `{"error": "..."}` 를 그대로 쓰고, `/v1/*` 만 `{"error": {"code", "message"}}` 규격을 쓴다(H-ARCH-04).
     install(StatusPages) {
@@ -165,7 +162,6 @@ fun Application.module(deps: Deps) {
         get("/health") { call.respondText("ok") }
 
         route("/v1") {
-            v1AuthRoutes(v1)
             v1LinkPreviewRoute(v1)
             v1SyncRoutes(v1)
             v1UploadRoutes(v1)

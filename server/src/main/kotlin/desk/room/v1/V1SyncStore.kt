@@ -114,7 +114,7 @@ internal class V1SyncStore(
     }
 
     private fun lockAccount(connection: Connection, userId: String) {
-        connection.prepareStatement("SELECT id FROM v1_users WHERE id = ? AND deleted_at IS NULL FOR UPDATE").use { sql ->
+        connection.prepareStatement("SELECT id FROM v1_accounts WHERE id = ? AND deleted_at IS NULL FOR UPDATE").use { sql ->
             sql.setString(1, userId)
             sql.executeQuery().use {
                 if (!it.next()) throw v1Error(V1ErrorCode.UNAUTHORIZED, "로그인이 필요해요.")
@@ -266,11 +266,11 @@ internal class V1SyncStore(
 
 internal fun Route.v1SyncRoutes(services: V1Services) {
     post("/sync/push") {
-        val userId = call.requireV1User(services.auth)
+        val userId = call.requireV1User(services.accounts)
         call.respond(services.sync.push(userId, call.receive<SyncPushRequest>()))
     }
     get("/sync/pull") {
-        val userId = call.requireV1User(services.auth)
+        val userId = call.requireV1User(services.accounts)
         val raw = call.request.queryParameters["cursor"]
         val cursor = if (raw == null) 0L else raw.toLongOrNull()?.takeIf { it >= 0 }
             ?: throw v1Error(V1ErrorCode.VALIDATION_FAILED, "동기화 커서가 올바르지 않아요.")

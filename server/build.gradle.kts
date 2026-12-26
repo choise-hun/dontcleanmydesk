@@ -7,11 +7,25 @@ plugins {
 group = "desk.room"
 version = "0.1.0"
 
-repositories { mavenCentral() }
+repositories {
+    mavenCentral()
+    // auth-kit은 GitHub Release의 jar로 받는다. 해시는 gradle/verification-metadata.xml이 대조한다
+    exclusiveContent {
+        forRepository {
+            ivy {
+                url = uri("https://github.com/choise-hun/auth-kit/releases/download")
+                patternLayout { artifact("v[revision]/[artifact]-[revision].[ext]") }
+                metadataSources { artifact() }
+            }
+        }
+        filter { includeGroup("authkit") }
+    }
+}
 
 val ktor = "3.5.2"
 
 dependencies {
+    implementation("authkit:auth-kit-jvm:0.1.0")
     implementation("io.ktor:ktor-server-core:$ktor")
     implementation("io.ktor:ktor-server-netty:$ktor")
     implementation("io.ktor:ktor-server-content-negotiation:$ktor")

@@ -48,18 +48,14 @@ class V1UploadTest {
     private val clock = TestClock()
     private val root = Files.createTempDirectory("wp32-objects")
     private val deps = testDeps(clock, objectRoot = root)
-    private val jwt = checkNotNull(deps.v1).jwt
-    private lateinit var a: String
-    private lateinit var b: String
+    private val a = UUID.randomUUID().toString()
+    private val b = UUID.randomUUID().toString()
 
     @OptIn(ExperimentalPathApi::class)
     private fun app(block: suspend ApplicationTestBuilder.() -> Unit) {
         try {
             testApplication {
                 application { module(deps) }
-                val auth = checkNotNull(deps.v1).auth
-                a = auth.register("a@example.test", "test-password").user.id
-                b = auth.register("b@example.test", "test-password").user.id
                 block()
             }
         } finally {
@@ -73,7 +69,7 @@ class V1UploadTest {
         type: String = "image/png",
         bytes: Long = 4,
     ) = client.post("/v1/uploads/presign") {
-        user?.let { bearerAuth(jwt.issue(it)) }
+        user?.let { bearerAuth(V1TestTokens.issue(it, clock.now)) }
         contentType(ContentType.Application.Json)
         setBody("""{"purpose":"$purpose","mimeType":"$type","bytes":$bytes}""")
     }
@@ -91,7 +87,7 @@ class V1UploadTest {
 
     private suspend fun ApplicationTestBuilder.file(key: String, user: String? = a) =
         createClient { followRedirects = false }.get("/v1/files/$key") {
-            user?.let { bearerAuth(jwt.issue(it)) }
+            user?.let { bearerAuth(V1TestTokens.issue(it, clock.now)) }
         }
 
     private suspend fun HttpResponse.assertError(status: HttpStatusCode, code: String) {

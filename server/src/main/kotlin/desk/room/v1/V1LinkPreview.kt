@@ -199,7 +199,7 @@ private fun ApplicationCall.clientIp(trustForwardedFor: Boolean): String {
 fun Route.v1LinkPreviewRoute(svc: V1Services) {
     get("/link-preview") {
         // 로그인 사용자는 userId, 아니면 IP 로 센다. 잘못된 토큰은 익명으로 본다.
-        val userId = call.optionalV1User(svc.auth)
+        val userId = call.optionalV1User(svc.accounts)
         val retryAfter = if (userId != null) svc.limiter.tryAcquire("u:$userId", PREVIEW_USER_LIMIT)
         else svc.limiter.tryAcquire("ip:${call.clientIp(svc.config.trustForwardedFor)}", PREVIEW_IP_LIMIT)
         if (retryAfter != null) {
