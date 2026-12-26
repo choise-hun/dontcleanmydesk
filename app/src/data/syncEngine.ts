@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-import { type AuthPort, type AuthResult, isAuthFailure } from '@/platform/authCore';
+import { type AuthPort, type AuthResult, isAuthFailure, linkCode } from '@/platform/authCore';
 import { authPort } from '@/platform/authPort';
 import { transport } from '@/platform/transport';
 
@@ -83,6 +83,7 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
   let platform: PlatformEvents | undefined;
   let authOperation = Promise.resolve();
   let authAbort: AbortController | undefined;
+  let completing: { code: string | null; result: Promise<boolean> } | undefined;
   let debounce: Timer | undefined;
   let interval: ReturnType<typeof setInterval> | undefined;
   const previews = new Map<string, { url: string; abort: AbortController }>();
@@ -415,9 +416,18 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
       clearSession();
       return Boolean(await signInWith((active) => auth.signUp(email, password, active), signal));
     },
-    /** 메일 링크로 돌아온 주소. 비밀번호 재설정이면 true */
-    async completeSignIn(url: string) {
-      return Boolean((await signInWith(() => auth.complete(url)))?.recovery);
+    /** Google 로그인 화면을 열고 돌아온 주소를 준다. 화면이 열려 있는 동안 다른 로그인 작업을 막지 않는다. */
+    signInWithGoogle: (signal: AbortSignal) => auth.signInWithGoogle(signal),
+    /**
+     * 메일 링크나 Google에서 돌아온 주소. 비밀번호 재설정이면 true.
+     * Android는 같은 주소가 인증 창과 딥링크 두 길로 온다. 따로 처리하면 뒤의 것이 앞의 것을 취소해 로그아웃시킨다.
+     */
+    completeSignIn(url: string): Promise<boolean> {
+      const code = linkCode(url);
+      if (!code || completing?.code !== code) {
+        completing = { code, result: signInWith(() => auth.complete(url)).then((result) => Boolean(result?.recovery)) };
+      }
+      return completing.result;
     },
     requestPasswordReset: (email: string, signal: AbortSignal) =>
       withAuthLock(signal, () => auth.requestPasswordReset(email, signal)),

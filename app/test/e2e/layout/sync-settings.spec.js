@@ -360,6 +360,91 @@ test('E-66 비밀번호 재설정 링크로 돌아와 새 비밀번호를 정하
   await expect(page.locator('#settings')).toContainText(email);
 });
 
+test('E-68 Google 로그인: 이동과 복귀, 로그인 전 노트 유지, Google 토큰 미저장', async ({ page }) => {
+  const email = `ak6c-${randomUUID()}@example.test`;
+  const addresses = [];
+  page.on('framenavigated', (frame) => { if (frame === page.mainFrame()) addresses.push(frame.url()); });
+  await openHome(page);
+  await saveMemo(page, '로그인 전에 쓴 메모');
+  await openSettings(page);
+  await page.locator('#settingsLogin').click();
+  await page.locator('#loginGoogle').click();
+  await expect(page).toHaveURL((url) => url.pathname === '/auth/v1/authorize' && url.searchParams.get('code_challenge_method') === 's256');
+  await page.locator('#account').fill(email);
+  await page.locator('#continue').click();
+  await expect(page.locator('#settings')).toContainText(email);
+  await expect(page).toHaveURL(`${HOME}/settings`);
+  await syncNow(page);
+  const saved = await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }));
+  expect(saved).toContain('refresh_token');
+  expect(saved).not.toContain('provider_token');
+  expect(saved).not.toContain('fake-google-provider-token');
+  await page.locator('#settingsBack').click();
+  await expect(rows(page)).toContainText('로그인 전에 쓴 메모');
+  await page.reload();
+  await openSettings(page);
+  await expect(page.locator('#settings')).toContainText(email);
+  await page.goBack();
+  expect(page.url()).not.toContain('code=');
+  expect(addresses.at(-1)).not.toContain('code=');
+});
+
+test('E-68 Google 로그인 취소, 오류, 뒤로가기를 안내하고 노트와 이메일 로그인을 유지한다', async ({ page }) => {
+  await openHome(page);
+  await saveMemo(page, '취소해도 남는 메모');
+  await page.goto(`${HOME}/login`);
+  const notice = page.locator('#loginGoogleNotice');
+  const returnWith = async (button) => {
+    await page.locator('#loginGoogle').click();
+    await page.locator(button).click();
+  };
+  await returnWith('#cancel');
+  await expect(notice).toHaveText('Google 로그인을 취소했어요.');
+  await expect(notice).toHaveRole('status');
+  await expect(page).toHaveURL(`${HOME}/login`);
+  await returnWith('#broken');
+  await expect(notice).toHaveText('Google 로그인을 마치지 못했어요. 잠시 후 다시 시도해 주세요.');
+  await expect(notice).toHaveRole('alert');
+  await expect(page).toHaveURL(`${HOME}/login`);
+  await expect(page.locator('#loginError')).toBeHidden();
+
+  await page.locator('#loginGoogle').click();
+  await expect(page.locator('#cancel')).toBeVisible();
+  await page.goBack();
+  await expect(page.locator('#loginGoogle')).toBeEnabled();
+  await loginForm(page, 'nobody@example.test');
+  await expect(page.locator('#loginError')).toHaveText('이메일 또는 비밀번호가 맞지 않아요.');
+  await expect(notice).toBeHidden();
+  await page.locator('#loginRegister').click();
+  await expect(page.locator('#loginGoogle')).toBeHidden();
+  expect(await savedAuth(page)).not.toContain('dcmd.auth');
+  await openHome(page);
+  await expect(rows(page)).toContainText('취소해도 남는 메모');
+});
+
+test('E-68 같은 이메일이면 Google과 이메일 로그인이 한 계정이다', async ({ page }) => {
+  const email = `ak6c-same-${randomUUID()}@example.test`;
+  await page.goto(`${HOME}/login`);
+  await signUp(page, email);
+  await expect(page.locator('#settingsSyncNow')).toBeEnabled();
+  await page.locator('#settingsLogout').click();
+  await page.locator('#settingsLogin').click();
+  await page.locator('#loginGoogle').click();
+  await page.locator('#account').fill(email);
+  await page.locator('#continue').click();
+  await expect(page.locator('#settings')).toContainText(email);
+  await syncNow(page);
+
+  // 이 브라우저의 노트가 묶인 계정이 아니면 거절하고, 노트는 그대로 둔다.
+  await page.locator('#settingsLogout').click();
+  await page.locator('#settingsLogin').click();
+  await page.locator('#loginGoogle').click();
+  await page.locator('#account').fill(`other-${email}`);
+  await page.locator('#continue').click();
+  await expect(page.locator('#loginError')).toContainText('이 브라우저의 노트는 다른 계정에 연결되어 있어요.');
+  await expect.poll(() => savedAuth(page)).toEqual([]);
+});
+
 test('E-67 갱신 서버가 멈춰도 로그인과 노트를 유지하고, 풀리면 이어서 동기화한다', async ({ page }) => {
   const email = `ak6b-down-${randomUUID()}@example.test`;
   const refreshPath = '**/auth/v1/token?grant_type=refresh_token';

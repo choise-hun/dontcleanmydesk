@@ -18,11 +18,13 @@ const json = (body: unknown, status = 200) => Response.json(body, { status });
 const errorOf = (code: string, status = 400) => Response.json({ code, message: 'server text with secret-token' },
   { status, headers: { 'X-Supabase-Api-Version': '2024-01-01' } });
 
-function setup(respond: (url: URL, init: RequestInit) => Response | Promise<Response>, saved?: ReturnType<typeof session>) {
+function setup(respond: (url: URL, init: RequestInit) => Response | Promise<Response>, saved?: ReturnType<typeof session>,
+  openLogin = vi.fn(async (): Promise<string | null> => null)) {
   const storage = memoryStorage(saved ? [[AUTH_KEY, JSON.stringify(saved)]] : []);
   const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => respond(new URL(String(input)), init ?? {}));
   const port = createAuthPort({
-    url: URL_BASE, publishableKey: 'sb_publishable_test', redirectTo: 'https://desk.example.test/login', storage, request: request as typeof fetch,
+    url: URL_BASE, publishableKey: 'sb_publishable_test', redirectTo: 'https://desk.example.test/login', storage, openLogin,
+    request: request as typeof fetch,
   });
   const bodyOf = (index = 0) => JSON.parse(String(request.mock.calls[index][1]?.body));
   return { port, storage, request, bodyOf, saved: () => storage.getItem(AUTH_KEY) as string | null };
@@ -131,7 +133,7 @@ describe('AK-6b 로그인·가입·재설정', () => {
     const other = setup(() => json(session('x')));
     expect(await codeOf(other.port.complete('/login?code=once'))).toBe('other_device');
     expect(other.request).not.toHaveBeenCalled();
-    expect(await codeOf(other.port.complete('/login?error=1'))).toBe('link_expired');
+    expect(await codeOf(other.port.complete('/login?error=access_denied&error_code=otp_expired'))).toBe('link_expired');
     const expired = setup((url) => url.pathname.endsWith('/signup') ? json({ id: 'new' }) : errorOf('flow_state_expired'));
     await expired.port.signUp('new@example.com', 'password');
     expect(await codeOf(expired.port.complete('/login?code=late'))).toBe('link_expired');
@@ -168,10 +170,68 @@ describe('AK-6b 로그인·가입·재설정', () => {
   });
 
   it('설정이 없는 빌드는 요청하지 않는다', async () => {
-    const port = createAuthPort({ url: undefined, publishableKey: undefined, redirectTo: '', storage: memoryStorage() });
+    const port = createAuthPort({ url: undefined, publishableKey: undefined, redirectTo: '', storage: memoryStorage(), openLogin: async () => null });
     expect(port.available).toBe(false);
     expect(await port.current()).toBeNull();
     expect(await codeOf(port.signIn('a@b', 'password'))).toBe('unavailable');
+  });
+});
+
+describe('AK-6c Google 로그인', () => {
+  const REDIRECT = 'https://desk.example.test/login';
+
+  it('T18 로그인 주소에 S256 PKCE와 복귀 주소를 넣고, 받은 code를 한 번만 교환한다', async () => {
+    const openLogin = vi.fn(async (_url: string, redirectTo: string): Promise<string | null> => redirectTo + '?code=google');
+    const fx = setup(() => json({ ...session('google'), provider_token: 'secret-provider', provider_refresh_token: 'secret-provider-refresh' }),
+      undefined, openLogin as never);
+    const returned = await fx.port.signInWithGoogle();
+    const [address, redirectTo] = openLogin.mock.calls[0];
+    const url = new URL(address);
+    expect(url.origin + url.pathname).toBe(URL_BASE + '/auth/v1/authorize');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      provider: 'google', redirect_to: REDIRECT, prompt: 'select_account',
+      code_challenge_method: 's256', code_challenge: expect.stringMatching(/^[\w-]{43}$/),
+    });
+    expect(redirectTo).toBe(REDIRECT);
+    expect(fx.request).not.toHaveBeenCalled();
+    // Android는 인증 창과 딥링크로 같은 code가 두 번 온다.
+    const [first, second] = await Promise.all([fx.port.complete(returned), fx.port.complete('/login?code=google')]);
+    expect(first).toEqual(second);
+    expect(first).toMatchObject({ user: { id: 'owner' }, recovery: false });
+    expect(fx.request).toHaveBeenCalledOnce();
+    // A10: Google의 토큰은 저장하지 않는다.
+    expect(JSON.parse(fx.saved()!)).toMatchObject({ refresh_token: 'refresh-google', user: { id: 'owner' } });
+    expect(fx.saved()).not.toContain('provider');
+    expect(JSON.stringify(first)).not.toContain('secret-provider');
+  });
+
+  it('창을 닫으면 취소, 창을 열지 못하면 실패로 알린다', async () => {
+    expect(await codeOf(setup(() => json({})).port.signInWithGoogle())).toBe('google_cancelled');
+    const broken = setup(() => json({}), undefined, vi.fn(async () => { throw new Error('secret-token'); }));
+    expect(await codeOf(broken.port.signInWithGoogle())).toBe('google_failed');
+  });
+
+  it('화면을 떠났으면 창을 열지 않는다', async () => {
+    const openLogin = vi.fn(async () => null);
+    const abort = new AbortController();
+    const signing = codeOf(setup(() => json({}), undefined, openLogin).port.signInWithGoogle(abort.signal));
+    abort.abort();
+    expect(await signing).not.toBe('ok');
+    expect(openLogin).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['?error=access_denied&error_description=denied', 'google_cancelled'],
+    ['?error=access_denied&error_code=', 'google_cancelled'],
+    ['?error=server_error&error_code=unexpected_failure', 'google_failed'],
+    ['?error=access_denied&error_code=signup_disabled', 'google_failed'],
+    ['?error=invalid_request&error_code=bad_oauth_state', 'google_failed'],
+    ['?error=access_denied&error_code=otp_expired', 'link_expired'],
+    ['', 'link_expired'],
+  ])('복귀 주소 %s는 %s로 알린다', async (query, expected) => {
+    const fx = setup(() => json({}));
+    expect(await codeOf(fx.port.complete(REDIRECT + query))).toBe(expected);
+    expect(fx.request).not.toHaveBeenCalled();
   });
 });
 

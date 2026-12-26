@@ -21,6 +21,9 @@
   --select-line: rgba(97, 101, 108, 0.50);
   --good: #1B7A43;
   --bad: #C62828;
+  --google-bg: #F2F2F2;
+  --google-line: #F2F2F2;
+  --google-ink: #1F1F1F;
   --scrim: rgba(22, 24, 27, 0.42);
   --shadow-cover: 3px 3px 0 #141516;
   --shadow-ambient: none;
@@ -98,6 +101,9 @@
   --select-line: rgba(154, 160, 168, 0.50);
   --good: #4CAF50;
   --bad: #EF5350;
+  --google-bg: #131314;
+  --google-line: #8E918F;
+  --google-ink: #E3E3E3;
   --scrim: rgba(0, 0, 0, 0.65);
   --shadow-cover: 3px 3px 0 #ECEEF0;
   --shadow-ambient: none;
@@ -176,6 +182,9 @@
     --select-line: rgba(154, 160, 168, 0.50);
     --good: #4CAF50;
     --bad: #EF5350;
+    --google-bg: #131314;
+    --google-line: #8E918F;
+    --google-ink: #E3E3E3;
     --scrim: rgba(0, 0, 0, 0.65);
     --shadow-cover: 3px 3px 0 #ECEEF0;
     --shadow-ambient: none;

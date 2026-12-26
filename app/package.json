@@ -26,6 +26,7 @@
     "expo-status-bar": "~58.0.3",
     "expo-system-ui": "58.0.6",
     "expo-video": "58.0.12",
+    "expo-web-browser": "58.0.6",
     "expo-widgets": "58.0.34",
     "matter-js": "^0.20.0",
     "react": "19.3.0",

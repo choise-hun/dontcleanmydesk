@@ -97,12 +97,20 @@ it('Android에서 앱이 뜨기 전에 놓친 공유는 첫 진입 때 연다', 
 it.each([
   ['dontcleanmydesk://login?code=a%2Bb', '/login?code=a%2Bb'], ['dontcleanmydesk://login/?code=x#', '/login?code=x'],
   ['dontcleanmydesk:///login?error=access_denied&error_code=otp_expired', '/login?error=access_denied&error_code=otp_expired'],
+  ['dontcleanmydesk://login?error=access_denied#error=access_denied', '/login?error=access_denied'],
   ['dontcleanmydesk://login', '/login'], ['dontcleanmydesk://login-other?code=x', 'dontcleanmydesk://login-other?code=x'],
 ])('메일 링크 %s는 %s로 연다', async (path, expected) => {
   // 밀린 공유가 있어도 한 번만 쓸 수 있는 code를 먼저 연다.
   world.raw = expected.startsWith('/login') ? [{ shareType: 'text', value: 'A' }] : [];
   const { redirectSystemPath } = await import('@/app/+native-intent');
   for (const initial of [true, false]) expect(await redirectSystemPath({ path, initial })).toBe(expected);
+});
+
+it('위젯과 공유 진입은 로그인 주소와 상관없이 그대로 연다', async () => {
+  const { redirectSystemPath } = await import('@/app/+native-intent');
+  expect(await redirectSystemPath({ path: 'dontcleanmydesk:///?compose=1', initial: false })).toBe('/?compose=1');
+  world.raw = [{ shareType: 'text', value: 'A' }];
+  expect(await redirectSystemPath({ path: 'dontcleanmydesk://expo-sharing', initial: false })).toBe('/capture');
 });
 
 it('Android 시작 때 이미 받은 공유는 다시 열지 않고 새 공유만 연다', async () => {

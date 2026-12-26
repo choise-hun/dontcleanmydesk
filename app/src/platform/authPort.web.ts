@@ -39,9 +39,16 @@ const storage: AuthStorage = {
 
 export const readAuthItem = () => storage.getItem(AUTH_KEY) as string | null;
 
+/** 같은 탭에서 이동한다. 뒤로가기로 이 화면이 그대로 되살아나면 취소한 것이다. */
+const openLogin = (url: string) => new Promise<null>((resolve) => {
+  window.addEventListener('pageshow', (event) => { if (event.persisted) resolve(null); });
+  location.assign(url);
+});
+
 export const authPort = createAuthPort({
   url: process.env.EXPO_PUBLIC_SUPABASE_URL,
   publishableKey: process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
   redirectTo: typeof location === 'undefined' ? '' : location.origin + '/login',
   storage,
+  openLogin,
 });
