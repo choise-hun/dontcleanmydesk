@@ -507,14 +507,11 @@ weight    = recency * staleness * fatigue
 
 ## 7. 서버 API 계약
 
-서버는 브라우저가 못 하는 세 가지만 맡는다: 외부 링크 메타데이터 수집, API 키 보호용 프록시, 계정 간 동기화. 모든 경로는 `/v1` 아래 JSON이고, 인증은 `Authorization: Bearer <JWT>`다.
+서버는 브라우저가 못 하는 세 가지만 맡는다: 외부 링크 메타데이터 수집, API 키 보호용 프록시, 계정 간 동기화. 모든 경로는 `/v1` 아래 JSON이고, 인증은 `Authorization: Bearer <JWT>`다. 가입·로그인·토큰 갱신은 앱이 desk 전용 Supabase에 직접 요청하고, 서버는 그 접근 토큰을 검증만 한다.
 
 | 메서드·경로 | 인증 | 요청 | 응답 | 단계 |
 | --- | --- | --- | --- | --- |
 | `GET /v1/link-preview?url=` | 선택 | URL | `{url, type, title, description, siteName, imageUrl}` | P3 |
-| `POST /v1/auth/login` | 없음 | Q-03에 따름 | `{accessToken, refreshToken, user}` | P3 |
-| `POST /v1/auth/refresh` | 없음 | `{refreshToken}` | `{accessToken, refreshToken}` | P3 |
-| `POST /v1/auth/logout` | 필수 | — | 204 | P3 |
 | `POST /v1/sync/push` | 필수 | `{books[], items[], attachments[], collageStates[]}` (변경된 행 전체) | `{applied[], conflicts[]}`. `conflicts`에는 서버 쪽 최신 행을 담는다 | P3 |
 | `GET /v1/sync/pull?cursor=` | 필수 | 커서(없으면 전체) | `{books[], items[], attachments[], collageStates[], nextCursor, hasMore}` | P3 |
 | `POST /v1/uploads/presign` | 필수 | `{purpose, mimeType, bytes}`. `purpose`는 `attachment` / `thumbnail` / `cover` | `{uploadUrl, remoteKey, expiresAt}` | P3 |
@@ -527,6 +524,7 @@ weight    = recency * staleness * fatigue
 - **링크 미리보기**: `og:image`, `og:title`, `og:description`, `og:site_name`을 읽고, 알려진 도메인은 oEmbed를 먼저 시도한다. 시간 제한 5초, 본문 2MB까지만 읽는다. 결과는 URL 기준 24시간 캐시한다. 실패하면 `{url, type, title: null, imageUrl: null}`을 200으로 돌려주고 클라이언트는 절차적 썸네일을 유지한다.
 - **링크 미리보기 보안**: `http`/`https`만 허용한다. 사설·루프백·링크로컬 IP로 해석되는 주소와 리다이렉트를 차단한다. 비로그인 요청은 IP당 분당 10회, 로그인 요청은 사용자당 분당 30회로 제한한다(A-15).
 - **동기화 병합**: 행마다 `updatedAt`이 더 큰 쪽을 채택한다. `collageStates`는 `placements`를 `itemId` 단위로 병합하고 placement의 `updatedAt`으로 비교한다. 삭제는 `deletedAt`이 있는 행으로 전달한다.
+- **계정**: 사용자 ID는 Supabase 사용자 ID(UUID)다. 첫 요청에서 `v1_accounts`에 행을 만들고, `deleted_at`이 있으면 401이다. 계정을 막을 때 행을 지우지 않는다. 이메일은 저장하지 않는다.
 - **커서**: 서버가 행을 받을 때마다 단조 증가 시퀀스를 붙이고, 커서는 그 시퀀스다. 기기 시계에 의존하지 않는다. 한 번에 500행까지 돌려준다.
 - **업로드**: 사전 서명 URL의 유효 시간은 10분이다. `mimeType`과 `bytes`를 FR-CLS-01, FR-CAP-07 기준으로 서버에서 다시 검증한다. `remoteKey`는 `users/{userId}/…` 형태이고 다른 사용자의 키는 403이다.
 - **오류 형식**: `{"error": {"code": "string", "message": "string"}}`. 코드는 `unauthorized`, `forbidden`, `not_found`, `validation_failed`, `rate_limited`, `payload_too_large`, `internal`.
