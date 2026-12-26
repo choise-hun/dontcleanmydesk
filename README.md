@@ -78,7 +78,7 @@ cd server && ./gradlew test        # Windows: gradlew.bat test
 - `app/src/app/` — Expo Router 기반 화면 라우트 (`/` 홈 책장+메모 칸, `/capture` 수집·공유 수신, `/collage-preview`·`/desk` 콜라주, `/settings` 설정, `/login` 로그인 등)
 - `app/src/features/` — 화면별 기능 모듈 (`home/`, `books/`, `capture/`, `editor/`, `settings/`)
 - `app/src/data/` — 로컬 우선 저장소 (`localDb.web.ts` IndexedDB, `notes.ts`, `capture.ts`, `exportZip.ts`) 및 `/v1` 서버 클라이언트·양방향 LWW 동기화 엔진 (`v1Client.ts`, `syncEngine.ts`)
-- `app/src/platform/auth*` — Supabase 이메일 로그인(`authPort`)과 세션 저장(`authSession`). SDK는 로그인할 때만 받는다
+- `app/src/platform/auth*` — Supabase 이메일·Google 로그인(`authPort`)과 세션 저장(`authSession`). SDK는 로그인할 때만 받는다
 - `app/src/core/` · `app/src/desk/` · `app/src/thumbs/` · `app/src/themes/` — 분류 규칙, Skia 콜라주(지연 로딩), 절차적 썸네일 파이프라인, 테마 매니페스트
 - `server/src/main/kotlin/desk/room/v1/` — `/v1` API (`V1Auth.kt` [auth-kit](https://github.com/choise-hun/auth-kit)으로 Supabase 토큰 검증·`v1_accounts` 계정 확인, `V1LinkPreview.kt` SSRF 차단 링크 미리보기, `V1SyncModels.kt`·`V1SyncStore.kt` LWW 동기화, `V1ObjectStorage.kt` HMAC 사전 서명 업로드/다운로드, `V1Errors.kt` 공통 에러 규격)
 - `server/src/main/kotlin/desk/room/` — Ktor 서버 진입점(`Application.kt`), 비동기 HTTP·SSRF 방어(`SafeHttp.kt`), 메타데이터 파서(`LinkMeta.kt`) 및 하위 호환 `/api/*` 레이어
