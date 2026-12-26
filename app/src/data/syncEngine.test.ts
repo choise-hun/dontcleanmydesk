@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { AuthFailure, type AuthPort, type AuthResult } from '@/platform/authCore';
+
 import { book, collage, memoryDb, NOW, placement } from './notes.testSupport';
 import { createSyncEngine } from './syncEngine';
 import { createV1Client, type V1User, type WireRows } from './v1Client';
@@ -9,11 +11,12 @@ const token = (id: string, rev: string) => 'header.' + btoa(JSON.stringify({ sub
 const emptyRows: WireRows = { books: [], items: [], attachments: [], collageStates: [] };
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
-function setup(initialUser: V1User | null = null, onFirstRefresh?: () => Response) {
+/** 저장된 세션 하나를 가진 가짜 로그인. 실제 SDK 동작은 authCore.test.ts가 본다. */
+function setup(initialUser: V1User | null = null, onFirstCurrent?: () => Promise<AuthResult | null>) {
   const db = memoryDb({ books: [book('default')] });
   let focus = () => {};
   let online = () => {};
-  let remembered: V1User | null = initialUser;
+  let stored: AuthResult | null = initialUser && { user: initialUser, accessToken: token(initialUser.id, 'old') };
   const pull = vi.fn<(cursor: number, signal: AbortSignal) => Response | Promise<Response>>(
     (cursor) => json({ ...emptyRows, nextCursor: cursor, hasMore: false }),
   );
@@ -25,21 +28,46 @@ function setup(initialUser: V1User | null = null, onFirstRefresh?: () => Respons
     conflicts: emptyRows,
     cursor: 999,
   }));
-  const refresh = vi.fn(() => json({ accessToken: token(user.id, 'new'), refreshToken: 'ignored' }));
-  if (onFirstRefresh) refresh.mockImplementationOnce(onFirstRefresh);
+  const refresh = vi.fn(async (): Promise<AuthResult> => ({ user, accessToken: token(user.id, 'new') }));
+  const current = vi.fn(async () => stored);
+  if (onFirstCurrent) current.mockImplementationOnce(onFirstCurrent);
+  const signIn = vi.fn(async (_email: string, _password: string, _signal?: AbortSignal): Promise<AuthResult> =>
+    ({ user, accessToken: token(user.id, 'old') }));
+  const signUp = vi.fn(async (): Promise<AuthResult | null> => null);
+  const complete = vi.fn(async () => ({ user, accessToken: token(user.id, 'link'), recovery: true }));
+  const revoke = vi.fn(async () => {});
+  const keep = <T extends AuthResult | null>(result: T) => {
+    if (result) stored = result;
+    return result;
+  };
+  const auth: AuthPort = {
+    available: true, current,
+    signIn: async (...args) => keep(await signIn(...args)),
+    signUp: async () => keep(await signUp()),
+    complete: async () => keep(await complete()),
+    async refresh() {
+      try {
+        return keep(await refresh());
+      } catch (error) {
+        if (error instanceof AuthFailure && error.code === 'signed_out') stored = null;
+        throw error;
+      }
+    },
+    requestPasswordReset: vi.fn(async () => {}), updatePassword: vi.fn(async () => {}),
+    async signOut(cleared) {
+      stored = null;
+      cleared?.();
+      await revoke();
+    },
+  };
   const put = vi.fn<() => Response>(() => new Response(null, { status: 204 }));
   const preview = vi.fn<(url: string) => Response>(() => json({
     type: 'link', title: 'preview', description: null, siteName: null, imageUrl: 'https://example.com/image.png',
   }));
-  const auth = vi.fn(() => json({ user, accessToken: token(user.id, 'old'), refreshToken: 'ignored' }));
   const fetcher: typeof fetch = vi.fn(async (input, init) => {
     const url = new URL(String(input));
     const signal = init?.signal as AbortSignal;
     switch (url.pathname) {
-      case '/v1/auth/login':
-      case '/v1/auth/register': return auth();
-      case '/v1/auth/logout': return new Response(null, { status: 204 });
-      case '/v1/auth/refresh': return refresh();
       case '/v1/sync/push': return push(JSON.parse(String(init?.body)), signal);
       case '/v1/sync/pull': return pull(Number(url.searchParams.get('cursor')), signal);
       case '/v1/uploads/presign': return json({
@@ -51,16 +79,15 @@ function setup(initialUser: V1User | null = null, onFirstRefresh?: () => Respons
       default: throw new Error('Unexpected request ' + url.pathname);
     }
   });
-  const engine = createSyncEngine(db.repo, createV1Client('https://api.example.com', fetcher));
+  const engine = createSyncEngine(db.repo, createV1Client('https://api.example.com', fetcher), auth);
   const stop = engine.start({
     subscribeFocus(listener) { focus = listener; return () => {}; },
     subscribeOnline(listener) { online = listener; return () => {}; },
-    readUser: () => remembered,
-    writeUser: (next) => { remembered = next; },
+    readUser: () => stored?.user ?? null,
   });
   return {
-    ...db, engine, stop, pull, push, refresh, put, preview, auth, fetcher,
-    focus: () => focus(), online: () => online(), remembered: () => remembered,
+    ...db, engine, stop, pull, push, refresh, current, signIn, signUp, complete, revoke, put, preview, auth, fetcher,
+    focus: () => focus(), online: () => online(), stored: () => stored, store: (next: AuthResult | null) => { stored = next; },
     async login() {
       await engine.login(user.email, 'example-password');
       await vi.advanceTimersByTimeAsync(0);
@@ -303,7 +330,7 @@ describe('WP-3-3 sync engine', () => {
     fx.stop();
   });
 
-  it('U-58 refreshes once on 401 and signs out if refresh fails', async () => {
+  it('U-58 refreshes once on 401 and signs out if the session is gone', async () => {
     const fx = setup();
     const unauthorized = () => json({ error: { code: 'unauthorized', message: 'expired' } }, 401);
     fx.pull.mockImplementationOnce(unauthorized);
@@ -314,7 +341,7 @@ describe('WP-3-3 sync engine', () => {
     expect(requests.map(([, init]) => new Headers(init?.headers).get('Authorization')))
       .toEqual(['Bearer ' + token(user.id, 'old'), 'Bearer ' + token(user.id, 'new')]);
     fx.pull.mockImplementationOnce(unauthorized);
-    fx.refresh.mockImplementationOnce(unauthorized);
+    fx.refresh.mockRejectedValueOnce(new AuthFailure('signed_out'));
     await fx.engine.syncNow();
     expect(fx.engine.getStatus().user).toBeNull();
     expect(fx.refresh).toHaveBeenCalledTimes(2);
@@ -322,16 +349,18 @@ describe('WP-3-3 sync engine', () => {
     fx.stop();
   });
 
-  it('WP-7B-1 keeps the session when a refresh fails for a reason other than 401', async () => {
+  it('WP-7B-1 keeps the session when a refresh fails for a reason other than a finished session', async () => {
     const fx = setup();
     await fx.login();
     const expired = () => json({ error: { code: 'unauthorized', message: 'expired' } }, 401);
-    for (const failure of [() => { throw new TypeError('Network request failed'); }, () => json({}, 503)]) {
-      fx.pull.mockImplementationOnce(expired);
-      fx.refresh.mockImplementationOnce(failure);
-      await fx.engine.syncNow();
-      expect(fx.engine.getStatus()).toMatchObject({ user, syncing: false, error: expect.any(Error) });
-    }
+    fx.pull.mockImplementationOnce(expired);
+    fx.refresh.mockRejectedValueOnce(new AuthFailure('connection'));
+    await fx.engine.syncNow();
+    expect(fx.engine.getStatus()).toMatchObject({ user, syncing: false, error: expect.any(Error) });
+    // 새 토큰도 거절되면 서버 설정 문제일 수 있다. 로그인은 남긴다.
+    fx.pull.mockImplementationOnce(expired).mockImplementationOnce(expired);
+    await fx.engine.syncNow();
+    expect(fx.engine.getStatus()).toMatchObject({ user, error: expect.any(Error) });
     fx.pull.mockImplementationOnce(expired);
     await fx.engine.syncNow();
     expect(fx.engine.getStatus()).toMatchObject({ user, error: null });
@@ -342,7 +371,7 @@ describe('WP-3-3 sync engine', () => {
     const fx = setup();
     await fx.login();
     fx.pull.mockImplementationOnce(() => json({ error: { code: 'unauthorized', message: 'expired' } }, 401));
-    fx.refresh.mockImplementationOnce(() => json({ accessToken: token('other', 'new'), refreshToken: 'ignored' }));
+    fx.refresh.mockResolvedValueOnce({ user: { id: 'other', email: 'other@example.com' }, accessToken: token('other', 'new') });
     await fx.engine.syncNow();
     expect(fx.engine.getStatus().user).toBeNull();
     fx.stop();
@@ -366,12 +395,13 @@ describe('WP-3-3 sync engine', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(fx.read()).toEqual(before);
     expect(fx.engine.getStatus().user).toBeNull();
-    fx.auth.mockReturnValueOnce(json({
-      user: { id: 'other', email: 'other@example.com' }, accessToken: token('other', 'login'),
-    }));
+    fx.signIn.mockResolvedValueOnce({ user: { id: 'other', email: 'other@example.com' }, accessToken: token('other', 'login') });
     const pushCount = fx.push.mock.calls.length;
     await expect(fx.engine.login('other@example.com', 'password')).rejects.toThrow('sync_account_mismatch');
     expect(fx.push).toHaveBeenCalledTimes(pushCount);
+    expect(fx.revoke).toHaveBeenCalledTimes(2);
+    expect(fx.stored()).toBeNull();
+    expect(fx.repo.getSnapshot().items.map(({ id }) => id)).toEqual([local.id]);
     fx.stop();
   });
 
@@ -395,25 +425,55 @@ describe('WP-3-3 sync engine', () => {
   });
 
   it('WP-7B-1 revokes the saved session when logging out before it is restored', async () => {
-    const fx = setup(user, () => json({}, 503));
+    const fx = setup(user, async () => { throw new AuthFailure('connection'); });
     await vi.advanceTimersByTimeAsync(0);
-    expect(fx.engine.getStatus().user).toBeNull();
-    await fx.engine.logout();
-    const sent = vi.mocked(fx.fetcher).mock.calls.find(([url]) => String(url).endsWith('/v1/auth/logout'));
-    expect(new Headers(sent?.[1]?.headers).get('Authorization')).toBe('Bearer ' + token(user.id, 'new'));
+    expect(fx.engine.getStatus()).toMatchObject({ user: null, error: expect.any(Error) });
+    fx.revoke.mockRejectedValueOnce(new AuthFailure('connection'));
+    await expect(fx.engine.logout()).rejects.toThrow('auth_connection');
     fx.focus();
     await vi.advanceTimersByTimeAsync(0);
-    expect(fx.refresh).toHaveBeenCalledTimes(2);
-
-    const offline = setup(user, () => json({}, 503));
-    await vi.advanceTimersByTimeAsync(0);
-    offline.refresh.mockImplementationOnce(() => { throw new TypeError('Network request failed'); });
-    await expect(offline.engine.logout()).rejects.toThrow('Network request failed');
-    offline.focus();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(offline.refresh).toHaveBeenCalledTimes(2);
+    expect(fx.current).toHaveBeenCalledOnce();
+    expect(fx.engine.getStatus().user).toBeNull();
     fx.stop();
-    offline.stop();
+  });
+
+  it('T14 다른 탭에서 계정이 바뀌면 옛 탭은 새 토큰으로 요청하지 않고 새 세션도 지우지 않는다', async () => {
+    const fx = setup();
+    await fx.login();
+    const requests = vi.mocked(fx.fetcher).mock.calls.length;
+    const other = { user: { id: 'other', email: 'other@example.com' }, accessToken: token('other', 'tab') };
+    fx.store(other);
+    await fx.repo.addTextItem('옛 탭의 글');
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(vi.mocked(fx.fetcher).mock.calls).toHaveLength(requests);
+    expect(fx.engine.getStatus().user).toBeNull();
+    expect(fx.stored()).toBe(other);
+    expect(fx.revoke).not.toHaveBeenCalled();
+    fx.stop();
+  });
+
+  it('T14 다른 탭이 갱신해 둔 토큰은 다시 갱신하지 않고 쓴다', async () => {
+    const fx = setup();
+    await fx.login();
+    fx.pull.mockImplementationOnce(() => {
+      fx.store({ user, accessToken: token(user.id, 'tab') });
+      return json({ error: { code: 'unauthorized', message: 'expired' } }, 401);
+    });
+    await fx.engine.syncNow();
+    expect(fx.refresh).not.toHaveBeenCalled();
+    expect(fx.engine.getStatus()).toMatchObject({ user, error: null });
+    fx.stop();
+  });
+
+  it('AK-6b 가입은 메일 확인 전에는 로그인하지 않고, 메일 링크로 돌아오면 동기화를 시작한다', async () => {
+    const fx = setup();
+    expect(await fx.engine.register('owner@example.com', 'password')).toBe(false);
+    expect(fx.engine.getStatus().user).toBeNull();
+    expect(await fx.engine.completeSignIn('/login?code=once')).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fx.engine.getStatus().user).toEqual(user);
+    expect(fx.push).toHaveBeenCalledOnce();
+    fx.stop();
   });
 
   it('WP-7B-1 tells listeners after the saved account is gone', async () => {
@@ -421,12 +481,12 @@ describe('WP-3-3 sync engine', () => {
       const fx = setup();
       await fx.login();
       let shown: V1User | null = user;
-      fx.engine.subscribe(() => { shown = fx.remembered(); });
+      fx.engine.subscribe(() => { shown = fx.stored()?.user ?? null; });
       if (signOut === 'logout') await fx.engine.logout();
       else {
         const expired = () => json({ error: { code: 'unauthorized', message: 'expired' } }, 401);
         fx.pull.mockImplementationOnce(expired);
-        fx.refresh.mockImplementationOnce(expired);
+        fx.refresh.mockRejectedValueOnce(new AuthFailure('signed_out'));
         await fx.engine.syncNow();
       }
       expect(shown, signOut).toBeNull();
@@ -435,25 +495,23 @@ describe('WP-3-3 sync engine', () => {
   });
 
   it('retries session restoration on focus and syncNow after transient startup failure', async () => {
-    const fx = setup(user, () => json({ error: { code: 'unavailable', message: 'retry' } }, 503));
+    const fx = setup(user, async () => { throw new AuthFailure('connection'); });
     await vi.advanceTimersByTimeAsync(0);
-    expect(fx.refresh).toHaveBeenCalledTimes(1);
+    expect(fx.current).toHaveBeenCalledTimes(1);
     expect(fx.engine.getStatus().user).toBeNull();
     expect(fx.pull).not.toHaveBeenCalled();
 
     fx.focus();
     await vi.advanceTimersByTimeAsync(0);
-    expect(fx.refresh).toHaveBeenCalledTimes(2);
     expect(fx.engine.getStatus().user).toEqual(user);
     expect(fx.pull).toHaveBeenCalledTimes(1);
     fx.stop();
 
-    const fx2 = setup(user, () => json({ error: { code: 'unavailable', message: 'retry' } }, 503));
+    const fx2 = setup(user, async () => { throw new AuthFailure('connection'); });
     await vi.advanceTimersByTimeAsync(0);
     expect(fx2.engine.getStatus().user).toBeNull();
     await fx2.engine.syncNow();
     await vi.advanceTimersByTimeAsync(0);
-    expect(fx2.refresh).toHaveBeenCalledTimes(2);
     expect(fx2.engine.getStatus().user).toEqual(user);
     expect(fx2.pull).toHaveBeenCalledTimes(1);
     fx2.stop();
