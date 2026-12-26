@@ -25,7 +25,7 @@ data class V1ErrorDetail(val code: String, val message: String)
 @Serializable
 data class V1ErrorBody(val error: V1ErrorDetail)
 
-/** 라우트·서비스에서 던지면 `/v1` 규격의 에러 응답으로 바뀐다. [status] 는 같은 코드의 다른 상태(예: 중복 가입 409)를 위한 것이다. */
+/** 라우트·서비스에서 던지면 `/v1` 규격의 에러 응답으로 바뀐다. [status] 는 같은 코드의 다른 상태를 위한 것이다. */
 class V1ApiException(
     val code: V1ErrorCode,
     message: String,

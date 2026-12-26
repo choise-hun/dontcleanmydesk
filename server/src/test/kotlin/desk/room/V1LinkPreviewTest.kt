@@ -5,14 +5,10 @@ import com.sun.net.httpserver.HttpServer
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
-import io.ktor.client.request.post
-import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
-import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.contentType
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.runBlocking
@@ -26,6 +22,7 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.time.Duration
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -251,10 +248,7 @@ class V1LinkPreviewTest {
                 assertEquals("rate_limited", code(limited.obj()))
                 assertTrue((limited.headers[HttpHeaders.RetryAfter]?.toIntOrNull() ?: 0) in 1..60)
                 // 로그인 사용자는 따로 센다: 30회까지 OK, 31번째 429
-                val reg = client.post("/v1/auth/register") {
-                    contentType(ContentType.Application.Json); setBody("""{"email":"rate@example.com","password":"correct-horse"}""")
-                }.obj()
-                val token = reg["accessToken"]!!.jsonPrimitive.content
+                val token = V1TestTokens.issue(UUID.randomUUID().toString(), clock.now)
                 repeat(30) { assertEquals(HttpStatusCode.OK, preview("${site.base}/og", token).status, "user #${it + 1}") }
                 assertEquals(HttpStatusCode.TooManyRequests, preview("${site.base}/og", token).status)
                 // 창이 지나면 다시 허용
@@ -262,6 +256,26 @@ class V1LinkPreviewTest {
                 assertEquals(HttpStatusCode.OK, preview("${site.base}/og").status)
                 // 잘못된 토큰은 익명(IP) 으로 센다
                 assertEquals(HttpStatusCode.OK, preview("${site.base}/og", "garbage").status)
+            }
+        }
+    }
+
+    @Test
+    fun `T1 다른 프로젝트의 토큰은 비로그인 한도를 쓰고, T7 SUPABASE_URL 이 없어도 비로그인으로 동작한다`() {
+        LocalSite().use { site ->
+            for (configured in listOf(true, false)) {
+                val userId = UUID.randomUUID().toString()
+                // 설정이 없으면 정상 토큰도 비로그인이다
+                val tokens = if (configured) V1TestTokens.foreign(userId, clock.now).values.toList() else listOf(V1TestTokens.issue(userId, clock.now))
+                val verifier = if (configured) V1TestTokens.verifier(clock) else null
+                app(testDeps(clock, previewHttp = localOk, verifier = verifier)) {
+                    repeat(10) { assertEquals(HttpStatusCode.OK, preview("${site.base}/og", tokens[it % tokens.size]).status) }
+                    for (token in tokens + null) {
+                        val limited = preview("${site.base}/og", token)
+                        assertEquals(HttpStatusCode.TooManyRequests, limited.status)
+                        assertEquals("rate_limited", code(limited.obj()))
+                    }
+                }
             }
         }
     }

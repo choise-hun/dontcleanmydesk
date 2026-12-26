@@ -12,8 +12,11 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -22,16 +25,15 @@ import kotlin.test.assertTrue
 
 class V1SyncTest {
     private val clock = TestClock()
-    private val deps = System.getenv("WP32_TEST_POSTGRES_URL")?.let { testDeps(clock, dbUrl = it) } ?: testDeps(clock)
-    private val services = checkNotNull(deps.v1)
+    private val deps = testDeps(clock, dbUrl = concurrencyDbUrl())
 
     private fun app(block: suspend ApplicationTestBuilder.() -> Unit) = testApplication {
         application { module(deps) }
         block()
     }
 
-    private suspend fun account(label: String) =
-        services.auth.register("$label-${java.util.UUID.randomUUID()}@example.test", "sync-test-password").user.id
+    /** 계정 행은 첫 요청에서 서버가 만든다. */
+    private fun account() = java.util.UUID.randomUUID().toString()
 
     private fun book(id: String, updatedAt: Long = 2, createdAt: Long = 1, default: Boolean = false) =
         BookDto(id, "노트 $id", default, BookView.COLLAGE, createdAt, updatedAt, period = "겨울")
@@ -56,7 +58,7 @@ class V1SyncTest {
     ) = SyncPushRequest(books, items, attachments, collages)
 
     private suspend fun ApplicationTestBuilder.requestPush(user: String?, json: String) = client.post("/v1/sync/push") {
-        user?.let { bearerAuth(services.jwt.issue(it)) }
+        user?.let { bearerAuth(V1TestTokens.issue(it, clock.now)) }
         contentType(ContentType.Application.Json)
         setBody(json)
     }
@@ -66,7 +68,7 @@ class V1SyncTest {
 
     private suspend fun ApplicationTestBuilder.pull(user: String?, cursor: String? = null) =
         client.get("/v1/sync/pull" + if (cursor == null) "" else "?cursor=$cursor") {
-            user?.let { bearerAuth(services.jwt.issue(it)) }
+            user?.let { bearerAuth(V1TestTokens.issue(it, clock.now)) }
         }
 
     private suspend inline fun <reified T> HttpResponse.decode(): T {
@@ -82,7 +84,7 @@ class V1SyncTest {
 
     @Test
     fun `S-11 all collections round trip and incremental cursor`() = app {
-        val user = account("round-trip")
+        val user = account()
         val collage = CollageStateDto("book", listOf(placement("item")), 2, 2)
         val request = batch(listOf(book("book")), listOf(item()), listOf(attachment()), listOf(collage))
         val json = Json.encodeToString(request)
@@ -116,7 +118,7 @@ class V1SyncTest {
 
     @Test
     fun `S-12 rolls back earlier collection writes when a later write fails`() = app {
-        val user = account("rollback")
+        val user = account()
         fun alter(sql: String) = deps.store.ds.connection.use { c -> c.createStatement().use { it.execute(sql) } }
         val failed = batch(books = listOf(book("book")), items = listOf(item(id = "rollback-sentinel")))
         alter("ALTER TABLE v1_items ADD CONSTRAINT wp32_test_rollback CHECK (id <> 'rollback-sentinel')")
@@ -133,7 +135,7 @@ class V1SyncTest {
 
     @Test
     fun `S-12 stale and equal LWW conflict, tombstone propagates`() = app {
-        val user = account("lww")
+        val user = account()
         val original = item(updatedAt = 10)
         val cursor = push(user, batch(items = listOf(original))).cursor
         val retry = push(user, batch(items = listOf(item(updatedAt = 9), original.copy(title = "equal"))))
@@ -148,7 +150,7 @@ class V1SyncTest {
 
     @Test
     fun `S-13 merges placements independently and keeps the newer removal`() = app {
-        val user = account("placements")
+        val user = account()
         val first = placement("one")
         val second = placement("two")
         val third = placement("three")
@@ -183,7 +185,7 @@ class V1SyncTest {
 
     @Test
     fun `S-14 concurrent pushes leave one default and return a demotion`() = app {
-        val user = account("default")
+        val user = account()
         val earliest = book("a", updatedAt = clock.now + 10, default = true)
         val tie = book("b", updatedAt = clock.now + 10, default = true)
         val later = book("later", updatedAt = 3, createdAt = 2, default = true)
@@ -203,8 +205,56 @@ class V1SyncTest {
     }
 
     @Test
+    fun `T5 push waits for the account row lock and other accounts do not`() = app {
+        val user = account()
+        val other = account()
+        push(user, batch(books = listOf(book("first"))))
+        push(other, batch(books = listOf(book("first"))))
+        coroutineScope {
+            deps.store.ds.connection.use { holder ->
+                holder.autoCommit = false
+                holder.prepareStatement("SELECT id FROM v1_accounts WHERE id = ? FOR UPDATE").use {
+                    it.setString(1, user)
+                    it.executeQuery().use { rows -> assertTrue(rows.next()) }
+                }
+                val waiting = async(Dispatchers.IO) { push(user, batch(books = listOf(book("second")))) }
+                push(other, batch(books = listOf(book("second"))))
+                delay(300)
+                assertFalse(waiting.isCompleted, "잠금을 쥔 동안 같은 계정의 push가 끝나면 안 된다")
+                holder.rollback()
+                assertEquals(listOf("second"), waiting.await().applied.books)
+            }
+        }
+    }
+
+    @Test
+    fun `T5 a reader following the cursor sees every concurrent push`() = app {
+        repeat(5) {
+            val user = account()
+            val expected = List(24) { "book-$it" }.toSet()
+            val seen = mutableListOf<String>()
+            coroutineScope {
+                val writers = expected.map { id ->
+                    async(Dispatchers.IO) { push(user, batch(books = listOf(book(id)), items = List(5) { item("$id-item-$it") })) }
+                }
+                var cursor = 0L
+                while (true) {
+                    val finished = writers.all { it.isCompleted }
+                    val page = pull(user, cursor.toString()).decode<SyncPullResponse>()
+                    seen += page.books.map { it.id }
+                    cursor = page.nextCursor
+                    if (finished && !page.hasMore) break
+                }
+                assertEquals(24, writers.awaitAll().map { it.cursor }.toSet().size)
+            }
+            assertEquals(expected, seen.toSet())
+            assertEquals(expected.size, seen.size)
+        }
+    }
+
+    @Test
     fun `S-15 limits push and paginates a mixed 505 row dataset`() = app {
-        val user = account("pages")
+        val user = account()
         val books = List(499) { book("book-$it") }
         val rejected = batch(books, listOf(item()), List(5) { attachment("attachment-$it") })
         requestPush(user, Json.encodeToString(rejected)).assertError(HttpStatusCode.BadRequest, "validation_failed")
@@ -227,8 +277,8 @@ class V1SyncTest {
 
     @Test
     fun `S-16 separates users even with identical IDs and forged owner fields`() = app {
-        val a = account("owner-a")
-        val b = account("owner-b")
+        val a = account()
+        val b = account()
         val ownerData = batch(listOf(book("book")), listOf(item()), listOf(attachment()), listOf(CollageStateDto("book", emptyList(), 2, 2)))
         val aCursor = push(a, ownerData).cursor
         pull(null).assertError(HttpStatusCode.Unauthorized, "unauthorized")

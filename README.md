@@ -6,7 +6,7 @@
 
 ```text
 app/                Expo(React Native) + Expo Router — 웹·모바일 공용 클라이언트
-server/             Kotlin(Ktor) — /v1 JWT 인증, 링크 미리보기(SSRF 방어), LWW 동기화, 파일 저장소
+server/             Kotlin(Ktor) — /v1 Supabase 토큰 검증, 링크 미리보기(SSRF 방어), LWW 동기화, 파일 저장소
 docs/               요구사항 정의서(requirements.md) 및 UI 레퍼런스(references/)
 계획/               상용 서비스 로드맵 및 단계별 계획(상용_서비스_계획.md)
 개발산출물/         단계별 구현 명세·진행·결과·시안 문서
@@ -44,9 +44,9 @@ docker compose up --build
 | `PORT` / `HOST` | `8787` / `0.0.0.0` | 서버 바인딩 포트 및 호스트 |
 | `DB_URL`, `DB_USER`, `DB_PASSWORD` | H2 파일(`./data/messy-room`, PostgreSQL 모드) | PostgreSQL 연결 시 `jdbc:postgresql://…` |
 | `FILES_DIR` | `./data/files` | 미디어 원본 및 `/v1` 사전 서명 객체(`.v1-objects`) 저장 경로 |
-| `CORS_ORIGINS` | `*` | 쉼표 구분 허용 출처. Refresh 쿠키(`SameSite=Lax`)를 쓰려면 명시적 origin 지정 필요 |
-| `JWT_SECRET` | 미설정 시 개발용 임시 키 생성 | `/v1` JWT(HS256) 및 사전 서명 토큰 서명 키 (운영 시 32바이트 이상 필수) |
-| `COOKIE_SECURE` | `false` | HTTPS 환경에서 Refresh 쿠키 `Secure` 속성 활성화 시 `true` |
+| `CORS_ORIGINS` | `*` | 쉼표 구분 허용 출처 |
+| `SUPABASE_URL` | 없음 | desk 전용 Supabase 프로젝트 주소. 없으면 경고를 남기고 켜지며, 로그인이 필요한 `/v1` 경로는 모두 401 |
+| `FILE_SIGNING_SECRET` | 미설정 시 개발용 임시 키 생성 | **비밀값.** 파일 업로드·다운로드 주소의 서명 키(32바이트 이상, 짧으면 켜지지 않음) |
 | `TRUST_FORWARDED_FOR` | `false` | 리버스 프록시 뒤에서 `X-Forwarded-For` 헤더 신뢰 시 `true` |
 | `ALLOW_PRIVATE_FETCH` | `false` | 내부망 URL 가져오기 허용 (개발용) |
 
@@ -60,7 +60,7 @@ Windows 환경이라면 `JAVA_OPTS=-Djavax.net.ssl.trustStoreType=Windows-ROOT`�
 cd app && npm run typecheck && npm run lint && npm test
 cd app && npm run export:web
 
-# 서버: /v1 인증, SSRF 차단 링크 미리보기, LWW 동기화, 파일 업로드, 레거시 호환 테스트
+# 서버: /v1 토큰 검증, SSRF 차단 링크 미리보기, LWW 동기화, 파일 업로드, 레거시 호환 테스트
 cd server && ./gradlew test        # Windows: gradlew.bat test
 ```
 
@@ -70,7 +70,7 @@ cd server && ./gradlew test        # Windows: gradlew.bat test
 - `app/src/features/` — 화면별 기능 모듈 (`home/`, `books/`, `capture/`, `editor/`, `settings/`)
 - `app/src/data/` — 로컬 우선 저장소 (`localDb.web.ts` IndexedDB, `notes.ts`, `capture.ts`, `exportZip.ts`) 및 `/v1` 서버 클라이언트·양방향 LWW 동기화 엔진 (`v1Client.ts`, `syncEngine.ts`)
 - `app/src/core/` · `app/src/desk/` · `app/src/thumbs/` · `app/src/themes/` — 분류 규칙, Skia 콜라주(지연 로딩), 절차적 썸네일 파이프라인, 테마 매니페스트
-- `server/src/main/kotlin/desk/room/v1/` — `/v1` API (`V1Auth.kt` JWT/PBKDF2 인증, `V1LinkPreview.kt` SSRF 차단 링크 미리보기, `V1SyncModels.kt`·`V1SyncStore.kt` LWW 동기화, `V1ObjectStorage.kt` HMAC 사전 서명 업로드/다운로드, `V1Errors.kt` 공통 에러 규격)
+- `server/src/main/kotlin/desk/room/v1/` — `/v1` API (`V1Auth.kt` [auth-kit](https://github.com/choise-hun/auth-kit)으로 Supabase 토큰 검증·`v1_accounts` 계정 확인, `V1LinkPreview.kt` SSRF 차단 링크 미리보기, `V1SyncModels.kt`·`V1SyncStore.kt` LWW 동기화, `V1ObjectStorage.kt` HMAC 사전 서명 업로드/다운로드, `V1Errors.kt` 공통 에러 규격)
 - `server/src/main/kotlin/desk/room/` — Ktor 서버 진입점(`Application.kt`), 비동기 HTTP·SSRF 방어(`SafeHttp.kt`), 메타데이터 파서(`LinkMeta.kt`) 및 하위 호환 `/api/*` 레이어
 - `docs/requirements.md` — 아이디어 콜라주 노트 앱 요구사항 정의서 (`P1`~`P8` 단계별 범위, 용어·데이터·API 계약)
 
@@ -80,7 +80,7 @@ cd server && ./gradlew test        # Windows: gradlew.bat test
   - `WP-1`: 웹 콜라주 분위기 프로토타입 (6개 레이어, 더미 조각 10개, 끌기·밀어내기 물리)
   - `WP-2`·`WP-2B`: 홈 책장(`S-01`)·빠른 메모·노트 표지(`S-05`)·메모 에디터(`S-02`)·다중 입력·자동 분류·절차적 썸네일·로컬 IndexedDB 저장소·PWA 설치/공유 수신·사용자 표지 이미지
 - **진행 중 (`WP-3` 서버 1단계 및 클라이언트 연동):**
-  - `WP-3-1`~`WP-3-4` 구현 완료 (`/v1` 이메일+비밀번호 JWT 인증·로그인 `S-07`, SSRF 차단 링크 미리보기, LWW 양방향 동기화, 사전 서명 파일 업로드, 설정 `S-06`·북마클릿·ZIP 백업) — 통합 검증 관문 대기 중
+  - `WP-3-1`~`WP-3-4` 구현 완료 (`/v1` 인증·로그인 `S-07`, SSRF 차단 링크 미리보기, LWW 양방향 동기화, 사전 서명 파일 업로드, 설정 `S-06`·북마클릿·ZIP 백업) — 통합 검증 관문 대기 중
 - **예정 (`WP-4` ~ `WP-8`):**
   - `WP-4`: 콜라주 상태(`CollageState`) 저장·복원, 자연 순환, 쏟아내기·들춰보기
   - `WP-5`: 태그·유형 필터, 침입자 스케줄러, 순서 보기(`S-04`)

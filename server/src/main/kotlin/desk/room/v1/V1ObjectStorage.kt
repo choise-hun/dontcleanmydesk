@@ -49,6 +49,10 @@ internal class LocalSignedObjectStorage(
     secret: ByteArray,
     private val nowMillis: () -> Long = System::currentTimeMillis,
 ) : ObjectStorage {
+    init {
+        require(secret.size >= MIN_SECRET_BYTES) { "FILE_SIGNING_SECRET must be at least $MIN_SECRET_BYTES bytes" }
+    }
+
     private val root = root.toAbsolutePath().normalize()
     private val signingKey = SecretKeySpec(secret.copyOf(), "HmacSHA256")
     private val encoder = Base64.getUrlEncoder().withoutPadding()
@@ -211,6 +215,7 @@ internal class LocalSignedObjectStorage(
     }
 
     private companion object {
+        const val MIN_SECRET_BYTES = 32
         const val MIB = 1024L * 1024L
         const val TTL_MS = 600_000L
         const val MAX_TOKEN_LENGTH = 2048
@@ -232,7 +237,7 @@ internal class LocalSignedObjectStorage(
 
 internal fun Route.v1UploadRoutes(services: V1Services) {
     post("/uploads/presign") {
-        val userId = call.requireV1User(services.auth)
+        val userId = call.requireV1User(services.accounts)
         val request = call.receive<PresignRequest>()
         call.response.header(HttpHeaders.CacheControl, "private, no-store")
         call.respond(services.objects.presign(userId, request))
@@ -252,7 +257,7 @@ internal fun Route.v1UploadRoutes(services: V1Services) {
         call.respond(content)
     }
     get("/files/{remoteKey...}") {
-        val userId = call.requireV1User(services.auth)
+        val userId = call.requireV1User(services.accounts)
         val key = call.parameters.getAll("remoteKey").orEmpty().joinToString("/")
         val location = services.objects.signedDownload(userId, key)
         call.response.header(HttpHeaders.CacheControl, "private, no-store")
