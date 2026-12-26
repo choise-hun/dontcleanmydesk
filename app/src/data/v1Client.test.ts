@@ -5,71 +5,29 @@ import { createV1Client, type NativeTransport } from './v1Client';
 const BASE = 'https://api.example.com';
 const KEY = 'users/owner/attachment/object.png';
 const signal = new AbortController().signal;
-const user = { id: 'owner', email: 'owner@example.com' };
 
-function setup(respond: (path: string, init: RequestInit) => Response, refreshToken: string | null = 'r1') {
-  let token = refreshToken;
-  const log: string[] = [];
+function setup(respond: (path: string, init: RequestInit) => Response) {
   const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname } = new URL(String(input));
-    log.push(pathname);
     return respond(pathname, init ?? {});
   });
   const native = {
-    readRefreshToken: () => token,
-    saveRefreshToken: vi.fn(async (next: string | null) => {
-      await Promise.resolve();
-      token = next;
-      log.push('saved');
-    }),
     upload: vi.fn<NativeTransport['upload']>(async () => new Response(null, { status: 204 })),
     download: vi.fn<NativeTransport['download']>(async () => new Blob(['x'])),
     discard: vi.fn(async () => undefined),
   };
   const init = (index = 0) => request.mock.calls[index][1] as RequestInit;
-  return { client: createV1Client(BASE, request as typeof fetch, native), web: createV1Client(BASE, request as typeof fetch), native, request, log, init, token: () => token };
+  return { client: createV1Client(BASE, request as typeof fetch, native), web: createV1Client(BASE, request as typeof fetch), native, request, init };
 }
 
-test('앱은 refresh 토큰을 본문으로만 보내고, 새 토큰을 저장한 뒤에 결과를 준다', async () => {
-  const fx = setup(() => Response.json({ accessToken: 'a2', refreshToken: 'r2' }));
-  await fx.client.refresh(signal).then(() => fx.log.push('returned'));
-  expect(fx.log).toEqual(['/v1/auth/refresh', 'saved', 'returned']);
-  expect(fx.init()).toMatchObject({ method: 'POST', credentials: 'omit', redirect: 'error', body: JSON.stringify({ refreshToken: 'r1' }) });
-  expect(fx.token()).toBe('r2');
-});
-
-test('앱 로그인은 받은 토큰을 저장한다', async () => {
-  const fx = setup(() => Response.json({ user, accessToken: 'a1', refreshToken: 'login' }), null);
-  await fx.client.login(user.email, 'password', signal);
-  expect(fx.token()).toBe('login');
-  expect(fx.init().credentials).toBe('omit');
-});
-
-test('토큰이 없으면 갱신은 401, 로그아웃은 요청 없이 끝난다(본문 없는 로그아웃은 모든 기기를 끊는다)', async () => {
-  const fx = setup(() => new Response(null, { status: 204 }), null);
-  await expect(fx.client.refresh(signal)).rejects.toMatchObject({ status: 401 });
-  await fx.client.logout('a1', signal);
-  expect(fx.request).not.toHaveBeenCalled();
-});
-
-test('앱 로그아웃은 자기 토큰만 폐기하고, 실패하면 다시 시도할 수 있게 토큰을 남긴다', async () => {
-  let status = 401;
-  const fx = setup(() => status === 204 ? new Response(null, { status }) : Response.json({}, { status }));
-  await expect(fx.client.logout('a1', signal)).rejects.toMatchObject({ status: 401 });
-  expect(fx.token()).toBe('r1');
-  status = 204;
-  await fx.client.logout('a2', signal);
-  expect(fx.init(1).body).toBe(JSON.stringify({ refreshToken: 'r1' }));
-  expect(fx.token()).toBeNull();
-});
-
-test('웹 인증 요청은 그대로 쿠키만 쓴다', async () => {
-  const fx = setup((path) => path.endsWith('refresh') ? Response.json({ accessToken: 'a2', refreshToken: 'r2' }) : new Response(null, { status: 204 }));
-  await fx.web.refresh(signal);
-  await fx.web.logout('a1', signal);
-  expect(fx.init(0)).toMatchObject({ credentials: 'include', body: undefined });
-  expect(fx.init(1)).toMatchObject({ credentials: 'include', body: undefined });
-  expect(fx.native.saveRefreshToken).not.toHaveBeenCalled();
+test('웹과 앱 모두 쿠키를 보내지 않고 접근 토큰만 쓴다', async () => {
+  const fx = setup(() => Response.json({ nextCursor: 0, hasMore: false }));
+  await fx.client.syncPull(0, 'a1', signal);
+  await fx.web.syncPull(0, 'a1', signal);
+  for (const index of [0, 1]) {
+    expect(fx.init(index)).toMatchObject({ credentials: 'omit', redirect: 'error' });
+    expect(new Headers(fx.init(index).headers).get('Authorization')).toBe('Bearer a1');
+  }
 });
 
 test('앱 내려받기는 리다이렉트를 직접 확인하고 서명 주소만 넘긴다', async () => {

@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
+import { type AuthPort, type AuthResult, isAuthFailure } from '@/platform/authCore';
+import { authPort } from '@/platform/authPort';
 import { transport } from '@/platform/transport';
 
 import { type NoteRows, type NotesRepo, notes, type SyncAsset } from './notes';
@@ -18,9 +20,9 @@ const SIGNED_OUT: SyncStatus = { user: null, syncing: false, pending: 0, syncedA
 
 interface Session {
   user: V1User;
+  /** 마지막으로 받은 접근 토큰. 로그인이 선택인 링크 미리보기에만 그대로 쓴다. */
   token: string;
   abort: AbortController;
-  refresh?: Promise<void>;
   inFlight?: Promise<void>;
   rerun: boolean;
   assetRun?: Promise<void>;
@@ -30,9 +32,10 @@ interface PlatformEvents {
   subscribeFocus(listener: () => void): () => void;
   subscribeOnline(listener: () => void): () => void;
   subscribeSignOut?(listener: () => void): () => void;
-  withAuthCookies?<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T>;
+  /** 세션을 읽고 쓰는 일이 다른 탭이나 앞선 작업과 겹치지 않게 한다. */
+  withAuthLock?<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T>;
+  /** 저장된 로그인의 계정. SDK를 읽지 않고 바로 답한다. */
   readUser(): V1User | null;
-  writeUser(user: V1User | null): void | Promise<void>;
 }
 
 function* pushBatches(rows: NoteRows) {
@@ -74,16 +77,7 @@ function wait(ms: number, signal: AbortSignal) {
   });
 }
 
-function tokenUser(token: string): string | undefined {
-  try {
-    const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-    return JSON.parse(atob(payload)).sub;
-  } catch {
-    return undefined;
-  }
-}
-
-export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.now) {
+export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPort, now = Date.now) {
   let status = SIGNED_OUT;
   let session: Session | undefined;
   let platform: PlatformEvents | undefined;
@@ -113,61 +107,49 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
     publish(SIGNED_OUT);
   }
 
-  function forgetUser() {
-    void platform?.writeUser(null);
-    clearSession();
-  }
-
   function active(current: Session) {
     return session === current && !current.abort.signal.aborted;
   }
 
-  function withAuthCookies<T>(signal: AbortSignal, work: () => Promise<T>) {
+  function withAuthLock<T>(signal: AbortSignal, work: () => Promise<T>) {
     signal.throwIfAborted();
-    return platform?.withAuthCookies?.(signal, work) ?? work();
+    return platform?.withAuthLock?.(signal, work) ?? work();
   }
 
-  async function rotateRefresh(signal: AbortSignal) {
-    signal.throwIfAborted();
-    // Once sent, allow the bounded request to receive its rotated cookie.
-    // The caller's signal still cancels queued work and discards the result.
-    const result = await client.refresh(new AbortController().signal);
-    signal.throwIfAborted();
-    return result;
+  /** 보낸 갱신은 취소하지 않는다. 회전한 토큰을 저장해야 다음에 쓸 수 있다. */
+  function accessToken(current: Session, rejected?: string): Promise<string> {
+    const { signal } = current.abort;
+    return withAuthLock(signal, async () => {
+      let result: AuthResult | null;
+      try {
+        result = await auth.current();
+        if (result && result.accessToken === rejected) result = await auth.refresh();
+      } catch (error) {
+        if (!isAuthFailure(error, 'signed_out')) throw error;
+        result = null;
+      }
+      signal.throwIfAborted();
+      if (result?.user.id !== current.user.id) {
+        // 세션이 끝났거나 다른 탭에서 계정이 바뀌었다. 저장된 세션은 건드리지 않고 이 탭만 끝낸다.
+        if (active(current)) clearSession();
+        throw new Error(result ? 'sync_account_changed' : 'sync_signed_out');
+      }
+      current.token = result.accessToken;
+      return result.accessToken;
+    });
   }
 
   async function authorized<T>(current: Session, request: (token: string, signal: AbortSignal) => Promise<T>): Promise<T> {
-    const signal = current.abort.signal;
-    signal.throwIfAborted();
-    const original = current.token;
+    const { signal } = current.abort;
+    const token = await accessToken(current);
     try {
-      return await request(original, signal);
+      return await request(token, signal);
     } catch (error) {
       signal.throwIfAborted();
       if (!(error instanceof V1ApiError) || error.status !== 401) throw error;
     }
-    if (original === current.token) {
-      current.refresh ??= withAuthCookies(signal, () => rotateRefresh(signal)).then(({ accessToken }) => {
-        signal.throwIfAborted();
-        if (tokenUser(accessToken) !== current.user.id) {
-          if (active(current)) forgetUser();
-          throw new Error('sync_account_changed');
-        }
-        current.token = accessToken;
-      }).catch((error: unknown) => {
-        // 네트워크·서버 장애로는 로그아웃시키지 않는다. 다음 동기화에서 다시 갱신한다.
-        if (active(current) && error instanceof V1ApiError && error.status === 401) forgetUser();
-        throw error;
-      }).finally(() => { current.refresh = undefined; });
-      await current.refresh;
-    }
-    signal.throwIfAborted();
-    try {
-      return await request(current.token, signal);
-    } catch (error) {
-      if (active(current) && error instanceof V1ApiError && error.status === 401) forgetUser();
-      throw error;
-    }
+    // 갱신한 토큰도 거절되면 서버 쪽 장애일 수 있다. 오류로 표시하고 로그인은 유지한다.
+    return request(await accessToken(current, token), signal);
   }
 
   async function transfer(asset: SyncAsset, current: Session) {
@@ -338,16 +320,16 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
     return next;
   }
 
-  async function connect(user: V1User, token: string, signal: AbortSignal) {
-    if (!await repo.connectSync(user.id, signal)) {
+  async function connect({ user, accessToken: token }: AuthResult, signal: AbortSignal) {
+    if (signal.aborted || !await repo.connectSync(user.id, signal)) {
+      await auth.signOut().catch(() => undefined);
       signal.throwIfAborted();
-      await client.logout(token, signal);
       throw new Error('sync_account_mismatch');
     }
     signal.throwIfAborted();
+    clearSession();
     const current: Session = { user, token, abort: new AbortController(), rerun: false, assetFailures: new Set() };
     session = current;
-    await platform?.writeUser(user);
     const saved = await repo.getSyncState();
     if (!active(current)) return;
     publish({ user, syncing: false, syncedAt: saved.syncedAt, pending: saved.pending, error: null });
@@ -358,30 +340,24 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
 
   function resumeSession(): Promise<void> {
     if (session || authAbort || !platform?.readUser()) return Promise.resolve();
-    return runAuth((signal) => withAuthCookies(signal, async () => {
-      const remembered = platform?.readUser();
-      if (!remembered) return;
-      const { accessToken } = await rotateRefresh(signal);
-      if (tokenUser(accessToken) !== remembered.id) {
-        forgetUser();
-        throw new Error('sync_account_changed');
-      }
-      await connect(remembered, accessToken, signal);
+    return runAuth((signal) => withAuthLock(signal, async () => {
+      const saved = await auth.current();
+      signal.throwIfAborted();
+      if (saved) await connect(saved, signal);
+      else publish(SIGNED_OUT);
     }).catch((error: unknown) => {
-      if (signal.aborted) return;
-      if (error instanceof V1ApiError && error.status === 401) forgetUser();
-      publish({ error });
+      if (!signal.aborted) publish({ error });
     }));
   }
 
-  function signIn(method: 'login' | 'register', email: string, password: string, caller?: AbortSignal) {
-    clearSession();
-    return runAuth(async (operationSignal) => {
+  /** 로그인됐으면 결과를, 메일 확인을 기다려야 하면 null을 준다. */
+  function signInWith<T extends AuthResult>(work: (signal: AbortSignal) => Promise<T | null>, caller?: AbortSignal): Promise<T | null> {
+    return runAuth((operationSignal) => {
       const signal = caller ? AbortSignal.any([operationSignal, caller]) : operationSignal;
-      await withAuthCookies(signal, async () => {
-        signal.throwIfAborted();
-        const { user, accessToken } = await client[method](email, password, signal);
-        await connect(user, accessToken, signal);
+      return withAuthLock(signal, async () => {
+        const result = await work(signal);
+        if (result) await connect(result, signal);
+        return result;
       });
     });
   }
@@ -429,34 +405,32 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, now = Date.n
         platform = undefined;
       };
     },
-    login: (email: string, password: string, signal?: AbortSignal) => signIn('login', email, password, signal),
-    register: (email: string, password: string, signal?: AbortSignal) => signIn('register', email, password, signal),
-    logout() {
-      const current = session;
+    canSignIn: auth.available,
+    async login(email: string, password: string, signal?: AbortSignal) {
       clearSession();
-      return runAuth((signal) => withAuthCookies(signal, async () => {
-        const remembered = platform?.readUser();
-        await platform?.writeUser(null);
-        publish(SIGNED_OUT);
-        if (!current && !remembered) return;
-        if (current) {
-          try {
-            await client.logout(current.token, signal);
-            return;
-          } catch (error) {
-            if (!(error instanceof V1ApiError) || error.status !== 401) throw error;
-          }
-        }
-        // 접근 토큰이 만료됐거나, 오프라인으로 켜져 아직 복원하지 못한 로그인도 서버에서 끊는다.
-        const { accessToken } = await rotateRefresh(signal);
-        await client.logout(accessToken, signal);
-      }));
+      await signInWith((active) => auth.signIn(email, password, active), signal);
+    },
+    /** 메일의 링크를 열어야 하면 false */
+    async register(email: string, password: string, signal?: AbortSignal) {
+      clearSession();
+      return Boolean(await signInWith((active) => auth.signUp(email, password, active), signal));
+    },
+    /** 메일 링크로 돌아온 주소. 비밀번호 재설정이면 true */
+    async completeSignIn(url: string) {
+      return Boolean((await signInWith(() => auth.complete(url)))?.recovery);
+    },
+    requestPasswordReset: (email: string, signal: AbortSignal) =>
+      withAuthLock(signal, () => auth.requestPasswordReset(email, signal)),
+    updatePassword: (password: string, signal: AbortSignal) => withAuthLock(signal, () => auth.updatePassword(password, signal)),
+    logout() {
+      clearSession();
+      return runAuth((signal) => withAuthLock(signal, () => auth.signOut(() => publish(SIGNED_OUT))));
     },
     syncNow,
   };
 }
 
-export const syncEngine = createSyncEngine(notes, createV1Client(undefined, undefined, transport));
+export const syncEngine = createSyncEngine(notes, createV1Client(undefined, undefined, transport), authPort);
 
 export function useSyncStatus(): SyncStatus {
   return useSyncExternalStore(syncEngine.subscribe, syncEngine.getStatus, syncEngine.getStatus);

@@ -7,6 +7,9 @@ import { fileURLToPath } from 'node:url';
 
 // D-P3: 콜라주(Skia·CanvasKit·matter.js) 청크는 precache에서 뺀다(불변식 6).
 const HEAVY_CONTENT = /canvaskit|skia|matter-js|matter\.js/i;
+// 로그인하지 않은 사람은 로그인 SDK를 받지 않는다. 처음 쓸 때 받아 런타임 캐시에 남는다.
+// 클래스 이름은 SDK를 부르는 앱 코드에도 있으므로 SDK 안에만 있는 문장으로 찾는다.
+const AUTH_SDK = /Multiple GoTrueClient instances/;
 const HEAVY_NAME = /collage|desk/i;
 const STATIC_FILES = ['/manifest.webmanifest', '/icon-512.png', '/favicon.ico'];
 
@@ -28,7 +31,10 @@ export function buildPrecache(distDir) {
     const url = toUrl(file);
     if (urls.has(url)) continue;
     if (url.endsWith('.css')) urls.add(url);
-    else if (url.endsWith('.js') && !HEAVY_NAME.test(url) && !HEAVY_CONTENT.test(readFileSync(file, 'utf8'))) urls.add(url);
+    else if (url.endsWith('.js') && !HEAVY_NAME.test(url)) {
+      const code = readFileSync(file, 'utf8');
+      if (!HEAVY_CONTENT.test(code) && !AUTH_SDK.test(code)) urls.add(url);
+    }
   }
   const fonts = join(distDir, 'fonts');
   if (existsSync(fonts)) {

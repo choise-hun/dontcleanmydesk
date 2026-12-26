@@ -3,18 +3,12 @@ import { addNetworkStateListener } from 'expo-network';
 import { AppState } from 'react-native';
 
 import { clearBackups } from '@/data/exportFile';
-import { notes } from '@/data/notes';
 import { syncEngine } from '@/data/syncEngine';
 import { startMotionPreference } from '@/features/settings/reduceMotion';
 import { authSession } from '@/platform/authSession';
 
-let loading: Promise<void> | undefined;
-/** 로컬 저장소가 열려야 로그인 정보를 대조할 수 있다. 열지 못했으면 다음 신호에서 다시 시도한다. */
-function loadSession(): Promise<void> {
-  loading ??= notes.getSyncState().then(({ userId }) => authSession.load(userId))
-    .catch(() => { loading = undefined; });
-  return loading;
-}
+/** 읽지 못했으면(기기 잠금 등) 다음 신호에서 다시 시도한다. */
+const loadSession = () => authSession.load().catch(() => undefined);
 
 let authTail: Promise<unknown> = Promise.resolve();
 
@@ -41,8 +35,8 @@ export function setupPwa() {
       });
       return () => subscription.remove();
     },
-    // 웹의 navigator.locks 자리. 토큰 갱신과 로그아웃·로그인이 겹치면 폐기된 토큰을 보내게 된다.
-    withAuthCookies(signal, work) {
+    // 웹의 navigator.locks 자리. 토큰 갱신과 로그아웃·로그인이 겹치면 끝난 세션이 되살아날 수 있다.
+    withAuthLock(signal, work) {
       const next = authTail.then(() => {
         signal.throwIfAborted();
         return work();
@@ -51,7 +45,6 @@ export function setupPwa() {
       return next;
     },
     readUser: authSession.readUser,
-    writeUser: authSession.writeUser,
   });
   return () => {
     stopSync();

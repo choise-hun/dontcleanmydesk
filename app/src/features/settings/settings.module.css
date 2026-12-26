@@ -52,6 +52,7 @@
   overflow-wrap: anywhere;
 }
 .card p, .stats dt { color: var(--muted); }
+.card .text { color: var(--ink); }
 .stats { display: grid; gap: 4px; }
 .stats dd { display: inline; }
 .stats dt { display: inline; }
@@ -89,6 +90,7 @@
 .primary:disabled { background: var(--surface2); border-color: var(--line); color: var(--muted); }
 .textAction, .textAction:hover:not(:disabled) { background: transparent; border-color: transparent; }
 .textAction:hover:not(:disabled) { text-decoration: underline; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .bookmarklet { cursor: grab; }
 
 .switch {

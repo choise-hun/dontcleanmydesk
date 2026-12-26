@@ -1,6 +1,5 @@
 import { mimeOf } from '@/data/capture';
 import type { NativeTransport } from '@/data/v1Client';
-import { authSession } from '@/platform/authSession';
 
 // 단위 테스트가 syncEngine을 거쳐 이 파일을 읽는다. 네이티브 모듈은 쓸 때 불러온다.
 const fileSystem = () => import('expo-file-system');
@@ -8,8 +7,6 @@ let seq = 0;
 
 /** fetch는 본문을 통째로 메모리에 올린다. 앱은 파일을 디스크에서 바로 주고받는다. */
 export const transport: NativeTransport = {
-  readRefreshToken: () => authSession.readToken(),
-  saveRefreshToken: (token) => authSession.saveToken(token),
   async upload(url, blob, signal) {
     const { File } = await fileSystem();
     if (!(blob instanceof File)) throw new Error('not_a_file');

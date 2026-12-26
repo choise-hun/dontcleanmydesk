@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="명세" content="choise-hun/auth-kit AK-6_구현명세.md §5">
+<title>dontcleanmydesk · AK-6b 로그인 시안</title>
+<style>
+  :root { --bg:#E7E8E9; --surface:#F8F9F9; --surface2:#DCE0E5; --line:#D4D6D8; --ink:#141516; --muted:#63666A; --bad:#C62828; --pill:9999px;
+    --mono:"JetBrains Mono",ui-monospace,Menlo,monospace; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111213; --surface:#1B1C1E; --surface2:#2A2F37; --line:#303235; --ink:#ECEEF0; --muted:#9A9EA3; --bad:#FF8A80; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--surface); color:var(--ink); font:14px/1.5 Pretendard,"Apple SD Gothic Neo",system-ui,sans-serif; }
+  .page { max-width:1180px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:22px; margin:0; } h2 { font-size:18px; margin:40px 0 4px; } h3 { font-size:15px; margin:0; }
+  p { margin:4px 0; } .sub { color:var(--muted); }
+  .cands { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:24px; margin-top:16px; }
+  .shots { display:grid; grid-template-columns:repeat(auto-fill,minmax(270px,1fr)); gap:24px; margin-top:16px; align-items:start; }
+  @media (max-width:900px) { .cands { grid-template-columns:minmax(0,1fr); } }
+  .badge { font-size:12px; font-weight:700; background:var(--ink); color:var(--surface); border-radius:var(--pill); padding:1px 9px; margin-left:6px; }
+  .cand[hidden] { display:none; }
+  .cand ul { padding-left:18px; margin:8px 0; }
+  .phone { background:var(--bg); border:1px solid var(--line); padding:12px 14px 20px; margin:12px 0; min-height:400px; }
+  .shots .phone { min-height:0; margin:8px 0 0; }
+  .head { display:flex; align-items:center; gap:8px; min-height:44px; margin-bottom:8px; font:700 12px var(--mono); }
+  .head svg { flex:none; }
+  .card { display:grid; gap:10px; padding:16px; border:1px solid var(--line); background:var(--surface); overflow-wrap:anywhere; }
+  .card p { margin:0; } .card strong { font-size:16px; }
+  label { display:grid; gap:4px; }
+  input { width:100%; min-height:44px; padding:8px 12px; border:1px solid var(--line); border-radius:0; background:var(--surface); color:var(--ink); font:inherit; }
+  button { font:inherit; color:var(--ink); min-height:44px; padding:8px 12px; border:1px solid var(--line); border-radius:0; background:var(--surface); cursor:pointer; }
+  .go { min-height:48px; background:var(--ink); border-color:var(--ink); color:var(--surface); font-size:17px; font-weight:700; }
+  .go[disabled] { background:var(--surface2); border-color:var(--line); color:var(--muted); cursor:default; }
+  .txt { background:none; border-color:transparent; } .txt:hover { text-decoration:underline; }
+  .pair { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .seg { display:grid; grid-template-columns:1fr 1fr; border:1px solid var(--line); } .seg button { border:0; background:none; }
+  .seg [aria-pressed=true] { background:var(--surface2); font-weight:700; }
+  .err { color:var(--bad); } :focus-visible { outline:2px solid var(--ink); outline-offset:2px; }
+  .wrap { overflow-x:auto; scrollbar-width:none; } table { border-collapse:collapse; width:100%; min-width:760px; }
+  th,td { text-align:left; vertical-align:top; padding:8px; border-bottom:1px solid var(--line); }
+  select { font:inherit; min-height:36px; background:var(--surface); color:var(--ink); border:1px solid var(--line); border-radius:0; }
+</style>
+</head>
+<body><div class="page">
+<h1>AK-6b 로그인 화면 시안</h1>
+<p class="sub">이메일 로그인·가입·비밀번호 재설정. 화면 안의 버튼은 눌러 볼 수 있습니다. Google 버튼은 AK-6c에서 넣습니다.</p>
+
+<section id="el-layout">
+<h2>정할 것: 로그인·가입·비밀번호 찾기를 어떻게 나눌까</h2>
+<p>보기 <select id="pick" aria-label="후보 보기"><option value="">세 후보 모두</option><option value="A">A</option><option value="B">B</option><option value="C">C</option></select></p>
+<div class="cands">
+  <article class="cand" data-id="A"><h3>A. 한 화면에서 바꾸기 <span class="badge">채택</span></h3><div class="phone" data-flow="A"></div>
+    <p>지금 화면의 틀을 그대로 쓰고, 아래 글자 버튼으로 같은 카드의 내용만 바꿉니다.</p>
+    <ul><li><b>누르면:</b> 로그인 → 비밀번호 찾기 → 메일을 보냈어요</li><li><b>얻는 것:</b> 로그인까지 가장 짧고, 바뀌는 화면이 적습니다.</li><li><b>포기하는 것:</b> 가입 버튼이 덜 눈에 띕니다.</li></ul>
+    <p class="sub">추천 이유: 로그인이 가장 잦은 일이고, 복귀 주소가 <code>/login</code> 하나라는 명세와 맞습니다. 참조: 현재 desk 로그인 화면</p></article>
+  <article class="cand" data-id="B"><h3>B. 이메일 먼저, 비밀번호는 다음</h3><div class="phone" data-flow="B"></div>
+    <p>이메일을 넣고 다음 단계에서 비밀번호를 넣습니다. 한 번에 입력칸이 하나입니다.</p>
+    <ul><li><b>누르면:</b> 이메일 → 계속 → 비밀번호 → 로그인</li><li><b>얻는 것:</b> 첫 화면이 가장 단순합니다.</li><li><b>포기하는 것:</b> 한 번 더 누릅니다. 가입한 주소인지 화면이 알려 줄 수 없어 가입은 따로 골라야 합니다.</li></ul>
+    <p class="sub">참조: Google 계정 로그인의 단계 입력</p></article>
+  <article class="cand" data-id="C"><h3>C. 위쪽에서 로그인·가입 고르기</h3><div class="phone" data-flow="C"></div>
+    <p>카드 위의 두 칸으로 로그인과 가입을 오갑니다. 비밀번호 찾기는 아래에 있습니다.</p>
+    <ul><li><b>누르면:</b> 가입 → 계정 만들기 → 메일을 보냈어요</li><li><b>얻는 것:</b> 처음 온 사람이 가입을 바로 찾습니다.</li><li><b>포기하는 것:</b> 매번 쓰지 않는 선택이 늘 위에 있어 화면이 복잡해집니다.</li></ul>
+    <p class="sub">참조: 모바일 앱의 세그먼트 전환</p></article>
+</div></section>
+
+<section id="fullflow"><h2>어느 후보든 같은 화면</h2><p class="sub">메일 링크로 돌아온 뒤의 화면입니다.</p><div class="shots" id="common"></div></section>
+<section id="except"><h2>실패와 예외</h2><p class="sub">실패해도 입력한 이메일은 남습니다. 계정이 있는지는 알려 주지 않습니다.</p><div class="shots" id="errors"></div></section>
+
+<section id="spec"><h2>명세</h2><div class="wrap"><table>
+<tr><th>항목</th><th>안</th><th>이유</th><th>상태</th></tr>
+<tr><td>화면 나누기</td><td>채택 A · 탈락 B, C · 차선 없음</td><td>사용자 결정(2026-12-26)</td><td id="state">확인</td></tr>
+<tr><td>화면 이동</td><td>모두 <code>/login</code>. 뒤로 버튼은 설정으로, 로그인되면 설정으로 돌아갑니다.</td><td>지금 동작 유지</td><td>기본값(AI)</td></tr>
+<tr><td>메일 링크로 돌아온 뒤</td><td>가입 확인: 바로 로그인되어 설정으로. 재설정: 로그인된 상태에서 새 비밀번호 입력</td><td>Supabase 재설정 링크는 로그인까지 함께 처리합니다</td><td>기본값(AI)</td></tr>
+<tr><td>새 비밀번호를 정하지 않고 나감</td><td>로그인은 유지되고 옛 비밀번호도 그대로입니다.</td><td>같은 이유</td><td>기본값(AI)</td></tr>
+<tr><td>처리 중</td><td>버튼을 끄고 “처리하는 중…”. 화면을 떠나면 취소</td><td>S-10, S-14</td><td>기본값(AI)</td></tr>
+<tr><td>색·모양</td><td>현재 설정 화면의 색, 직각, 1px 선, 주 버튼 하나</td><td>DESIGN.md</td><td>기본값(AI)</td></tr>
+</table></div></section>
+
+<script>
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const head = (t) => `<div class="head"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>${t}</div>`;
+const email = '<label>이메일<input type="email" value="me@example.com"></label>';
+const pw = (l = '비밀번호') => `<label>${l}<input type="password" value="12345678"></label>`;
+const go = (l, to = '', off = '') => `<button class="go" type="button" ${off} data-to="${to}">${l}</button>`;
+const txt = (l, to) => `<button class="txt" type="button" data-to="${to}">${l}</button>`;
+const err = (m) => `<p class="err" role="alert">${esc(m)}</p>`;
+const card = (t, ...body) => head(t) + `<div class="card">${body.join('')}</div>`;
+const sent = (a, b, back) => card('메일 확인', `<strong>메일을 보냈어요</strong><p>${a}</p><p class="sub">${b}</p>`, txt('로그인으로 돌아가기', back));
+const forgot = card('비밀번호 찾기', '<p class="sub">가입한 이메일로 재설정 링크를 보내요.</p>', email, go('링크 보내기', 'resetSent'), txt('로그인으로 돌아가기', 'login'));
+const base = {
+  forgot,
+  signupSent: sent('me@example.com으로 보낸 링크를 이 브라우저에서 열어 주세요.', '메일이 오지 않으면 이미 가입한 주소일 수 있어요.', 'login'),
+  resetSent: sent('me@example.com으로 보낸 링크를 이 브라우저에서 열어 주세요.', '메일이 오지 않으면 가입하지 않은 주소일 수 있어요.', 'login'),
+  done: card('SETTINGS', '<strong>계정</strong><p class="sub">me@example.com</p>', '<button type="button" data-to="login">로그아웃</button>'),
+};
+const seg = (on) => `<div class="seg"><button type="button" aria-pressed="${on === 1}" data-to="login">로그인</button><button type="button" aria-pressed="${on === 2}" data-to="signup">가입</button></div>`;
+const flows = {
+  A: { ...base,
+    login: card('로그인', email, pw(), go('로그인', 'done'), `<div class="pair">${txt('계정 만들기', 'signup')}${txt('비밀번호 찾기', 'forgot')}</div>`),
+    signup: card('계정 만들기', email, pw('비밀번호 (8자 이상)'), go('계정 만들기', 'signupSent'), txt('이미 계정이 있어요. 로그인', 'login')) },
+  B: { ...base,
+    login: card('로그인', email, go('계속', 'password'), txt('계정 만들기', 'signup')),
+    password: card('로그인', '<p class="sub">me@example.com</p>', pw(), go('로그인', 'done'), `<div class="pair">${txt('이메일 바꾸기', 'login')}${txt('비밀번호 찾기', 'forgot')}</div>`),
+    signup: card('계정 만들기', email, pw('비밀번호 (8자 이상)'), go('계정 만들기', 'signupSent'), txt('이미 계정이 있어요. 로그인', 'login')) },
+  C: { ...base,
+    login: card('로그인', seg(1), email, pw(), go('로그인', 'done'), txt('비밀번호 찾기', 'forgot')),
+    signup: card('계정 만들기', seg(2), email, pw('비밀번호 (8자 이상)'), go('계정 만들기', 'signupSent')) },
+};
+for (const phone of document.querySelectorAll('[data-flow]')) {
+  const screens = flows[phone.dataset.flow];
+  phone.innerHTML = screens.login;
+  phone.addEventListener('click', (e) => { const to = e.target.dataset?.to; if (screens[to]) phone.innerHTML = screens[to]; });
+}
+const shot = (name, html) => `<div><h3>${name}</h3><div class="phone">${html}</div></div>`;
+const loginWith = (m) => card('로그인', email, pw(), err(m), go('로그인'), `<div class="pair">${txt('계정 만들기', '')}${txt('비밀번호 찾기', '')}</div>`);
+common.innerHTML = [
+  shot('가입 메일을 보냄', base.signupSent), shot('재설정 메일을 보냄', base.resetSent),
+  shot('링크로 돌아온 직후', card('로그인', '<p role="status">로그인하는 중…</p>')),
+  shot('새 비밀번호', card('새 비밀번호', '<p class="sub">me@example.com</p>', pw('새 비밀번호 (8자 이상)'), go('저장'))),
+  shot('처리 중', card('로그인', email, pw(), go('처리하는 중…', '', 'disabled'))),
+].join('');
+errors.innerHTML = [
+  shot('로그인 실패', loginWith('이메일 또는 비밀번호가 맞지 않아요.')),
+  shot('메일 확인 전', loginWith('메일로 보낸 확인 링크를 먼저 열어 주세요.')),
+  shot('만료된 링크', loginWith('링크가 만료됐거나 이미 사용됐어요. 다시 요청해 주세요.')),
+  shot('다른 기기에서 연 링크', loginWith('링크는 요청한 브라우저에서 열어야 해요. 가입 확인은 끝났으니 바로 로그인할 수 있어요.')),
+  shot('연결 실패', loginWith('서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.')),
+  shot('요청이 많음', loginWith('시도 횟수가 많아요. 잠시 후 다시 시도해 주세요.')),
+  shot('다른 계정에 묶인 기기', loginWith('이 브라우저의 노트는 다른 계정에 연결되어 있어요. 다른 계정은 별도 브라우저 프로필에서 사용해 주세요.')),
+  shot('로그인 설정이 없는 빌드', card('로그인', '<p>지금은 로그인할 수 없어요. 노트는 이 기기에 그대로 저장돼요.</p>')),
+].join('');
+pick.onchange = () => document.querySelectorAll('.cand').forEach((c) => { c.hidden = Boolean(pick.value) && c.dataset.id !== pick.value; });
+</script>
+</div></body></html>

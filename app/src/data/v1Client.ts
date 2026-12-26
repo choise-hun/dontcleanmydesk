@@ -4,13 +4,8 @@ import type { Attachment, Book, CollageState, Item, LinkPreview, NoteRows, RowDe
 
 export const SYNC_PAGE_SIZE = 500;
 export interface V1User { id: string; email: string }
-interface RefreshResponse { accessToken: string; refreshToken: string }
-interface AuthResponse extends RefreshResponse { user: V1User }
-/** 쿠키와 fetch 본문을 쓸 수 없는 앱의 길. 웹은 넘기지 않는다. */
+/** 큰 파일을 fetch 본문으로 옮길 수 없는 앱의 길. 웹은 넘기지 않는다. */
 export interface NativeTransport {
-  readRefreshToken(): string | null;
-  /** 저장이 끝난 뒤에 풀린다. */
-  saveRefreshToken(token: string | null): Promise<void>;
   upload(url: string, blob: Blob, signal: AbortSignal): Promise<Response>;
   download(url: string, key: string, mimeType: string | undefined, signal: AbortSignal): Promise<Blob>;
   /** 받아서 저장소로 옮긴 임시 파일을 지운다. */
@@ -83,19 +78,11 @@ export function createV1Client(base = API_URL, request: typeof fetch = (...args)
       signal: AbortSignal.any([options.signal, AbortSignal.timeout(30_000)]),
       headers, method: options.method ?? (options.body ? 'POST' : 'GET'), redirect: 'error',
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      credentials: !native && path.startsWith('/v1/auth/') ? 'include' : 'omit',
+      credentials: 'omit',
     }));
-    if (response.status === 204) return undefined as T;
     return response.json() as Promise<T>;
   };
 
-  // 서버는 쓴 refresh 토큰을 바로 폐기한다. 새 토큰을 저장한 뒤에야 다음 요청으로 넘어간다.
-  const keepRefresh = async <T extends RefreshResponse>(result: T): Promise<T> => {
-    await native?.saveRefreshToken(result.refreshToken);
-    return result;
-  };
-  const auth = async (path: 'register' | 'login', email: string, password: string, signal: AbortSignal) =>
-    keepRefresh(await json<AuthResponse>('/v1/auth/' + path, { body: { email, password }, signal }));
   const signedUrl = (url: string | null, prefix: string, error: string) => {
     const signed = new URL(url ?? '', origin);
     if (signed.origin !== origin || !signed.pathname.startsWith(prefix)) throw new Error(error);
@@ -111,22 +98,6 @@ export function createV1Client(base = API_URL, request: typeof fetch = (...args)
   };
 
   return {
-    register: (email: string, password: string, signal: AbortSignal) => auth('register', email, password, signal),
-    login: (email: string, password: string, signal: AbortSignal) => auth('login', email, password, signal),
-    async refresh(signal: AbortSignal): Promise<{ accessToken: string }> {
-      if (!native) return json('/v1/auth/refresh', { method: 'POST', signal });
-      const refreshToken = native.readRefreshToken();
-      if (!refreshToken) throw new V1ApiError(401, 'unauthorized', 'no_refresh_token', null);
-      return keepRefresh(await json<RefreshResponse>('/v1/auth/refresh', { body: { refreshToken }, signal }));
-    },
-    async logout(token: string, signal: AbortSignal) {
-      if (!native) return json<void>('/v1/auth/logout', { method: 'POST', token, signal });
-      // 토큰 없이 보내면 서버가 이 계정의 모든 기기를 로그아웃시킨다.
-      const refreshToken = native.readRefreshToken();
-      if (!refreshToken) return;
-      await json<void>('/v1/auth/logout', { body: { refreshToken }, token, signal });
-      await native.saveRefreshToken(null);
-    },
     linkPreview: (url: string, signal: AbortSignal, token?: string) =>
       json<LinkPreview & { url: string }>('/v1/link-preview?url=' + encodeURIComponent(url), { token, signal }),
     async previewImage(url: string, signal: AbortSignal) {
