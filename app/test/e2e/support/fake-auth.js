@@ -1,7 +1,8 @@
 // 가짜 Supabase Auth. 로그인 E2E가 실제 프로젝트와 메일을 쓰지 않게 한다. 저장은 메모리에만 한다.
 // 실행: node test/e2e/support/fake-auth.js  (포트는 FAKE_AUTH_PORT, 기본 9998)
 // 서버는 SUPABASE_URL, 웹 빌드는 EXPO_PUBLIC_SUPABASE_URL에 http://localhost:9998을 넣는다.
-// 보낸 메일은 GET /__test/mail?email=… 으로 읽는다. Google 로그인(authorize)은 AK-6c에서 더한다.
+// 보낸 메일은 GET /__test/mail?email=… 으로 읽는다.
+// Google 로그인(authorize)은 계정 선택 화면을 흉내 낸 페이지를 준다. 계정은 그 화면의 입력칸에서 바꾼다.
 'use strict';
 
 const { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } = require('node:crypto');
@@ -19,8 +20,11 @@ const sessions = new Map(); // 세션 → 계정
 const refreshTokens = new Map(); // 토큰 → { session, used }
 const mails = new Map(); // 이메일 → 링크 목록
 const links = new Map(); // 메일 토큰 → { user, challenge, redirect }
-const codes = new Map(); // code → { user, challenge }
+const codes = new Map(); // code → { user, challenge, google }
+const flows = new Map(); // Google 로그인 상태 → { challenge, redirect }
 
+const PROVIDER_TOKEN = 'fake-google-provider-token';
+const escapeHtml = (value) => value.replace(/[&<>"]/g, (char) => `&#${char.charCodeAt(0)};`);
 const base64url = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 const publicUser = (user) => ({
   id: user.id, aud: 'authenticated', role: 'authenticated', email: user.email, app_metadata: { provider: 'email' }, user_metadata: {},
@@ -67,6 +71,14 @@ function bearer(request) {
 
 const checkPassword = (password) => { if (typeof password !== 'string' || password.length < 8) fail(422, 'weak_password'); };
 
+/** 실제 서버처럼 오류를 쿼리와 # 뒤에 함께 붙인다. */
+function withError(redirect, error) {
+  const target = new URL(redirect);
+  for (const [name, value] of Object.entries(error)) target.searchParams.set(name, value);
+  target.hash = new URLSearchParams(error).toString();
+  return { redirect: target.href };
+}
+
 const routes = {
   'GET /auth/v1/.well-known/jwks.json': () => jwks,
   'GET /__test/mail': ({ url }) => mails.get(url.searchParams.get('email')) ?? [],
@@ -102,6 +114,38 @@ const routes = {
     }
     return { redirect: target.href };
   },
+  'GET /auth/v1/authorize'({ url }) {
+    const query = Object.fromEntries(url.searchParams);
+    if (query.provider !== 'google' || query.code_challenge_method !== 's256' || !query.code_challenge) fail(400, 'validation_failed');
+    const state = randomUUID();
+    flows.set(state, { challenge: query.code_challenge, redirect: query.redirect_to });
+    const field = (name, value) => `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`;
+    return { html: `<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>시험용 계정 선택</title><style>body{font:16px system-ui;padding:24px}form{display:grid;gap:12px}input,button{font:inherit;padding:12px}</style>
+<h1>시험용 계정 선택</h1><p>실제 Google 화면이 아닙니다.</p>
+<form action="/auth/v1/callback">${field('state', state)}<input id="account" name="email" value="google@example.test" aria-label="계정">
+<button id="continue" name="result" value="ok">계속</button><button id="cancel" name="result" value="cancel">취소</button>
+<button id="broken" name="result" value="broken">오류</button></form></html>` };
+  },
+  'GET /auth/v1/callback'({ url }) {
+    const { state, result, email } = Object.fromEntries(url.searchParams);
+    const flow = flows.get(state);
+    if (!flow) fail(400, 'bad_oauth_state');
+    flows.delete(state);
+    if (result === 'cancel') return withError(flow.redirect, { error: 'access_denied', error_description: 'The user denied the request' });
+    if (result !== 'ok') {
+      return withError(flow.redirect, { error: 'server_error', error_code: 'unexpected_failure', error_description: 'Unable to exchange external code' });
+    }
+    // 같은 이메일이면 이메일 로그인과 한 계정이다.
+    const user = users.get(email) ?? { id: randomUUID(), email, createdAt: new Date().toISOString() };
+    user.confirmed = true;
+    users.set(email, user);
+    const code = randomUUID();
+    codes.set(code, { user, challenge: flow.challenge, google: true });
+    const target = new URL(flow.redirect);
+    target.searchParams.set('code', code);
+    return { redirect: target.href };
+  },
   'POST /auth/v1/token'({ url, body }) {
     switch (url.searchParams.get('grant_type')) {
       case 'password': {
@@ -115,7 +159,7 @@ const routes = {
         if (!code) fail(404, 'flow_state_not_found');
         if (createHash('sha256').update(body.code_verifier ?? '').digest('base64url') !== code.challenge) fail(400, 'bad_code_verifier');
         codes.delete(body.auth_code);
-        return issue(code.user);
+        return { ...issue(code.user), ...(code.google && { provider_token: PROVIDER_TOKEN, provider_refresh_token: PROVIDER_TOKEN }) };
       }
       case 'refresh_token': {
         const token = refreshTokens.get(body.refresh_token);
@@ -165,6 +209,10 @@ http.createServer(async (request, response) => {
     if (!route) return send(404, { code: 'not_found' });
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
     const result = route({ request, url, body });
+    if (result?.html) {
+      response.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return response.end(result.html);
+    }
     if (result?.redirect) {
       response.setHeader('Location', result.redirect);
       return send(303);
