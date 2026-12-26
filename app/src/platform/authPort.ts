@@ -9,10 +9,17 @@ export async function fillCrypto() {
   Object.defineProperty(globalThis, 'crypto', { configurable: true, value: { getRandomValues, subtle } });
 }
 
+async function openLogin(url: string, redirectTo: string) {
+  const { openAuthSessionAsync } = await import('expo-web-browser');
+  const result = await openAuthSessionAsync(url, redirectTo);
+  return 'url' in result ? result.url : null;
+}
+
 export const authPort = createAuthPort({
   url: process.env.EXPO_PUBLIC_SUPABASE_URL,
   publishableKey: process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
   redirectTo: 'dontcleanmydesk://login',
   storage: authSession,
   prepare: fillCrypto,
+  openLogin,
 });

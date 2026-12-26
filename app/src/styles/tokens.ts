@@ -14,6 +14,10 @@ export const tokens = {
   selectBg: 'rgba(29, 29, 31, 0.08)',
   selectLine: 'rgba(97, 101, 108, 0.50)',
   bad: '#C62828',
+  // Google 브랜드 지침의 버튼 색
+  googleBg: '#F2F2F2',
+  googleLine: '#F2F2F2',
+  googleInk: '#1F1F1F',
   scrim: 'rgba(22, 24, 27, 0.42)',
   shadowCover: '3px 3px 0 #141516',
   shadowAmbient: 'none',
@@ -55,6 +59,10 @@ export const darkTokens = {
   selectBg: 'rgba(236, 238, 240, 0.10)',
   selectLine: 'rgba(154, 160, 168, 0.50)',
   bad: '#EF5350',
+  // Google 브랜드 지침의 버튼 색
+  googleBg: '#131314',
+  googleLine: '#8E918F',
+  googleInk: '#E3E3E3',
   scrim: 'rgba(0, 0, 0, 0.65)',
   shadowCover: '3px 3px 0 #ECEEF0',
   shadowAmbient: 'none',

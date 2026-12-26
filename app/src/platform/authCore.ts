@@ -13,9 +13,14 @@ export interface AuthPort {
   signIn(email: string, password: string, signal?: AbortSignal): Promise<AuthResult>;
   /** 메일 확인이 필요하면 null. 이미 있는 주소도 구별하지 않는다. */
   signUp(email: string, password: string, signal?: AbortSignal): Promise<AuthResult | null>;
+  /**
+   * Google 로그인 화면을 열고 돌아온 주소를 준다. 주소는 complete로 처리한다. 닫으면 google_cancelled로 끝난다.
+   * 웹은 페이지가 이동하므로, 뒤로가기로 이 화면이 되살아날 때만 끝난다.
+   */
+  signInWithGoogle(signal?: AbortSignal): Promise<string>;
   requestPasswordReset(email: string, signal?: AbortSignal): Promise<void>;
   updatePassword(password: string, signal?: AbortSignal): Promise<void>;
-  /** 메일 링크의 복귀 주소를 처리한다. 같은 code는 한 번만 교환한다. */
+  /** 메일 링크와 Google의 복귀 주소를 처리한다. 같은 code는 한 번만 교환한다. */
   complete(url: string): Promise<AuthResult & { recovery: boolean }>;
   /** 저장된 세션. 없으면 null. 만료가 가까우면 갱신한다. */
   current(): Promise<AuthResult | null>;
@@ -25,7 +30,8 @@ export interface AuthPort {
 }
 
 type FailureCode = 'connection' | 'signed_out' | 'unavailable' | 'invalid_credentials' | 'invalid_fields' | 'email_not_confirmed'
-  | 'email_not_authorized' | 'weak_password' | 'same_password' | 'rate_limited' | 'link_expired' | 'other_device';
+  | 'email_not_authorized' | 'weak_password' | 'same_password' | 'rate_limited' | 'link_expired' | 'other_device'
+  | 'google_cancelled' | 'google_failed';
 /** 토큰·주소·code가 섞일 수 있어 원래 오류 문구는 담지 않는다. */
 export class AuthFailure extends Error {
   constructor(readonly code: FailureCode) {
@@ -60,6 +66,20 @@ const FAILURES: Record<string, FailureCode> = {
   flow_state_expired: 'link_expired',
   otp_expired: 'link_expired',
 };
+
+const paramsOf = (address: string) => new URL(address, 'https://login.invalid').searchParams;
+/** 복귀 주소의 일회용 code. 없으면 null */
+export const linkCode = (address: string) => paramsOf(address).get('code');
+
+/** code 없이 돌아온 이유. Google에서 취소하면 error_code 없이 access_denied만 온다. */
+function linkFailure(address: string): AuthFailure {
+  const params = paramsOf(address);
+  const error = params.get('error');
+  const code = params.get('error_code');
+  if (!error) return new AuthFailure('link_expired');
+  if (!code) return new AuthFailure(error === 'access_denied' ? 'google_cancelled' : 'google_failed');
+  return new AuthFailure(FAILURES[code] ?? 'google_failed');
+}
 
 function failure({ name, status, code = '' }: AuthError) {
   if (status === 429) return new AuthFailure('rate_limited');
@@ -116,15 +136,21 @@ async function checkRefresh(response: Response): Promise<Response> {
   return new Response(text, { status: response.status, headers: response.headers });
 }
 
+/** SDK는 받은 세션을 통째로 저장한다. Google의 토큰은 쓰지 않으므로 저장하기 전에 뺀다. */
+const withoutProviderTokens = (json: string) => JSON.stringify(JSON.parse(json), (key, value) =>
+  key === 'provider_token' || key === 'provider_refresh_token' ? undefined : value);
+
 let instances = 0;
 
-export function createAuthPort({ url, publishableKey, redirectTo, storage, prepare, request = (...args) => fetch(...args) }: {
+export function createAuthPort({ url, publishableKey, redirectTo, storage, prepare, openLogin, request = (...args) => fetch(...args) }: {
   url: string | undefined;
   publishableKey: string | undefined;
   redirectTo: string;
   storage: AuthStorage;
   /** SDK를 읽기 전에 환경을 채운다. */
   prepare?: () => Promise<void>;
+  /** 로그인 화면을 열고 redirectTo로 돌아온 주소를 준다. 사용자가 닫으면 null */
+  openLogin: (url: string, redirectTo: string) => Promise<string | null>;
   request?: typeof fetch;
 }): AuthPort {
   const available = Boolean(url && publishableKey);
@@ -162,7 +188,7 @@ export function createAuthPort({ url, publishableKey, redirectTo, storage, prepa
       autoRefreshToken: false,
       storage: {
         getItem: (key) => store.getItem(keyOf(key)),
-        async setItem(key, value) { if (!closed.signal.aborted) await store.setItem(keyOf(key), value); },
+        async setItem(key, value) { if (!closed.signal.aborted) await store.setItem(keyOf(key), withoutProviderTokens(value)); },
         async removeItem(key) { if (!closed.signal.aborted) await store.removeItem(keyOf(key)); },
       },
       async fetch(input, init) {
@@ -199,13 +225,23 @@ export function createAuthPort({ url, publishableKey, redirectTo, storage, prepa
       if (error) throw failure(error);
       return data.session && resultOf(data.session);
     }, { signal }),
+    async signInWithGoogle(signal) {
+      // 계정을 고르게 한다. 그러지 않으면 다른 계정으로 바꾸려 해도 Google이 앞서 쓴 계정으로 바로 돌려보낸다.
+      const { url: address } = await open(async (client) => take(await client.signInWithOAuth({
+        provider: 'google', options: { redirectTo, skipBrowserRedirect: true, queryParams: { prompt: 'select_account' } },
+      })), { signal });
+      signal?.throwIfAborted();
+      const returned = address && await openLogin(address, redirectTo).catch(() => { throw new AuthFailure('google_failed'); });
+      if (!returned) throw new AuthFailure('google_cancelled');
+      return returned;
+    },
     requestPasswordReset: (email, signal) =>
       open(async (client) => { take(await client.resetPasswordForEmail(email, { redirectTo })); }, { signal }),
     updatePassword: (password, signal) =>
       open(async (client) => { take(await client.updateUser({ password })); }, { signal }),
     async complete(address) {
-      const code = new URL(address, 'https://login.invalid').searchParams.get('code');
-      if (!code) throw new AuthFailure('link_expired');
+      const code = linkCode(address);
+      if (!code) throw linkFailure(address);
       if (completed?.code !== code) {
         completed = { code, result: open(async (client) => {
           const data = take(await client.exchangeCodeForSession(code)) as { session: Session | null; redirectType?: string | null };

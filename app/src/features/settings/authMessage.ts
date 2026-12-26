@@ -15,6 +15,8 @@ export function authMessage(error: unknown, mismatch: string, place: '브라우�
       case 'rate_limited': return '시도 횟수가 많아요. 잠시 후 다시 시도해 주세요.';
       case 'link_expired': return '링크가 만료됐거나 이미 사용됐어요. 다시 요청해 주세요.';
       case 'other_device': return `링크는 요청한 ${place}에서 열어야 해요. 가입 확인은 끝났으니 바로 로그인할 수 있어요.`;
+      case 'google_cancelled': return 'Google 로그인을 취소했어요.';
+      case 'google_failed': return 'Google 로그인을 마치지 못했어요. 잠시 후 다시 시도해 주세요.';
       case 'signed_out': return '로그인이 끝났어요. 다시 로그인해 주세요.';
     }
   }

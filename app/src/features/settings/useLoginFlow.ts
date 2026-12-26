@@ -2,6 +2,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { syncEngine, useSyncStatus } from '@/data/syncEngine';
+import { isAuthFailure } from '@/platform/authCore';
 
 import { authMessage, CHECK_FIELDS } from './authMessage';
 
@@ -19,58 +20,75 @@ const SENT_HINTS: Partial<Record<Mode, string>> = {
 /** 로그인 화면의 상태. 웹과 앱은 그리는 방법만 다르다. place는 메일 링크를 열 곳이다. */
 export function useLoginFlow(mismatch: string, place: '브라우저' | '기기') {
   const router = useRouter();
-  const link = useLocalSearchParams<{ code?: string; error?: string }>();
-  const linked = link.error ? '/login?error=1' : link.code ? '/login?code=' + encodeURIComponent(link.code) : null;
+  const link = useLocalSearchParams<{ code?: string; error?: string; error_code?: string }>();
+  const linked = link.error ? '/login?' + new URLSearchParams({ error: link.error, error_code: link.error_code ?? '' })
+    : link.code ? '/login?code=' + encodeURIComponent(link.code) : null;
   const [mode, setMode] = useState<Mode>('login');
   const [returning, setReturning] = useState(linked !== null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'form' | 'google' | null>(null);
   const [error, setError] = useState('');
+  const [googleNotice, setGoogleNotice] = useState<{ text: string; cancelled: boolean } | null>(null);
   const account = useSyncStatus().user?.email ?? '';
   const request = useRef<AbortController | null>(null);
 
   // 화면을 떠나면 요청을 취소한다.
   useFocusEffect(useCallback(() => {
-    setBusy(false);
+    setBusy(null);
     return () => {
       request.current?.abort();
       request.current = null;
     };
   }, []));
 
-  // 메일 링크로 돌아왔다. 주소에서 code를 먼저 지운다. 교환은 한 번뿐이라 화면을 떠나도 취소하지 않는다.
-  useEffect(() => {
-    if (!linked) return;
+  const fail = useCallback((cause: unknown, google = false) => {
+    const text = authMessage(cause, mismatch, place);
+    const cancelled = isAuthFailure(cause, 'google_cancelled');
+    if (google || cancelled || isAuthFailure(cause, 'google_failed')) setGoogleNotice({ text, cancelled });
+    else setError(text);
+  }, [mismatch, place]);
+
+  // 교환은 한 번뿐이라 화면을 떠나도 취소하지 않는다.
+  const complete = useCallback(async (address: string, google = false) => {
     request.current?.abort();
     request.current = null;
+    setReturning(true);
+    setBusy(null);
+    setError('');
+    setGoogleNotice(null);
+    try {
+      const recovery = await syncEngine.completeSignIn(address);
+      if (recovery) setMode('newPassword');
+      else router.dismissTo('/settings');
+    } catch (cause) {
+      setMode('login');
+      fail(cause, google);
+    } finally {
+      setReturning(false);
+    }
+  }, [router, fail]);
+
+  // 메일 링크나 Google에서 돌아왔다. 주소에서 code를 먼저 지운다.
+  useEffect(() => {
+    if (!linked) return;
     // 첫 화면이면 라우터가 이 effect 뒤에 처음 주소를 다시 쓴다. 그다음에 지워야 주소창에서도 사라진다.
-    setTimeout(() => router.setParams({ code: undefined, error: undefined, error_code: undefined, error_description: undefined, sb: undefined }));
-    void (async () => {
-      setReturning(true);
-      setBusy(false);
-      setError('');
-      try {
-        const recovery = await syncEngine.completeSignIn(linked);
-        if (recovery) setMode('newPassword');
-        else router.dismissTo('/settings');
-      } catch (cause) {
-        setMode('login');
-        setError(authMessage(cause, mismatch, place));
-      } finally {
-        setReturning(false);
-      }
-    })();
-  }, [linked, router, mismatch, place]);
+    setTimeout(() => router.setParams({
+      code: undefined, error: undefined, error_code: undefined, error_description: undefined, sb: undefined, '#': undefined,
+    }));
+    void (async () => { await complete(linked); })();
+  }, [linked, router, complete]);
 
   function show(next: Mode) {
     setMode(next);
     setPassword('');
     setError('');
+    setGoogleNotice(null);
   }
 
   async function submit() {
     if (request.current) return;
+    setGoogleNotice(null);
     const address = email.trim();
     if ((mode !== 'newPassword' && !/^[^@\s]+@[^@\s]+$/.test(address)) || (mode !== 'forgot' && password.length < 8)) {
       setError(CHECK_FIELDS);
@@ -79,7 +97,7 @@ export function useLoginFlow(mismatch: string, place: '브라우저' | '기기')
     const abort = new AbortController();
     const { signal } = abort;
     request.current = abort;
-    setBusy(true);
+    setBusy('form');
     setError('');
     try {
       let next: Mode | null = null;
@@ -94,20 +112,44 @@ export function useLoginFlow(mismatch: string, place: '브라우저' | '기기')
       if (next) show(next);
       else router.dismissTo('/settings');
     } catch (cause) {
-      if (!signal.aborted) setError(authMessage(cause, mismatch, place));
+      if (!signal.aborted) fail(cause);
     } finally {
       if (request.current === abort) {
         request.current = null;
-        setBusy(false);
+        setBusy(null);
+      }
+    }
+  }
+
+  async function signInWithGoogle() {
+    if (request.current) return;
+    const abort = new AbortController();
+    request.current = abort;
+    setBusy('google');
+    setError('');
+    setGoogleNotice(null);
+    try {
+      const address = await syncEngine.signInWithGoogle(abort.signal);
+      // 딥링크로 먼저 돌아왔으면 그쪽에서 처리하고 있다.
+      if (!abort.signal.aborted) await complete(address, true);
+    } catch (cause) {
+      if (!abort.signal.aborted) fail(cause, true);
+    } finally {
+      if (request.current === abort) {
+        request.current = null;
+        setBusy(null);
       }
     }
   }
 
   return {
-    available: syncEngine.canSignIn, mode, returning, busy, error, account, email, setEmail, password, setPassword, show,
+    available: syncEngine.canSignIn, mode, returning, busy: busy !== null, submitting: busy === 'form', error, googleNotice, account,
+    email, setEmail, password, setPassword, show,
     submit: () => { void submit(); },
+    google: () => { void signInWithGoogle(); },
+    googleLabel: busy === 'google' ? 'Google로 이동하는 중…' : 'Google로 계속하기',
     title: returning ? TITLES.login : TITLES[mode],
-    submitLabel: busy ? '처리하는 중…' : SUBMITS[mode] ?? '',
+    submitLabel: busy === 'form' ? '처리하는 중…' : SUBMITS[mode] ?? '',
     sentTo: `${email.trim()}으로 보낸 링크를 이 ${place}에서 열어 주세요.`,
     sentHint: SENT_HINTS[mode],
   };

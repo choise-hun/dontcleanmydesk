@@ -53,6 +53,7 @@ function setup(initialUser: V1User | null = null, onFirstCurrent?: () => Promise
         throw error;
       }
     },
+    signInWithGoogle: vi.fn(async () => 'dontcleanmydesk://login?code=google'),
     requestPasswordReset: vi.fn(async () => {}), updatePassword: vi.fn(async () => {}),
     async signOut(cleared) {
       stored = null;
@@ -473,6 +474,20 @@ describe('WP-3-3 sync engine', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(fx.engine.getStatus().user).toEqual(user);
     expect(fx.push).toHaveBeenCalledOnce();
+    fx.stop();
+  });
+
+  it('AK-6c Android에서 같은 복귀 주소가 두 번 와도 한 번만 처리하고 로그인을 유지한다', async () => {
+    const fx = setup();
+    const returned = await fx.engine.signInWithGoogle(new AbortController().signal);
+    const results = Promise.all([fx.engine.completeSignIn(returned), fx.engine.completeSignIn('/login?code=google')]);
+    await vi.advanceTimersByTimeAsync(0);
+    await results;
+    await fx.engine.completeSignIn('/login?code=google');
+    expect(fx.complete).toHaveBeenCalledOnce();
+    expect(fx.revoke).not.toHaveBeenCalled();
+    expect(fx.engine.getStatus().user).toEqual(user);
+    expect(fx.stored()).not.toBeNull();
     fx.stop();
   });
 
