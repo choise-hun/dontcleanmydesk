@@ -7,6 +7,8 @@ const { test, expect } = require('@playwright/test');
 const { checkLayout, WIDTHS } = require('../support/layout-check');
 
 const HOME = (process.env.WP2_BASE_URL || 'http://localhost:8081').replace(/\/$/, '');
+// 가짜 인증 서버(test/e2e/support/fake-auth.js). 웹 빌드와 desk 서버도 이 주소로 띄운다.
+const AUTH = process.env.FAKE_AUTH_URL || 'http://localhost:9998';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 const PASSWORD = 'local-sync-settings-password';
 const rows = (page) => page.locator('#memoList > li');
@@ -47,6 +49,33 @@ async function loginForm(page, email, password = PASSWORD) {
   await page.locator('#loginSubmit').click();
 }
 
+/** 가장 최근 메일의 링크 */
+async function mailLink(page, email) {
+  let link;
+  await expect.poll(async () => {
+    link = (await (await page.request.get(`${AUTH}/__test/mail?email=${encodeURIComponent(email)}`)).json()).at(-1);
+    return link;
+  }).toBeTruthy();
+  return link;
+}
+
+/** 로그인 화면에서 가입하고 메일의 링크로 돌아온다. */
+async function signUp(page, email) {
+  await page.locator('#loginRegister').click();
+  await loginForm(page, email);
+  await expect(page.locator('#loginSent')).toContainText(`${email}으로 보낸 링크를 이 브라우저에서 열어 주세요.`);
+  await page.goto(await mailLink(page, email));
+  await expect(page.locator('#settings')).toContainText(email);
+}
+
+const savedAuth = (page) => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('dcmd.auth')));
+
+/** 저장된 접근 토큰을 만료된 것으로 바꾼다. */
+const expireToken = (page) => page.evaluate(() => {
+  const session = JSON.parse(localStorage.getItem('dcmd.auth'));
+  localStorage.setItem('dcmd.auth', JSON.stringify({ ...session, expires_at: 1 }));
+});
+
 async function syncNow(page) {
   const button = page.locator('#settingsSyncNow');
   const pull = page.waitForResponse((response) => new URL(response.url()).pathname === '/v1/sync/pull' && response.ok());
@@ -68,9 +97,7 @@ test('E-54 가입·로그인·새로고침과 두 기기 양방향 동기화, �
     await a.locator('#settingsLogin').click();
     await loginForm(a, email, 'wrong-password');
     await expect(a.locator('#loginError')).toHaveText('이메일 또는 비밀번호가 맞지 않아요.');
-    await a.locator('#loginModeToggle').click();
-    await loginForm(a, email);
-    await expect(a.locator('#settings')).toContainText(email);
+    await signUp(a, email);
     await expect(a.locator('#settingsSyncNow')).toBeEnabled();
 
     await a.locator('#settingsBack').click();
@@ -112,22 +139,28 @@ test('E-54 가입·로그인·새로고침과 두 기기 양방향 동기화, �
 
     const c = await cContext.newPage();
     await c.goto(`${HOME}/login`);
-    await c.locator('#loginModeToggle').click();
-    await loginForm(c, otherEmail);
-    await expect(c.locator('#settings')).toContainText(otherEmail);
+    await signUp(c, otherEmail);
     await c.locator('#settingsBack').click();
     await expect(c.locator('#memoEmpty')).toBeVisible();
 
     await b.locator('#settingsLogout').click();
     await expect(b.locator('#settingsLogin')).toBeVisible();
-    expect((await bContext.cookies()).filter((cookie) => cookie.path === '/v1/auth')).toEqual([]);
+    expect(await savedAuth(b)).toEqual([]);
     await b.locator('#settingsLogin').click();
     await loginForm(b, otherEmail);
     await expect(b.locator('#loginError')).toContainText('다른 계정에 연결되어 있어요.');
+    await expect(b.locator('#loginEmail')).toHaveValue(otherEmail);
+    expect(await savedAuth(b)).toEqual([]);
     await b.locator('#loginBack').click();
     await b.locator('#settingsBack').click();
     await expect(rows(b)).toContainText('B에서 수정한 제목');
     await expect(rows(b)).toHaveCount(1);
+
+    // B의 로그아웃은 A를 끊지 않는다. A는 토큰을 갱신해 이어 쓴다.
+    await expireToken(a);
+    await a.reload();
+    await openSettings(a);
+    await syncNow(a);
   } finally {
     await Promise.all([bContext.close(), cContext.close()]);
   }
@@ -144,10 +177,7 @@ test('E-55 링크 미리보기 제목·이미지를 표시하고 차단 응답�
   await openHome(page);
   await openSettings(page);
   await page.locator('#settingsLogin').click();
-  await page.locator('#loginModeToggle').click();
-  const email = `wp34-preview-${randomUUID()}@example.test`;
-  await loginForm(page, email);
-  await expect(page.locator('#settings')).toContainText(email);
+  await signUp(page, `wp34-preview-${randomUUID()}@example.test`);
   await expect(page.locator('#settingsSyncNow')).toBeEnabled();
   await page.locator('#settingsBack').click();
   await saveMemo(page, source);
@@ -170,7 +200,7 @@ test('E-55 링크 미리보기 제목·이미지를 표시하고 차단 응답�
 });
 
 test('E-54 응답 대기 중 설정으로 돌아가면 로그인 요청을 취소한다', async ({ page }) => {
-  const pattern = '**/v1/auth/login';
+  const pattern = '**/auth/v1/token?grant_type=password';
   let intercepted;
   const started = new Promise((resolve) => { intercepted = resolve; });
   let release;
@@ -178,13 +208,13 @@ test('E-54 응답 대기 중 설정으로 돌아가면 로그인 요청을 취�
   await page.route(pattern, async (route) => {
     intercepted();
     await finish;
-    await route.fulfill({ status: 401, json: { error: { code: 'unauthorized' } } });
+    await route.fulfill({ status: 400, json: { code: 'invalid_credentials' } });
   });
   try {
     await page.goto(`${HOME}/login`);
     await loginForm(page, 'aborted@example.test');
     await started;
-    const aborted = page.waitForEvent('requestfailed', (request) => request.url().endsWith('/v1/auth/login'));
+    const aborted = page.waitForEvent('requestfailed', (request) => request.url().endsWith('/auth/v1/token?grant_type=password'));
     await expect(page.locator('#loginSubmit')).toHaveAttribute('aria-busy', 'true');
     await page.locator('#loginBack').click();
     expect((await aborted).failure().errorText).toBe('net::ERR_ABORTED');
@@ -198,14 +228,13 @@ test('E-54 응답 대기 중 설정으로 돌아가면 로그인 요청을 취�
 test('E-64 같은 프로필의 두 탭이 동시에 세션을 복원하고 함께 로그아웃한다', async ({ page: first, context }) => {
   const email = `wp3-tabs-${randomUUID()}@example.test`;
   await first.goto(`${HOME}/login`);
-  await first.locator('#loginModeToggle').click();
-  await loginForm(first, email);
+  await signUp(first, email);
   await expect(first.locator('#settingsSyncNow')).toBeEnabled();
   const second = await context.newPage();
 
-  const refreshPath = '**/v1/auth/refresh';
+  const refreshPath = '**/auth/v1/token?grant_type=refresh_token';
   const matchingRefresh = (response) => response.request().method() === 'POST' &&
-    new URL(response.url()).pathname === '/v1/auth/refresh';
+    response.url().endsWith('/auth/v1/token?grant_type=refresh_token');
   let requests = 0;
   let refreshGate = Promise.withResolvers();
   await context.route(refreshPath, async (route) => {
@@ -214,26 +243,28 @@ test('E-64 같은 프로필의 두 탭이 동시에 세션을 복원하고 함�
     await route.continue();
   });
   try {
-    const refreshed = Promise.all([first.waitForResponse(matchingRefresh), second.waitForResponse(matchingRefresh)]);
+    await expireToken(first);
+    const refreshed = first.waitForResponse(matchingRefresh);
     await first.reload();
     await expect.poll(() => requests).toBe(1);
     await second.goto(`${HOME}/settings`);
-    // Wait until the second tab has reached either the lock or the network.
-    await expect.poll(async () => requests >= 2 || second.evaluate(async () =>
-      (await navigator.locks.query()).pending.length > 0)).toBe(true);
+    await expect.poll(() => second.evaluate(async () => (await navigator.locks.query()).pending.length)).toBe(1);
     refreshGate.resolve();
-    expect((await refreshed).map((response) => response.status())).toEqual([200, 200]);
+    expect((await refreshed).status()).toBe(200);
     for (const tab of [first, second]) {
       await expect(tab.locator('#settings')).toContainText(email);
       await expect(tab.locator('#settingsSyncNow')).toBeEnabled();
     }
+    // 둘째 탭은 첫 탭이 갱신해 둔 토큰을 쓴다.
+    expect(requests).toBe(1);
 
     refreshGate = Promise.withResolvers();
+    await expireToken(second);
     const rotating = second.waitForResponse(matchingRefresh);
     await second.reload();
-    await expect.poll(() => requests).toBe(3);
+    await expect.poll(() => requests).toBe(2);
     const logout = first.waitForResponse((response) => response.request().method() === 'POST' &&
-      new URL(response.url()).pathname === '/v1/auth/logout');
+      new URL(response.url()).pathname === '/auth/v1/logout');
     await first.locator('#settingsLogout').click();
     await expect(first.getByRole('status')).toHaveText('로그아웃하는 중…');
     await expect.poll(() => first.evaluate(async () => (await navigator.locks.query()).pending.length)).toBe(1);
@@ -244,11 +275,111 @@ test('E-64 같은 프로필의 두 탭이 동시에 세션을 복원하고 함�
     await expect(second.locator('#settingsLogin')).toBeVisible();
     await second.reload();
     await expect(second.locator('#settingsLogin')).toBeVisible();
-    expect((await context.cookies()).filter((cookie) => cookie.path === '/v1/auth')).toEqual([]);
+    expect(await savedAuth(second)).toEqual([]);
   } finally {
     refreshGate.resolve();
     await context.unrouteAll({ behavior: 'wait' });
   }
+});
+
+test('E-65 가입 링크: 주소창에 code를 남기지 않고, 다른 브라우저와 다시 연 링크를 안내한다', async ({ page, browser }) => {
+  const email = `ak6b-link-${randomUUID()}@example.test`;
+  const otherContext = await browser.newContext();
+  try {
+    const addresses = [];
+    page.on('framenavigated', (frame) => { if (frame === page.mainFrame()) addresses.push(frame.url()); });
+    await page.goto(`${HOME}/login`);
+    await page.locator('#loginRegister').click();
+    await loginForm(page, email);
+    await expect(page.locator('#loginSent')).toContainText('메일이 오지 않으면 이미 가입한 주소일 수 있어요.');
+    const link = await mailLink(page, email);
+
+    // 확인 전에는 로그인할 수 없다.
+    await page.locator('#loginReturn').click();
+    await expect(page.locator('#loginEmail')).toHaveValue(email);
+    await loginForm(page, email);
+    await expect(page.locator('#loginError')).toHaveText('메일로 보낸 확인 링크를 먼저 열어 주세요.');
+
+    const other = await otherContext.newPage();
+    await other.goto(link);
+    await expect(other.locator('#loginError')).toHaveText('링크는 요청한 브라우저에서 열어야 해요. 가입 확인은 끝났으니 바로 로그인할 수 있어요.');
+    await expect(other).toHaveURL(`${HOME}/login`);
+    await loginForm(other, email);
+    await expect(other.locator('#settings')).toContainText(email);
+
+    await page.goto(link);
+    await expect(page.locator('#loginError')).toHaveText('링크가 만료됐거나 이미 사용됐어요. 다시 요청해 주세요.');
+    await expect(page).toHaveURL(`${HOME}/login`);
+
+    // 같은 주소로 다시 가입해도 이미 있는 주소인지 알려 주지 않는다.
+    await page.locator('#loginRegister').click();
+    await loginForm(page, email);
+    await expect(page.locator('#loginSent')).toContainText('메일을 보냈어요');
+
+    const fresh = `ak6b-fresh-${randomUUID()}@example.test`;
+    await page.locator('#loginReturn').click();
+    await signUp(page, fresh);
+    await expect(page).toHaveURL(`${HOME}/settings`);
+    await page.goBack();
+    expect(page.url()).not.toContain('code=');
+    expect(addresses.at(-1)).not.toContain('code=');
+  } finally {
+    await otherContext.close();
+  }
+});
+
+test('E-66 비밀번호 재설정 링크로 돌아와 새 비밀번호를 정하고 그 비밀번호로 로그인한다', async ({ page }) => {
+  const email = `ak6b-reset-${randomUUID()}@example.test`;
+  const next = 'local-new-password';
+  await page.goto(`${HOME}/login`);
+  await signUp(page, email);
+  await page.locator('#settingsLogout').click();
+  await page.locator('#settingsLogin').click();
+  await page.locator('#loginEmail').fill(email);
+  await page.locator('#loginForgot').click();
+  await expect(page.locator('#loginEmail')).toHaveValue(email);
+  await expect(page.locator('#loginPassword')).toBeHidden();
+  await page.locator('#loginSubmit').click();
+  await expect(page.locator('#loginSent')).toContainText('메일이 오지 않으면 가입하지 않은 주소일 수 있어요.');
+  await page.goto(await mailLink(page, email));
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('새 비밀번호');
+  await expect(page.locator('#loginAccount')).toHaveText(email);
+  await expect(page).toHaveURL(`${HOME}/login`);
+  await page.locator('#loginPassword').fill(PASSWORD);
+  await page.locator('#loginSubmit').click();
+  await expect(page.locator('#loginError')).toHaveText('지금 쓰는 비밀번호와 다르게 정해 주세요.');
+  await page.locator('#loginPassword').fill(next);
+  await page.locator('#loginSubmit').click();
+  await expect(page.locator('#settings')).toContainText(email);
+
+  await page.locator('#settingsLogout').click();
+  await page.locator('#settingsLogin').click();
+  await loginForm(page, email);
+  await expect(page.locator('#loginError')).toHaveText('이메일 또는 비밀번호가 맞지 않아요.');
+  await loginForm(page, email, next);
+  await expect(page.locator('#settings')).toContainText(email);
+});
+
+test('E-67 갱신 서버가 멈춰도 로그인과 노트를 유지하고, 풀리면 이어서 동기화한다', async ({ page }) => {
+  const email = `ak6b-down-${randomUUID()}@example.test`;
+  const refreshPath = '**/auth/v1/token?grant_type=refresh_token';
+  await page.goto(`${HOME}/login`);
+  await signUp(page, email);
+  await expect(page.locator('#settingsSyncNow')).toBeEnabled();
+  await expireToken(page);
+  let hits = 0;
+  await page.route(refreshPath, (route) => {
+    hits++;
+    return route.fulfill({ status: 540, contentType: 'text/html', body: '<html>paused</html>' });
+  });
+  await page.reload();
+  await expect(page.locator('#settingsSyncError')).toBeVisible();
+  expect(hits).toBeGreaterThan(0);
+  expect(await savedAuth(page)).toContain('dcmd.auth');
+  await page.unroute(refreshPath);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.locator('#settings')).toContainText(email);
+  await syncNow(page);
 });
 
 test('E-63 오프라인에 저장한 첨부가 연결 복구 후 두 번째 기기에 원본으로 도착한다', async ({ page: first, browser }) => {
@@ -259,8 +390,7 @@ test('E-63 오프라인에 저장한 첨부가 연결 복구 후 두 번째 기�
     await openHome(first);
     await openSettings(first);
     await first.locator('#settingsLogin').click();
-    await first.locator('#loginModeToggle').click();
-    await loginForm(first, email);
+    await signUp(first, email);
     await expect(first.locator('#settingsSyncNow')).toBeEnabled();
     await first.locator('#settingsBack').click();
 
@@ -408,43 +538,78 @@ test('E-59 설정에서 로컬 데이터를 ZIP으로 내려받는다', async ({
   expect(bytes).toEqual(PNG);
 });
 
+const LONG_EMAIL = 'a-very-long-address-that-should-wrap-without-breaking-the-card@example-company.test';
+const VIEWS = {
+  settings: (page) => page.goto(`${HOME}/settings`),
+  login: (page) => page.goto(`${HOME}/login`),
+  register: (page) => page.locator('#loginRegister').click(),
+  async registerSent(page) {
+    await loginForm(page, LONG_EMAIL);
+    await expect(page.locator('#loginSent')).toBeVisible();
+  },
+  async forgot(page) {
+    await page.locator('#loginReturn').click();
+    await page.locator('#loginForgot').click();
+  },
+  async error(page) {
+    await page.goto(`${HOME}/login?error=access_denied&error_code=otp_expired`);
+    await expect(page.locator('#loginError')).toBeVisible();
+  },
+  async newPassword(page) {
+    const email = `ak6b-layout-${randomUUID()}@example.test`;
+    await signUp(page, email);
+    await page.locator('#settingsLogout').click();
+    await page.locator('#settingsLogin').click();
+    await page.locator('#loginForgot').click();
+    await page.locator('#loginEmail').fill(email);
+    await page.locator('#loginSubmit').click();
+    await expect(page.locator('#loginSent')).toBeVisible();
+    await page.goto(await mailLink(page, email));
+    await expect(page.locator('#loginAccount')).toHaveText(email);
+  },
+};
+
 for (const width of [...WIDTHS, 320, 'dark']) {
   test(`E-60 설정·로그인 배치 ${width}`, async ({ page }, testInfo) => {
     const pixels = width === 'dark' ? 390 : width;
     await page.setViewportSize({ width: pixels, height: 950 });
     if (width === 'dark') await page.emulateMedia({ colorScheme: 'dark' });
-    for (const route of ['settings', 'login']) {
-      await page.goto(`${HOME}/${route}`);
-      const screen = page.locator(`#${route}`);
+    for (const [view, open] of Object.entries(VIEWS)) {
+      await open(page);
+      const screen = page.locator(view === 'settings' ? '#settings' : '#login');
       await expect(screen.getByRole('heading', { level: 1 })).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
       const { fails, warns } = await checkLayout(page, { width: pixels });
-      expect([...fails, ...warns]).toEqual([]);
+      expect([...fails, ...warns], view).toEqual([]);
       const box = await screen.boundingBox();
       expect(box.width).toBeLessThanOrEqual(480);
       expect(Math.abs(box.x - (pixels - box.width) / 2)).toBeLessThanOrEqual(1);
-      for (const control of await screen.locator('a, button, input').all()) {
+      for (const control of await screen.locator('a, button, input:not([hidden])').all()) {
         const rect = await control.boundingBox();
         expect(rect.width).toBeGreaterThanOrEqual(44);
         expect(rect.height).toBeGreaterThanOrEqual(44);
       }
       if (process.env.LAYOUT_SHOTS === '1') {
-        await page.screenshot({ path: testInfo.outputPath(`${route}-${width}.png`), fullPage: true });
+        await page.screenshot({ path: testInfo.outputPath(`${view}-${width}.png`), fullPage: true });
       }
     }
   });
 }
 
-test('E-61 홈 초기 JS가 gzip 500KB 이내이고 ZIP 빌더 청크를 제외한다', async ({ page }, testInfo) => {
+test('E-61 홈 초기 JS가 gzip 500KB 이내이고 ZIP 빌더와 로그인 SDK를 받지 않는다', async ({ page }, testInfo) => {
   const responses = [];
   page.on('response', (response) => {
     if (/\/_expo\/static\/js\/.*\.js$/.test(response.url())) responses.push(response.body());
   });
+  const authRequests = [];
+  page.on('request', (request) => { if (request.url().startsWith(AUTH)) authRequests.push(request.url()); });
   await page.goto(HOME, { waitUntil: 'networkidle' });
   await expect(page.locator('#memoEmpty')).toBeVisible();
+  expect(authRequests).toEqual([]);
   const chunks = await Promise.all(responses);
   expect(chunks.length).toBeGreaterThan(0);
   expect(chunks.some((chunk) => chunk.includes('zip_archive_size'))).toBe(false);
+  expect(chunks.some((chunk) => chunk.includes('Multiple GoTrueClient instances'))).toBe(false);
   const bytes = chunks.reduce((total, chunk) => total + gzipSync(chunk).length, 0);
   await testInfo.attach('홈 초기 JS gzip bytes', { body: String(bytes), contentType: 'text/plain' });
   expect(bytes).toBeLessThanOrEqual(500_000);

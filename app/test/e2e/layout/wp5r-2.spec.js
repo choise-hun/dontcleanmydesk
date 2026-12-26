@@ -152,7 +152,7 @@ for (const width of WIDTHS) {
       await page.locator('#settingsLogin').click();
       await expect(page.locator('#login [data-primary-cta]')).toHaveText('로그인');
       await inspect('login');
-      await page.locator('#loginModeToggle').click();
+      await page.locator('#loginRegister').click();
       await expect(page.locator('#login [data-primary-cta]')).toHaveText('계정 만들기');
       const signupLayout = await checkLayout(page, { width });
       expect([...signupLayout.fails, ...signupLayout.warns]).toEqual([]);
