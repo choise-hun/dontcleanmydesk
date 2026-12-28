@@ -147,7 +147,7 @@ export interface TxRead {
   attachments?: 'all' | string[];
   collageStates?: 'all' | string[];
   meta?: string[];
-  /** files store의 키 목록만 읽는다(blob 값은 읽지 않는다). 30일 정리 전용. */
+  /** files store의 키 목록만 읽는다(blob 값은 읽지 않는다). 30일 정리와 계정 바꾸기 전용. */
   fileKeys?: boolean;
   files?: boolean;
 }
@@ -167,9 +167,9 @@ export interface TxWrite {
   attachments?: Attachment[];
   collageStates?: CollageState[];
   files?: StoredFile[];
-  /** files store 키 물리 삭제. 표지 교체·제거와 30일 정리에서만 쓴다(D-B5, WP-2C-1). */
+  /** files store 키 물리 삭제. 표지 교체·제거와 30일 정리, 계정 바꾸기에서만 쓴다(D-B5, WP-2C-1, AK-6e). */
   deleteFiles?: string[];
-  /** 행 물리 삭제. 30일 정리에서만 쓴다(WP-2C-1). */
+  /** 행 물리 삭제. 30일 정리와 계정 바꾸기에서만 쓴다(WP-2C-1, AK-6e). */
   deleteRows?: RowDeletes;
   meta?: Record<string, unknown>;
 }
@@ -220,6 +220,18 @@ function readDirty(meta: TxGot['meta']): Required<RowDeletes> {
     books: stored?.books ?? [], items: stored?.items ?? [], attachments: stored?.attachments ?? [],
     collageStates: stored?.collageStates ?? [],
   };
+}
+
+/** 비우면 되돌릴 수 없는 것의 수. 보내지 못한 변경과, 행은 보냈지만 파일을 올리지 못한 것을 센다. */
+function countUnsynced(got: Pick<TxGot, (typeof ROW_NAMES)[number] | 'meta'>): number {
+  const dirty = readDirty(got.meta);
+  const waiting = {
+    books: got.books.filter((row) => active(row) && row.coverLocalUri && !row.coverRemoteKey),
+    items: got.items.filter((row) => active(row) && row.thumbnailLocalUri && !row.thumbnailRemoteKey),
+    attachments: got.attachments.filter((row) => active(row) && row.localUri && !row.remoteKey),
+    collageStates: [],
+  };
+  return ROW_NAMES.reduce((count, name) => count + new Set([...dirty[name], ...waiting[name].map(rowId)]).size, 0);
 }
 
 const rowId = (row: NoteRows[keyof NoteRows][number]) => 'id' in row ? row.id : row.bookId;
@@ -324,6 +336,12 @@ export interface NotesRepo {
   applyLinkPreview(itemId: string, sourceUrl: string, preview: LinkPreview, signal?: SyncGuard): Promise<boolean>;
   getSyncState(): Promise<{ userId: string | null; cursor: number; pending: number; syncedAt: number | null }>;
   connectSync(userId: string, signal: SyncGuard): Promise<boolean>;
+  countUnsynced(): Promise<number>;
+  /**
+   * 이 기기의 노트와 파일을 모두 지우고 userId의 노트(remote)로 바꾼다. 되돌릴 수 없으므로 사용자가 확인한 뒤에만 부른다.
+   * 확인한 것보다 보내지 못한 변경이 늘었으면 지우지 않고 false를 준다.
+   */
+  switchAccount(userId: string, confirmedUnsynced: number, remote: NoteRows, cursor: number): Promise<boolean>;
   collectDirty(all?: boolean): Promise<NoteRows>;
   markSynced(applied: Required<RowDeletes>, syncedAt: number, sent: NoteRows, userId: string, signal: SyncGuard): Promise<void>;
   applyRemoteChanges(changes: NoteRows, cursor: number | null, syncedAt: number,
@@ -750,26 +768,30 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
     return result;
   }
 
+  function newDefaultBook(): Book {
+    const now = deps.now();
+    return {
+      id: uuidv7(now, deps.random),
+      name: DEFAULT_BOOK_NAME,
+      period: null,
+      coverPreset: COVER_PRESET_IDS[0],
+      coverLocalUri: null,
+      coverRemoteKey: null,
+      themeId: null,
+      isDefault: true,
+      lastView: 'collage',
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    };
+  }
+
   function init(): Promise<void> {
     if (inflight) return inflight;
     snapshot = { ...snapshot, status: 'loading', error: null };
     inflight = Promise.resolve().then(async () => {
       await db.open();
-      const now = deps.now();
-      const candidate: Book = {
-        id: uuidv7(now, deps.random),
-        name: DEFAULT_BOOK_NAME,
-        period: null,
-        coverPreset: COVER_PRESET_IDS[0],
-        coverLocalUri: null,
-        coverRemoteKey: null,
-        themeId: null,
-        isDefault: true,
-        lastView: 'collage',
-        createdAt: now,
-        updatedAt: now,
-        deletedAt: null,
-      };
+      const candidate = newDefaultBook();
       await db.transact(['books', 'meta'], { books: 'all', meta: SYNC_META }, (got) => {
         const decision = decideDefault(got, candidate);
         if (decision.write.books?.length && got.meta.syncUserId) {
@@ -868,6 +890,47 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         };
         return { write: { meta: { syncUserId: userId, syncDirty, syncCursor: 0 } }, result: true };
       });
+    },
+    async countUnsynced() {
+      await init();
+      return countUnsynced(await db.loadAll());
+    },
+    async switchAccount(userId, confirmedUnsynced, remote, cursor) {
+      await init();
+      // 파일은 동기화가 이어서 받는다.
+      const incoming = {
+        ...remote,
+        attachments: remote.attachments.map((row): Attachment => ({ ...row, uploadState: row.remoteKey ? 'uploaded' : 'local' })),
+      };
+      const existing = incoming.books.filter((row) => active(row) && row.isDefault).sort((a, b) => a.createdAt - b.createdAt || byId(a, b))[0];
+      const candidate = newDefaultBook();
+      const switched = await db.transact([...SYNC_STORES, 'files'], { ...ALL_ROWS, meta: SYNC_META, fileKeys: true }, (got) => {
+        // 다른 탭이 먼저 바꿨으면 새 계정의 노트를 지우지 않는다.
+        if (got.meta.syncUserId === userId) return { write: {}, result: true };
+        if (countUnsynced(got) > confirmedUnsynced) return { write: {}, result: false };
+        const stale = (name: (typeof ROW_NAMES)[number]) => {
+          const kept = new Set(incoming[name].map(rowId));
+          return got[name].map(rowId).filter((id) => !kept.has(id));
+        };
+        return {
+          write: {
+            ...incoming,
+            // 계정에 기본 노트가 있는데 또 올리면 서버가 빈 일반 노트로 남긴다. 없을 때만 만든다.
+            books: existing ? incoming.books : [...incoming.books, candidate],
+            deleteRows: {
+              books: stale('books'), items: stale('items'), attachments: stale('attachments'), collageStates: stale('collageStates'),
+            },
+            deleteFiles: got.fileKeys ?? [],
+            meta: {
+              syncUserId: userId, syncCursor: cursor, syncAt: null, syncLocalAt: 0, defaultBookId: (existing ?? candidate).id,
+              syncDirty: { books: existing ? [] : [candidate.id], items: [], attachments: [], collageStates: [] },
+            },
+          },
+          result: true,
+        };
+      });
+      if (switched) await refreshSnapshot();
+      return switched;
     },
     async collectDirty(all = false) {
       await init();

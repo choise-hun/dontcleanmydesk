@@ -1354,6 +1354,44 @@ describe('WP-3-3 local sync', () => {
     expect(db.files().has(key)).toBe(false);
   });
 
+  it('U-95 계정을 바꾸면 행과 파일을 모두 지우고 새 기본 노트만 남긴다', async () => {
+    const key = uuidv7(NOW, deps.random);
+    const db = memoryDb({
+      books: [book('default'), book('gone', { deletedAt: NOW, isDefault: false })],
+      items: [memo('m', 'default')],
+      attachments: [attach('a', 'm', { localUri: 'idb-file:' + key })],
+      collageStates: [collage('default', [])],
+      meta: { defaultBookId: 'default', storageNoticeDismissed: true },
+    }, [{ key, blob: new Blob(['x']), mimeType: 'image/png', bytes: 1, createdAt: NOW }]);
+    const none = { books: [], items: [], attachments: [], collageStates: [] };
+    const signal = new AbortController().signal;
+    await db.repo.connectSync('owner', signal);
+    const sent = await db.repo.collectDirty();
+    await db.repo.markSynced({ books: ['default', 'gone'], items: ['m'], attachments: ['a'], collageStates: ['default'] }, NOW, sent, 'owner', signal);
+    expect((await db.repo.getSyncState()).pending).toBe(0);
+    // 행은 보냈지만 파일은 이 기기에만 있다.
+    expect(await db.repo.countUnsynced()).toBe(1);
+    expect(await db.repo.switchAccount('other', 0, none, 0)).toBe(false);
+    expect(db.files().size).toBe(1);
+    db.failNextWrite();
+    await expect(db.repo.switchAccount('other', 1, none, 0)).rejects.toThrow();
+    expect(db.read().meta.syncUserId).toBe('owner');
+
+    expect(await db.repo.switchAccount('other', 1, none, 0)).toBe(true);
+    const { books, items, attachments, collageStates, meta } = db.read();
+    expect(books).toHaveLength(1);
+    expect(books[0]).toMatchObject({ isDefault: true, deletedAt: null });
+    expect(books[0].id).not.toBe('default');
+    expect([items, attachments, collageStates]).toEqual([[], [], []]);
+    expect(db.files().size).toBe(0);
+    expect(meta).toMatchObject({ syncUserId: 'other', syncCursor: 0, syncAt: null, defaultBookId: books[0].id, storageNoticeDismissed: true });
+    expect(db.repo.getSnapshot()).toMatchObject({ items: [], defaultBookId: books[0].id });
+    // 다른 탭이 이미 바꿨으면 새 계정의 노트를 지우지 않는다.
+    await db.repo.addTextItem('새 계정의 메모');
+    expect(await db.repo.switchAccount('other', 0, none, 0)).toBe(true);
+    expect(db.read().items).toHaveLength(1);
+  });
+
   it('U-53 applies newer rows, keeps stale local rows and repairs the default pointer', async () => {
     const db = memoryDb({
       books: [book('local')], items: [memo('stale', 'local'), memo('new', 'local')],

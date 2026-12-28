@@ -9,8 +9,6 @@ import { Action, Card, ErrorText, Note, SettingsScreen } from '@/features/settin
 import { authSession } from '@/platform/authSession';
 import { themed, usePalette } from '@/styles/usePalette';
 
-const pad = (value: number) => String(value).padStart(2, '0');
-
 /** 처리 중에는 다시 부르지 않고, 실패 여부만 남긴다. */
 function useTask(work: () => Promise<void>) {
   const [busy, setBusy] = useState(false);
@@ -43,10 +41,7 @@ export default function Settings() {
   const logout = useTask(() => syncEngine.logout());
   const syncing = sync.syncing || syncNow.busy;
   const motion = useTask(() => saveMotionPreference(!reduceMotion));
-  const backup = useTask(() => {
-    const now = new Date();
-    return shareBackup(`${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`);
-  });
+  const backup = useTask(shareBackup);
 
   return <SettingsScreen title="SETTINGS" back="/">
     <Card title="계정">

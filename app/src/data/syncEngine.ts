@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-import { type AuthPort, type AuthResult, isAuthFailure, linkCode } from '@/platform/authCore';
+import { AuthFailure, type AuthPort, type AuthResult, isAuthFailure, linkCode } from '@/platform/authCore';
 import { authPort } from '@/platform/authPort';
 import { transport } from '@/platform/transport';
 
@@ -17,6 +17,14 @@ interface SyncStatus {
   error: unknown;
 }
 const SIGNED_OUT: SyncStatus = { user: null, syncing: false, pending: 0, syncedAt: null, error: null };
+
+/** 이 기기의 노트가 다른 계정의 것이다. 새 로그인은 confirmSwitch나 cancelSwitch를 부를 때까지 보류한다. */
+export class AccountMismatch extends Error {
+  constructor(readonly unsynced: number) {
+    super('sync_account_mismatch');
+    this.name = 'AccountMismatch';
+  }
+}
 
 interface Session {
   user: V1User;
@@ -54,6 +62,10 @@ function* pushBatches(rows: NoteRows) {
   }
 }
 
+function checkCursor({ nextCursor, hasMore }: { nextCursor: number; hasMore: boolean }, cursor: number) {
+  if (!Number.isSafeInteger(nextCursor) || nextCursor < cursor || (hasMore && nextCursor === cursor)) throw new Error('invalid_pull_cursor');
+}
+
 function assetsOf(rows: NoteRows): SyncAsset[] {
   return [
     ...rows.attachments.map((row): SyncAsset => ({ purpose: 'attachment', id: row.id, localUri: row.localUri, remoteKey: row.remoteKey })),
@@ -84,6 +96,8 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
   let authOperation = Promise.resolve();
   let authAbort: AbortController | undefined;
   let completing: { code: string | null; result: Promise<boolean> } | undefined;
+  /** 다른 계정으로 바꿀지 답을 기다리는 로그인 */
+  let switching: { userId: string; unsynced: number; recovery: boolean } | undefined;
   let debounce: Timer | undefined;
   let interval: ReturnType<typeof setInterval> | undefined;
   const previews = new Map<string, { url: string; abort: AbortController }>();
@@ -210,6 +224,29 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
     }).finally(() => { current.assetRun = undefined; });
   }
 
+  /** 계정의 노트를 모두 읽는다. 읽는 동안 바뀌어 두 번 온 행은 나중 것을 쓴다. */
+  async function pullAll(token: string, signal: AbortSignal): Promise<{ rows: NoteRows; cursor: number }> {
+    const books = new Map<string, NoteRows['books'][number]>();
+    const items = new Map<string, NoteRows['items'][number]>();
+    const attachments = new Map<string, NoteRows['attachments'][number]>();
+    const collageStates = new Map<string, NoteRows['collageStates'][number]>();
+    for (let cursor = 0; ;) {
+      const pulled = await client.syncPull(cursor, token, signal);
+      checkCursor(pulled, cursor);
+      const rows = decodeRows(pulled);
+      for (const row of rows.books) books.set(row.id, row);
+      for (const row of rows.items) items.set(row.id, row);
+      for (const row of rows.attachments) attachments.set(row.id, row);
+      for (const row of rows.collageStates) collageStates.set(row.bookId, row);
+      cursor = pulled.nextCursor;
+      if (!pulled.hasMore) {
+        return { cursor, rows: {
+          books: [...books.values()], items: [...items.values()], attachments: [...attachments.values()], collageStates: [...collageStates.values()],
+        } };
+      }
+    }
+  }
+
   function syncOnce(current = session): Promise<void> {
     if (!current || !active(current)) return Promise.resolve();
     if (current.inFlight) {
@@ -236,8 +273,7 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
       for (;;) {
         const pulled = await authorized(current, (token, signal) => client.syncPull(cursor, token, signal));
         if (!active(current)) return;
-        if (!Number.isSafeInteger(pulled.nextCursor) || pulled.nextCursor < cursor ||
-          (pulled.hasMore && pulled.nextCursor === cursor)) throw new Error('invalid_pull_cursor');
+        checkCursor(pulled, cursor);
         await repo.applyRemoteChanges(decodeRows(pulled), pulled.nextCursor, now(), userId, signal);
         cursor = pulled.nextCursor;
         if (!pulled.hasMore) break;
@@ -309,6 +345,7 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
 
   function runAuth<T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
     authAbort?.abort();
+    switching = undefined;
     const abort = new AbortController();
     authAbort = abort;
     const next = authOperation.then(() => {
@@ -321,11 +358,16 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
     return next;
   }
 
-  async function connect({ user, accessToken: token }: AuthResult, signal: AbortSignal) {
+  async function connect({ user, accessToken: token, recovery = false }: AuthResult & { recovery?: boolean }, signal: AbortSignal, ask = true) {
     if (signal.aborted || !await repo.connectSync(user.id, signal)) {
+      const unsynced = signal.aborted ? 0 : await repo.countUnsynced();
+      if (ask && !signal.aborted) {
+        switching = { userId: user.id, unsynced, recovery };
+        throw new AccountMismatch(unsynced);
+      }
       await auth.signOut().catch(() => undefined);
       signal.throwIfAborted();
-      throw new Error('sync_account_mismatch');
+      throw new AccountMismatch(unsynced);
     }
     signal.throwIfAborted();
     clearSession();
@@ -340,14 +382,16 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
   }
 
   function resumeSession(): Promise<void> {
-    if (session || authAbort || !platform?.readUser()) return Promise.resolve();
+    if (session || authAbort || switching || !platform?.readUser()) return Promise.resolve();
     return runAuth((signal) => withAuthLock(signal, async () => {
       const saved = await auth.current();
       signal.throwIfAborted();
-      if (saved) await connect(saved, signal);
+      if (saved) await connect(saved, signal, false);
       else publish(SIGNED_OUT);
     }).catch((error: unknown) => {
-      if (!signal.aborted) publish({ error });
+      // 계정을 바꿀지 답하지 않고 떠난 로그인은 끝낸다. 동기화 오류가 아니다.
+      if (error instanceof AccountMismatch) publish(SIGNED_OUT);
+      else if (!signal.aborted) publish({ error });
     }));
   }
 
@@ -428,6 +472,39 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
         completing = { code, result: signInWith(() => auth.complete(url)).then((result) => Boolean(result?.recovery)) };
       }
       return completing.result;
+    },
+    /** 이 기기의 노트를 비우고 보류한 로그인을 마친다. 비밀번호 재설정이면 true. 그사이 못 보낸 변경이 늘었으면 다시 묻는다. */
+    confirmSwitch(): Promise<boolean> {
+      const waiting = switching;
+      return runAuth((signal) => withAuthLock(signal, async () => {
+        const saved = waiting && await auth.current();
+        // 다른 탭이 로그아웃했거나 또 다른 계정으로 로그인했다. 그 세션은 건드리지 않는다.
+        if (saved?.user.id !== waiting?.userId || !waiting || !saved) throw new AuthFailure('signed_out');
+        signal.throwIfAborted();
+        clearSession();
+        // 새 계정의 노트를 다 받은 뒤에 비운다. 받지 못하면 지금 노트가 그대로 남는다.
+        const { rows, cursor } = await pullAll(saved.accessToken, signal);
+        signal.throwIfAborted();
+        await repo.switchAccount(waiting.userId, waiting.unsynced, rows, cursor);
+        // 비우지 않았으면 connect가 새 개수로 다시 묻는다.
+        await connect({ ...saved, recovery: waiting.recovery }, signal);
+        return waiting.recovery;
+      }).catch((error: unknown) => {
+        if (!signal.aborted && !(error instanceof AccountMismatch) && !isAuthFailure(error, 'signed_out')) switching = waiting;
+        throw error;
+      }));
+    },
+    /** 보류한 로그인을 그만둔다. 노트는 그대로다. */
+    async cancelSwitch() {
+      const waiting = switching;
+      if (!waiting) return;
+      await runAuth((signal) => withAuthLock(signal, async () => {
+        // 다른 탭이 그사이 다른 계정으로 로그인했으면 그 세션을 끝내지 않는다.
+        if (platform?.readUser()?.id === waiting.userId) await auth.signOut(() => publish(SIGNED_OUT));
+      }));
+      // 묻는 동안 미뤄 둔 복원. 다른 탭의 로그인이 남아 있으면 이어 쓴다.
+      await authOperation;
+      await resumeSession();
     },
     requestPasswordReset: (email: string, signal: AbortSignal) =>
       withAuthLock(signal, () => auth.requestPasswordReset(email, signal)),

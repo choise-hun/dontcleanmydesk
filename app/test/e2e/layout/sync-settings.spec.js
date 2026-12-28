@@ -148,9 +148,12 @@ test('E-54 가입·로그인·새로고침과 두 기기 양방향 동기화, �
     expect(await savedAuth(b)).toEqual([]);
     await b.locator('#settingsLogin').click();
     await loginForm(b, otherEmail);
-    await expect(b.locator('#loginError')).toContainText('다른 계정에 연결되어 있어요.');
+    // 다른 계정이면 먼저 묻는다. 취소하면 노트가 그대로다.
+    await expect(b.getByRole('heading', { name: '다른 계정으로 바꿀까요?' })).toBeFocused();
+    await expect(b.locator('#loginSwitchUnsynced')).toBeHidden();
+    await b.locator('#loginSwitchCancel').click();
     await expect(b.locator('#loginEmail')).toHaveValue(otherEmail);
-    expect(await savedAuth(b)).toEqual([]);
+    await expect.poll(() => savedAuth(b)).toEqual([]);
     await b.locator('#loginBack').click();
     await b.locator('#settingsBack').click();
     await expect(rows(b)).toContainText('B에서 수정한 제목');
@@ -435,14 +438,61 @@ test('E-68 같은 이메일이면 Google과 이메일 로그인이 한 계정이
   await expect(page.locator('#settings')).toContainText(email);
   await syncNow(page);
 
-  // 이 브라우저의 노트가 묶인 계정이 아니면 거절하고, 노트는 그대로 둔다.
+  // 다른 계정이면 묻는다. 답하지 않고 새로고침하면 새 로그인만 끝난다.
   await page.locator('#settingsLogout').click();
   await page.locator('#settingsLogin').click();
   await page.locator('#loginGoogle').click();
   await page.locator('#account').fill(`other-${email}`);
   await page.locator('#continue').click();
-  await expect(page.locator('#loginError')).toContainText('이 브라우저의 노트는 다른 계정에 연결되어 있어요.');
+  await expect(page.locator('#loginSwitch')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('#loginForm')).toBeVisible();
   await expect.poll(() => savedAuth(page)).toEqual([]);
+});
+
+test('E-69 다른 계정으로 바꾸면 노트가 섞이지 않고, 돌아오면 앞 계정의 노트를 다시 받는다', async ({ page }) => {
+  test.setTimeout(60_000);
+  const first = `ak6e-first-${randomUUID()}@example.test`;
+  const second = `ak6e-second-${randomUUID()}@example.test`;
+  await openHome(page);
+  await saveMemo(page, '첫 계정의 메모');
+  await page.goto(`${HOME}/login`);
+  await signUp(page, first);
+  await syncNow(page);
+  await page.locator('#settingsLogout').click();
+  await page.locator('#settingsBack').click();
+  await saveMemo(page, '올리지 못한 메모');
+
+  await page.goto(`${HOME}/login`);
+  await page.locator('#loginGoogle').click();
+  await page.locator('#account').fill(second);
+  await page.locator('#continue').click();
+  await expect(page.locator('#loginSwitchUnsynced')).toContainText(/아직 저장되지 않은 변경 [1-9]\d*개는 사라져요\./);
+  const download = page.waitForEvent('download');
+  await page.locator('#loginSwitchExport').click();
+  expect((await download).suggestedFilename()).toMatch(/^dontcleanmydesk-backup-\d{8}\.zip$/);
+  await page.locator('#loginSwitchConfirm').click();
+  await expect(page.locator('#settings')).toContainText(second);
+  await syncNow(page);
+  await page.locator('#settingsBack').click();
+  await expect(page.locator('#memoEmpty')).toBeVisible();
+  await saveMemo(page, '둘째 계정의 메모');
+  await openSettings(page);
+  await syncNow(page);
+  await page.locator('#settingsLogout').click();
+
+  await page.locator('#settingsLogin').click();
+  await loginForm(page, first);
+  await expect(page.locator('#loginSwitch')).toBeVisible();
+  await expect(page.locator('#loginSwitchUnsynced')).toBeHidden();
+  await page.locator('#loginSwitchConfirm').click();
+  await expect(page.locator('#settings')).toContainText(first);
+  await syncNow(page);
+  await page.locator('#settingsBack').click();
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page)).toContainText('첫 계정의 메모');
+  // 바꿀 때마다 빈 노트가 늘지 않는다.
+  await expect(page.locator('#notesStrip')).not.toContainText('첫 노트');
 });
 
 test('E-67 갱신 서버가 멈춰도 로그인과 노트를 유지하고, 풀리면 이어서 동기화한다', async ({ page }) => {
@@ -651,6 +701,17 @@ const VIEWS = {
     await expect(page.locator('#loginSent')).toBeVisible();
     await page.goto(await mailLink(page, email));
     await expect(page.locator('#loginAccount')).toHaveText(email);
+  },
+  async switch(page) {
+    await page.goto(`${HOME}/settings`);
+    await page.locator('#settingsLogout').click();
+    await page.locator('#settingsBack').click();
+    await saveMemo(page, '올리지 못한 메모');
+    await page.goto(`${HOME}/login`);
+    await page.locator('#loginGoogle').click();
+    await page.locator('#account').fill(`ak6e-layout-${randomUUID()}@example.test`);
+    await page.locator('#continue').click();
+    await expect(page.locator('#loginSwitchUnsynced')).toBeVisible();
   },
 };
 

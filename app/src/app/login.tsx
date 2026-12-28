@@ -8,11 +8,9 @@ import PressBox from '@/ui/PressBox';
 
 import google from '../../assets/icons/google.png';
 
-const MISMATCH = '이 기기의 노트는 다른 계정에 연결되어 있어요. 처음 연결한 계정으로 로그인해 주세요.';
-
 export default function Login() {
   const styles = useStyles();
-  const flow = useLoginFlow(MISMATCH, '기기');
+  const flow = useLoginFlow('기기');
   const { mode, busy, googleNotice, show } = flow;
   const passwordInput = useRef<ComponentRef<typeof TextInput>>(null);
 
@@ -26,6 +24,22 @@ export default function Login() {
       <Text style={styles.text}>{flow.sentTo}</Text>
       <Note>{flow.sentHint}</Note>
       <Action testID="loginReturn" kind="text" label="로그인으로 돌아가기" onPress={() => show('login')} />
+    </>;
+  } else if (mode === 'switch') {
+    content = <>
+      <Text style={styles.text}>이 {flow.place}의 노트를 비우고 새 계정의 노트를 불러와요.</Text>
+      <Note>이전 계정에 저장된 노트는 그대로 남아요.</Note>
+      {flow.unsynced > 0 && <>
+        <ErrorText testID="loginSwitchUnsynced">{`아직 저장되지 않은 변경 ${flow.unsynced}개는 사라져요.`}</ErrorText>
+        <Action testID="loginSwitchExport" label={flow.exporting ? '백업을 만드는 중…' : 'ZIP으로 내보내기'} busy={flow.exporting}
+          disabled={busy} onPress={flow.exportNotes} />
+      </>}
+      {!!flow.error && <ErrorText testID="loginError">{flow.error}</ErrorText>}
+      <View style={styles.pair}>
+        <View style={styles.half}><Action testID="loginSwitchCancel" disabled={busy} label="취소" onPress={flow.cancelSwitch} /></View>
+        <View style={styles.half}><Action testID="loginSwitchConfirm" kind="primary" busy={flow.submitting} disabled={busy}
+          label={flow.submitting ? '바꾸는 중…' : '계정 바꾸기'} onPress={flow.confirmSwitch} /></View>
+      </View>
     </>;
   } else {
     const passwordLabel = mode === 'login' ? '비밀번호' : mode === 'register' ? '비밀번호 (8자 이상)' : '새 비밀번호 (8자 이상)';
@@ -68,7 +82,7 @@ export default function Login() {
 
   const sent = mode === 'registerSent' || mode === 'resetSent';
   return <SettingsScreen title={flow.title} back="/settings">
-    <Card title={sent && !flow.returning ? '메일을 보냈어요' : undefined}>{content}</Card>
+    <Card title={flow.returning ? undefined : sent ? '메일을 보냈어요' : mode === 'switch' ? '다른 계정으로 바꿀까요?' : undefined}>{content}</Card>
   </SettingsScreen>;
 }
 
