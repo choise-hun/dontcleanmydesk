@@ -3,6 +3,10 @@ services:
     build: ./server
     ports: ["8787:8787"]
     volumes: ["room-data:/data"]
+    # 값은 이 파일 옆의 .env(커밋하지 않음)나 셸에서 받는다. 비어 있으면 로그인만 꺼진다
+    environment:
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      FILE_SIGNING_SECRET: ${FILE_SIGNING_SECRET:-}
   web:
     build: ./app
     ports: ["8081:80"]
