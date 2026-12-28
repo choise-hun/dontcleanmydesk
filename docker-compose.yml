@@ -3,6 +3,11 @@ services:
     build: ./server
     ports: ["8787:8787"]
     volumes: ["room-data:/data"]
+    # 값은 이 파일 옆의 .env(커밋하지 않음)나 셸에서 받는다.
+    # SUPABASE_URL이 없으면 인증이 꺼진다. FILE_SIGNING_SECRET이 없으면 개발용 임시 키를 쓴다.
+    environment:
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      FILE_SIGNING_SECRET: ${FILE_SIGNING_SECRET:-}
   web:
     build: ./app
     ports: ["8081:80"]
