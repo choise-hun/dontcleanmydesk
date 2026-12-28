@@ -506,6 +506,18 @@ describe('WP-3-3 sync engine', () => {
       fx.stop();
     });
 
+    it('U-97 묻는 동안 다른 탭이 원래 계정으로 로그인했으면 취소해도 그 세션을 끝내지 않고 이어 쓴다', async () => {
+      const { fx } = await mismatch();
+      fx.revoke.mockClear();
+      fx.store({ user, accessToken: token('owner', 'other-tab') });
+      await fx.engine.cancelSwitch();
+      expect(fx.revoke).not.toHaveBeenCalled();
+      expect(fx.stored()?.user).toEqual(user);
+      expect(fx.engine.getStatus().user).toEqual(user);
+      expect(fx.repo.getSnapshot().items).toHaveLength(1);
+      fx.stop();
+    });
+
     it('U-94 재설정 링크로 들어온 다른 계정은 바꾼 뒤 새 비밀번호로 이어진다', async () => {
       const { fx } = await mismatch();
       fx.complete.mockResolvedValueOnce({ ...other, recovery: true });

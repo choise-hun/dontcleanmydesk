@@ -496,7 +496,15 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
     },
     /** 보류한 로그인을 그만둔다. 노트는 그대로다. */
     async cancelSwitch() {
-      if (switching) await runAuth((signal) => withAuthLock(signal, () => auth.signOut(() => publish(SIGNED_OUT))));
+      const waiting = switching;
+      if (!waiting) return;
+      await runAuth((signal) => withAuthLock(signal, async () => {
+        // 다른 탭이 그사이 다른 계정으로 로그인했으면 그 세션을 끝내지 않는다.
+        if (platform?.readUser()?.id === waiting.userId) await auth.signOut(() => publish(SIGNED_OUT));
+      }));
+      // 묻는 동안 미뤄 둔 복원. 다른 탭의 로그인이 남아 있으면 이어 쓴다.
+      await authOperation;
+      await resumeSession();
     },
     requestPasswordReset: (email: string, signal: AbortSignal) =>
       withAuthLock(signal, () => auth.requestPasswordReset(email, signal)),
