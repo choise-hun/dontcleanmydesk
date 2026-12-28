@@ -491,6 +491,8 @@ test('E-69 다른 계정으로 바꾸면 노트가 섞이지 않고, 돌아오�
   await page.locator('#settingsBack').click();
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page)).toContainText('첫 계정의 메모');
+  // 바꿀 때마다 빈 노트가 늘지 않는다.
+  await expect(page.locator('#notesStrip')).not.toContainText('첫 노트');
 });
 
 test('E-67 갱신 서버가 멈춰도 로그인과 노트를 유지하고, 풀리면 이어서 동기화한다', async ({ page }) => {

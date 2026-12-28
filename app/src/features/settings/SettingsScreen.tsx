@@ -68,8 +68,9 @@ const useStyles = themed((tokens, fonts) => StyleSheet.create({
   cardTitle: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 16, fontWeight: '700', color: tokens.ink },
   note: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, lineHeight: 21, color: tokens.muted },
   error: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, lineHeight: 21, color: tokens.bad },
+  // 한 줄에 놓은 두 버튼의 높이를 맞춘다.
   action: {
-    minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingVertical: 8, paddingHorizontal: 12,
+    flexGrow: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingVertical: 8, paddingHorizontal: 12,
     borderWidth: 1, borderColor: tokens.line, borderRadius: tokens.radiusBlock, backgroundColor: tokens.surface,
   },
   actionText: { fontFamily: fonts ? 'Pretendard' : undefined, fontSize: 14, textAlign: 'center', color: tokens.ink },

@@ -1363,6 +1363,7 @@ describe('WP-3-3 local sync', () => {
       collageStates: [collage('default', [])],
       meta: { defaultBookId: 'default', storageNoticeDismissed: true },
     }, [{ key, blob: new Blob(['x']), mimeType: 'image/png', bytes: 1, createdAt: NOW }]);
+    const none = { books: [], items: [], attachments: [], collageStates: [] };
     const signal = new AbortController().signal;
     await db.repo.connectSync('owner', signal);
     const sent = await db.repo.collectDirty();
@@ -1370,13 +1371,13 @@ describe('WP-3-3 local sync', () => {
     expect((await db.repo.getSyncState()).pending).toBe(0);
     // 행은 보냈지만 파일은 이 기기에만 있다.
     expect(await db.repo.countUnsynced()).toBe(1);
-    expect(await db.repo.switchAccount('other', 0)).toBe(false);
+    expect(await db.repo.switchAccount('other', 0, none, 0)).toBe(false);
     expect(db.files().size).toBe(1);
     db.failNextWrite();
-    await expect(db.repo.switchAccount('other', 1)).rejects.toThrow();
+    await expect(db.repo.switchAccount('other', 1, none, 0)).rejects.toThrow();
     expect(db.read().meta.syncUserId).toBe('owner');
 
-    expect(await db.repo.switchAccount('other', 1)).toBe(true);
+    expect(await db.repo.switchAccount('other', 1, none, 0)).toBe(true);
     const { books, items, attachments, collageStates, meta } = db.read();
     expect(books).toHaveLength(1);
     expect(books[0]).toMatchObject({ isDefault: true, deletedAt: null });
@@ -1387,7 +1388,7 @@ describe('WP-3-3 local sync', () => {
     expect(db.repo.getSnapshot()).toMatchObject({ items: [], defaultBookId: books[0].id });
     // 다른 탭이 이미 바꿨으면 새 계정의 노트를 지우지 않는다.
     await db.repo.addTextItem('새 계정의 메모');
-    expect(await db.repo.switchAccount('other', 0)).toBe(true);
+    expect(await db.repo.switchAccount('other', 0, none, 0)).toBe(true);
     expect(db.read().items).toHaveLength(1);
   });
 

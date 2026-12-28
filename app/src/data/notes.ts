@@ -338,10 +338,10 @@ export interface NotesRepo {
   connectSync(userId: string, signal: SyncGuard): Promise<boolean>;
   countUnsynced(): Promise<number>;
   /**
-   * 이 기기의 노트와 파일을 모두 지우고 userId에 연결한다. 되돌릴 수 없으므로 사용자가 확인한 뒤에만 부른다.
+   * 이 기기의 노트와 파일을 모두 지우고 userId의 노트(remote)로 바꾼다. 되돌릴 수 없으므로 사용자가 확인한 뒤에만 부른다.
    * 확인한 것보다 보내지 못한 변경이 늘었으면 지우지 않고 false를 준다.
    */
-  switchAccount(userId: string, confirmedUnsynced: number): Promise<boolean>;
+  switchAccount(userId: string, confirmedUnsynced: number, remote: NoteRows, cursor: number): Promise<boolean>;
   collectDirty(all?: boolean): Promise<NoteRows>;
   markSynced(applied: Required<RowDeletes>, syncedAt: number, sent: NoteRows, userId: string, signal: SyncGuard): Promise<void>;
   applyRemoteChanges(changes: NoteRows, cursor: number | null, syncedAt: number,
@@ -895,25 +895,35 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       await init();
       return countUnsynced(await db.loadAll());
     },
-    async switchAccount(userId, confirmedUnsynced) {
+    async switchAccount(userId, confirmedUnsynced, remote, cursor) {
       await init();
+      // 파일은 동기화가 이어서 받는다.
+      const incoming = {
+        ...remote,
+        attachments: remote.attachments.map((row): Attachment => ({ ...row, uploadState: row.remoteKey ? 'uploaded' : 'local' })),
+      };
+      const existing = incoming.books.filter((row) => active(row) && row.isDefault).sort((a, b) => a.createdAt - b.createdAt || byId(a, b))[0];
       const candidate = newDefaultBook();
       const switched = await db.transact([...SYNC_STORES, 'files'], { ...ALL_ROWS, meta: SYNC_META, fileKeys: true }, (got) => {
         // 다른 탭이 먼저 바꿨으면 새 계정의 노트를 지우지 않는다.
         if (got.meta.syncUserId === userId) return { write: {}, result: true };
         if (countUnsynced(got) > confirmedUnsynced) return { write: {}, result: false };
+        const stale = (name: (typeof ROW_NAMES)[number]) => {
+          const kept = new Set(incoming[name].map(rowId));
+          return got[name].map(rowId).filter((id) => !kept.has(id));
+        };
         return {
           write: {
-            // 새 기기에서 처음 로그인한 것과 같은 상태로 만든다.
-            books: [candidate],
+            ...incoming,
+            // 계정에 기본 노트가 있는데 또 올리면 서버가 빈 일반 노트로 남긴다. 없을 때만 만든다.
+            books: existing ? incoming.books : [...incoming.books, candidate],
             deleteRows: {
-              books: got.books.map(rowId), items: got.items.map(rowId),
-              attachments: got.attachments.map(rowId), collageStates: got.collageStates.map(rowId),
+              books: stale('books'), items: stale('items'), attachments: stale('attachments'), collageStates: stale('collageStates'),
             },
             deleteFiles: got.fileKeys ?? [],
             meta: {
-              syncUserId: userId, syncCursor: 0, syncAt: null, syncLocalAt: 0, defaultBookId: candidate.id,
-              syncDirty: { books: [candidate.id], items: [], attachments: [], collageStates: [] },
+              syncUserId: userId, syncCursor: cursor, syncAt: null, syncLocalAt: 0, defaultBookId: (existing ?? candidate).id,
+              syncDirty: { books: existing ? [] : [candidate.id], items: [], attachments: [], collageStates: [] },
             },
           },
           result: true,

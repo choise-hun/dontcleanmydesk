@@ -451,6 +451,19 @@ describe('WP-3-3 sync engine', () => {
       fx.stop();
     });
 
+    it('U-96 계정에 기본 노트가 있으면 그것을 쓰고 새 기본 노트를 올리지 않는다', async () => {
+      const { fx } = await mismatch();
+      const desk = book('others-default');
+      fx.pull.mockImplementationOnce(() => json({ ...emptyRows, books: [desk], nextCursor: 3, hasMore: true }));
+      fx.pull.mockImplementationOnce(() => json({ ...emptyRows, books: [{ ...desk, name: '나중 값' }], nextCursor: 5, hasMore: false }));
+      await fx.engine.confirmSwitch();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fx.push).not.toHaveBeenCalled();
+      expect(fx.repo.getSnapshot()).toMatchObject({ defaultBookId: desk.id, books: [{ id: desk.id, name: '나중 값' }] });
+      expect((await fx.repo.addTextItem('바로 쓴 메모')).bookId).toBe(desk.id);
+      fx.stop();
+    });
+
     it('U-91 보내지 못한 변경을 세어 알리고, 묻는 동안 늘었으면 지우지 않고 다시 묻는다', async () => {
       const { fx, error } = await mismatch({ offline: true });
       expect(error).toMatchObject({ unsynced: 1 });
@@ -466,6 +479,8 @@ describe('WP-3-3 sync engine', () => {
       const { fx } = await mismatch();
       fx.current.mockRejectedValueOnce(new AuthFailure('connection'));
       await expect(fx.engine.confirmSwitch()).rejects.toMatchObject({ code: 'connection' });
+      fx.pull.mockImplementationOnce(() => { throw new TypeError('offline'); });
+      await expect(fx.engine.confirmSwitch()).rejects.toThrow();
       expect(fx.repo.getSnapshot().items).toHaveLength(1);
       fx.store(null);
       await expect(fx.engine.confirmSwitch()).rejects.toMatchObject({ code: 'signed_out' });
