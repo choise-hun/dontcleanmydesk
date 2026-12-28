@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AuthFailure, type AuthPort, type AuthResult } from '@/platform/authCore';
 
-import { book, collage, memoryDb, NOW, placement } from './notes.testSupport';
+import { book, collage, deps, memoryDb, NOW, placement } from './notes.testSupport';
 import { createSyncEngine } from './syncEngine';
 import { createV1Client, type V1User, type WireRows } from './v1Client';
 
@@ -400,10 +400,105 @@ describe('WP-3-3 sync engine', () => {
     const pushCount = fx.push.mock.calls.length;
     await expect(fx.engine.login('other@example.com', 'password')).rejects.toThrow('sync_account_mismatch');
     expect(fx.push).toHaveBeenCalledTimes(pushCount);
+    // 바꿀지 답할 때까지 새 로그인도 노트도 건드리지 않는다. 창을 다시 봐도 그대로다.
+    fx.focus();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fx.stored()?.user.id).toBe('other');
+    expect(fx.engine.getStatus().user).toBeNull();
+    expect(fx.read()).toEqual(before);
+    await fx.engine.cancelSwitch();
     expect(fx.revoke).toHaveBeenCalledTimes(2);
     expect(fx.stored()).toBeNull();
     expect(fx.repo.getSnapshot().items.map(({ id }) => id)).toEqual([local.id]);
     fx.stop();
+  });
+
+  describe('AK-6e 계정 바꾸기', () => {
+    let seed = 0;
+    // 기본 난수는 고정값이라 새로 만든 행의 ID가 모두 같다.
+    beforeEach(() => { vi.spyOn(deps, 'random').mockImplementation((bytes) => bytes.fill(++seed)); });
+    afterEach(() => { vi.mocked(deps.random).mockRestore(); });
+
+    const other = { user: { id: 'other', email: 'other@example.com' }, accessToken: token('other', 'login') };
+    /** owner의 노트가 남은 기기에서 other로 로그인해 확인을 기다린다. */
+    async function mismatch({ offline = false } = {}) {
+      const fx = setup();
+      const memo = await fx.repo.addTextItem('owner의 메모');
+      await fx.login();
+      await fx.engine.logout();
+      if (offline) await fx.repo.addTextItem('로그아웃한 뒤 쓴 메모');
+      fx.push.mockClear();
+      fx.pull.mockClear();
+      fx.signIn.mockResolvedValueOnce(other);
+      const error = await fx.engine.login('other@example.com', 'password').catch((cause: unknown) => cause);
+      return { fx, memo, error };
+    }
+
+    it('U-90 확인하면 노트를 비우고 새 계정에는 앞 계정의 노트를 하나도 보내지 않는다', async () => {
+      const { fx, memo, error } = await mismatch();
+      expect(error).toMatchObject({ message: 'sync_account_mismatch', unsynced: 0 });
+      fx.pull.mockImplementationOnce(() => json({ ...emptyRows, books: [book('others-book', { isDefault: false })], nextCursor: 7, hasMore: false }));
+      expect(await fx.engine.confirmSwitch()).toBe(false);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fx.engine.getStatus().user).toEqual(other.user);
+      expect(fx.pull.mock.calls[0][0]).toBe(0);
+      const sent = JSON.stringify(fx.push.mock.calls.map(([rows]) => rows));
+      expect(sent).not.toContain(memo.id);
+      expect(sent).not.toContain('"default"');
+      expect(fx.repo.getSnapshot().items).toEqual([]);
+      expect(fx.repo.getSnapshot().books.map(({ id }) => id)).toContain('others-book');
+      expect(await fx.repo.getSyncState()).toMatchObject({ userId: 'other', cursor: 7, pending: 0 });
+      fx.stop();
+    });
+
+    it('U-91 보내지 못한 변경을 세어 알리고, 묻는 동안 늘었으면 지우지 않고 다시 묻는다', async () => {
+      const { fx, error } = await mismatch({ offline: true });
+      expect(error).toMatchObject({ unsynced: 1 });
+      await fx.repo.addTextItem('묻는 동안 다른 탭에서 쓴 메모');
+      await expect(fx.engine.confirmSwitch()).rejects.toMatchObject({ unsynced: 2 });
+      expect(fx.repo.getSnapshot().items).toHaveLength(3);
+      expect(await fx.engine.confirmSwitch()).toBe(false);
+      expect(fx.repo.getSnapshot().items).toEqual([]);
+      fx.stop();
+    });
+
+    it('U-92 답하기 전에 로그인이 끝났거나 연결에 실패하면 노트를 지우지 않는다', async () => {
+      const { fx } = await mismatch();
+      fx.current.mockRejectedValueOnce(new AuthFailure('connection'));
+      await expect(fx.engine.confirmSwitch()).rejects.toMatchObject({ code: 'connection' });
+      expect(fx.repo.getSnapshot().items).toHaveLength(1);
+      fx.store(null);
+      await expect(fx.engine.confirmSwitch()).rejects.toMatchObject({ code: 'signed_out' });
+      await expect(fx.engine.confirmSwitch()).rejects.toMatchObject({ code: 'signed_out' });
+      expect(fx.repo.getSnapshot().items).toHaveLength(1);
+      expect((await fx.repo.getSyncState()).userId).toBe('owner');
+      fx.stop();
+    });
+
+    it('U-93 답하지 않고 새로 열면 새 로그인을 끝내고 노트를 유지한다. 원래 계정은 묻지 않고 이어 쓴다', async () => {
+      const { fx } = await mismatch();
+      fx.engine.start({ subscribeFocus: () => () => {}, subscribeOnline: () => () => {}, readUser: () => fx.stored()?.user ?? null });
+      await fx.engine.cancelSwitch();
+      fx.store(other);
+      fx.focus();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fx.stored()).toBeNull();
+      expect(fx.engine.getStatus()).toMatchObject({ user: null, error: null });
+      expect(fx.repo.getSnapshot().items).toHaveLength(1);
+      await fx.login();
+      expect(fx.engine.getStatus().user).toEqual(user);
+      expect(fx.repo.getSnapshot().items).toHaveLength(1);
+      fx.stop();
+    });
+
+    it('U-94 재설정 링크로 들어온 다른 계정은 바꾼 뒤 새 비밀번호로 이어진다', async () => {
+      const { fx } = await mismatch();
+      fx.complete.mockResolvedValueOnce({ ...other, recovery: true });
+      await expect(fx.engine.completeSignIn('/login?code=recovery')).rejects.toThrow('sync_account_mismatch');
+      expect(await fx.engine.confirmSwitch()).toBe(true);
+      expect(fx.engine.getStatus().user).toEqual(other.user);
+      fx.stop();
+    });
   });
 
   it('U-60 collects link previews on save and retains a procedural thumbnail through failure', async () => {

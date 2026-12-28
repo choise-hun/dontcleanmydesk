@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-import { type AuthPort, type AuthResult, isAuthFailure, linkCode } from '@/platform/authCore';
+import { AuthFailure, type AuthPort, type AuthResult, isAuthFailure, linkCode } from '@/platform/authCore';
 import { authPort } from '@/platform/authPort';
 import { transport } from '@/platform/transport';
 
@@ -17,6 +17,14 @@ interface SyncStatus {
   error: unknown;
 }
 const SIGNED_OUT: SyncStatus = { user: null, syncing: false, pending: 0, syncedAt: null, error: null };
+
+/** 이 기기의 노트가 다른 계정의 것이다. 새 로그인은 confirmSwitch나 cancelSwitch를 부를 때까지 보류한다. */
+export class AccountMismatch extends Error {
+  constructor(readonly unsynced: number) {
+    super('sync_account_mismatch');
+    this.name = 'AccountMismatch';
+  }
+}
 
 interface Session {
   user: V1User;
@@ -84,6 +92,8 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
   let authOperation = Promise.resolve();
   let authAbort: AbortController | undefined;
   let completing: { code: string | null; result: Promise<boolean> } | undefined;
+  /** 다른 계정으로 바꿀지 답을 기다리는 로그인 */
+  let switching: { userId: string; unsynced: number; recovery: boolean } | undefined;
   let debounce: Timer | undefined;
   let interval: ReturnType<typeof setInterval> | undefined;
   const previews = new Map<string, { url: string; abort: AbortController }>();
@@ -309,6 +319,7 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
 
   function runAuth<T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
     authAbort?.abort();
+    switching = undefined;
     const abort = new AbortController();
     authAbort = abort;
     const next = authOperation.then(() => {
@@ -321,11 +332,16 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
     return next;
   }
 
-  async function connect({ user, accessToken: token }: AuthResult, signal: AbortSignal) {
+  async function connect({ user, accessToken: token, recovery = false }: AuthResult & { recovery?: boolean }, signal: AbortSignal, ask = true) {
     if (signal.aborted || !await repo.connectSync(user.id, signal)) {
+      const unsynced = signal.aborted ? 0 : await repo.countUnsynced();
+      if (ask && !signal.aborted) {
+        switching = { userId: user.id, unsynced, recovery };
+        throw new AccountMismatch(unsynced);
+      }
       await auth.signOut().catch(() => undefined);
       signal.throwIfAborted();
-      throw new Error('sync_account_mismatch');
+      throw new AccountMismatch(unsynced);
     }
     signal.throwIfAborted();
     clearSession();
@@ -340,14 +356,16 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
   }
 
   function resumeSession(): Promise<void> {
-    if (session || authAbort || !platform?.readUser()) return Promise.resolve();
+    if (session || authAbort || switching || !platform?.readUser()) return Promise.resolve();
     return runAuth((signal) => withAuthLock(signal, async () => {
       const saved = await auth.current();
       signal.throwIfAborted();
-      if (saved) await connect(saved, signal);
+      if (saved) await connect(saved, signal, false);
       else publish(SIGNED_OUT);
     }).catch((error: unknown) => {
-      if (!signal.aborted) publish({ error });
+      // 계정을 바꿀지 답하지 않고 떠난 로그인은 끝낸다. 동기화 오류가 아니다.
+      if (error instanceof AccountMismatch) publish(SIGNED_OUT);
+      else if (!signal.aborted) publish({ error });
     }));
   }
 
@@ -428,6 +446,28 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
         completing = { code, result: signInWith(() => auth.complete(url)).then((result) => Boolean(result?.recovery)) };
       }
       return completing.result;
+    },
+    /** 이 기기의 노트를 비우고 보류한 로그인을 마친다. 비밀번호 재설정이면 true. 그사이 못 보낸 변경이 늘었으면 다시 묻는다. */
+    confirmSwitch(): Promise<boolean> {
+      const waiting = switching;
+      return runAuth((signal) => withAuthLock(signal, async () => {
+        const saved = waiting && await auth.current();
+        // 다른 탭이 로그아웃했거나 또 다른 계정으로 로그인했다. 그 세션은 건드리지 않는다.
+        if (saved?.user.id !== waiting?.userId || !waiting || !saved) throw new AuthFailure('signed_out');
+        signal.throwIfAborted();
+        clearSession();
+        await repo.switchAccount(waiting.userId, waiting.unsynced);
+        // 비우지 않았으면 connect가 새 개수로 다시 묻는다.
+        await connect({ ...saved, recovery: waiting.recovery }, signal);
+        return waiting.recovery;
+      }).catch((error: unknown) => {
+        if (!signal.aborted && !(error instanceof AccountMismatch) && !isAuthFailure(error, 'signed_out')) switching = waiting;
+        throw error;
+      }));
+    },
+    /** 보류한 로그인을 그만둔다. 노트는 그대로다. */
+    async cancelSwitch() {
+      if (switching) await runAuth((signal) => withAuthLock(signal, () => auth.signOut(() => publish(SIGNED_OUT))));
     },
     requestPasswordReset: (email: string, signal: AbortSignal) =>
       withAuthLock(signal, () => auth.requestPasswordReset(email, signal)),
