@@ -2,8 +2,8 @@ import { AuthFailure } from '@/platform/authCore';
 
 export const CHECK_FIELDS = '이메일 형식과 비밀번호(8자 이상)를 확인해 주세요.';
 
-/** 로그인·가입·재설정 실패 문구. 계정이 있는지는 알려 주지 않는다. 다른 계정에 묶인 자료의 안내만 플랫폼마다 다르다. */
-export function authMessage(error: unknown, mismatch: string, place: '브라우저' | '기기') {
+/** 로그인·가입·재설정 실패 문구. 계정이 있는지는 알려 주지 않는다. */
+export function authMessage(error: unknown, place: '브라우저' | '기기') {
   if (error instanceof AuthFailure) {
     switch (error.code) {
       case 'invalid_credentials': return '이메일 또는 비밀번호가 맞지 않아요.';
@@ -20,6 +20,5 @@ export function authMessage(error: unknown, mismatch: string, place: '브라우�
       case 'signed_out': return '로그인이 끝났어요. 다시 로그인해 주세요.';
     }
   }
-  if (error instanceof Error && error.message === 'sync_account_mismatch') return mismatch;
   return '서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.';
 }

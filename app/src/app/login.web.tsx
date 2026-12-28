@@ -3,8 +3,8 @@ import type { FormEvent } from 'react';
 import { SettingsScreen, styles } from '@/features/settings/SettingsScreen.web';
 import { useLoginFlow } from '@/features/settings/useLoginFlow';
 
-const MISMATCH = '이 브라우저의 노트는 다른 계정에 연결되어 있어요. 다른 계정은 별도 브라우저 프로필에서 사용해 주세요.';
 const CARD = 'settings-card:left,right';
+const focusHeading = (heading: HTMLHeadingElement | null) => heading?.focus();
 const TEXT_ACTION = `${styles.action} ${styles.textAction}`;
 
 /** Google 표준 로고. 색과 비율을 바꾸지 않는다. 앱의 assets/icons/google.png와 같은 그림이다. */
@@ -17,7 +17,7 @@ const GOOGLE_MARK = <svg aria-hidden="true" width="18" height="18" viewBox="0 0 
 </svg>;
 
 export default function Login() {
-  const flow = useLoginFlow(MISMATCH, '브라우저');
+  const flow = useLoginFlow('브라우저');
   const { mode, busy, googleNotice, show } = flow;
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -37,6 +37,26 @@ export default function Login() {
         <p className={styles.text}>{flow.sentTo}</p>
         <p>{flow.sentHint}</p>
         <button id="loginReturn" className={TEXT_ACTION} type="button" onClick={() => show('login')}>로그인으로 돌아가기</button>
+      </section>
+    );
+  } else if (mode === 'switch') {
+    content = (
+      <section id="loginSwitch" className={styles.card} aria-labelledby="loginSwitchHeading">
+        <h2 id="loginSwitchHeading" tabIndex={-1} ref={focusHeading}>다른 계정으로 바꿀까요?</h2>
+        <p className={styles.text}>이 {flow.place}의 노트를 비우고 새 계정의 노트를 불러와요.</p>
+        <p>이전 계정에 저장된 노트는 그대로 남아요.</p>
+        {flow.unsynced > 0 && <>
+          <p id="loginSwitchUnsynced" className={styles.error}>아직 저장되지 않은 변경 {flow.unsynced}개는 사라져요.</p>
+          <button id="loginSwitchExport" className={styles.action} type="button"
+            aria-busy={flow.exporting} disabled={busy} onClick={flow.exportNotes}>
+            {flow.exporting ? '백업을 만드는 중…' : 'ZIP으로 내보내기'}</button>
+        </>}
+        {flow.error && <p id="loginError" className={styles.error} role="alert">{flow.error}</p>}
+        <div className={styles.pair}>
+          <button id="loginSwitchCancel" className={styles.action} type="button" disabled={busy} onClick={flow.cancelSwitch}>취소</button>
+          <button id="loginSwitchConfirm" className={`${styles.action} ${styles.primary}`} type="button" data-primary-cta="true"
+            aria-busy={flow.submitting} disabled={busy} onClick={flow.confirmSwitch}>{flow.submitting ? '바꾸는 중…' : '계정 바꾸기'}</button>
+        </div>
       </section>
     );
   } else {

@@ -2,6 +2,7 @@ import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import { shareAsync } from 'expo-sharing';
 import { Platform } from 'react-native';
 
+import { backupName } from './backupName';
 import { writeBackupZip } from './exportZip';
 import { notes } from './notes';
 
@@ -32,10 +33,10 @@ async function* readFile(blob: Blob) {
 }
 
 /** 백업 ZIP을 임시 파일에 쓰고 시스템 공유 창을 연다. 공유 창을 닫으면 끝난다. */
-export async function shareBackup(date: string) {
+export async function shareBackup() {
   await clearBackups();
   folder().create({ intermediates: true, idempotent: true });
-  const file = new File(folder(), `dontcleanmydesk-backup-${date}.zip`);
+  const file = new File(folder(), backupName());
   try {
     file.create();
     const handle = file.open(FileMode.ReadWrite);

@@ -1,7 +1,7 @@
 import { Link } from 'expo-router';
 import { useState } from 'react';
 
-import { notes } from '@/data/notes';
+import { shareBackup } from '@/data/exportFile.web';
 import { syncEngine, useSyncStatus } from '@/data/syncEngine';
 import { saveMotionPreference, useReduceMotion } from '@/features/settings/reduceMotion.web';
 import { SettingsScreen, styles } from '@/features/settings/SettingsScreen.web';
@@ -29,16 +29,7 @@ export default function Settings() {
     setExporting(true);
     setExportError(false);
     try {
-      const { buildBackupZip } = await import('@/data/exportZip');
-      const backup = await buildBackupZip(await notes.exportAllData());
-      const date = new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit' })
-        .format(new Date()).replaceAll('-', '');
-      const link = document.createElement('a');
-      const url = URL.createObjectURL(backup);
-      link.href = url;
-      link.download = `dontcleanmydesk-backup-${date}.zip`;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      await shareBackup();
     } catch {
       setExportError(true);
     } finally {
