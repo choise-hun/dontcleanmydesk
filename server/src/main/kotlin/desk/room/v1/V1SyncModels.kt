@@ -2,6 +2,12 @@ package desk.room.v1
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 internal const val SYNC_PAGE_SIZE = 500
 
@@ -140,15 +146,51 @@ internal data class SyncPushRequest(
     val items: List<ItemDto>,
     val attachments: List<AttachmentDto>,
     val collageStates: List<CollageStateDto>,
+)
+
+internal const val MAX_SAFE_TIME = 9_007_199_254_740_991L
+
+@Serializable
+internal data class BookBase(val id: String, val baseUpdatedAt: Long?)
+
+// The normal HTTP decoder treats a missing nullable value as null. Only explicit null means create.
+private val writeJson = Json { ignoreUnknownKeys = true; explicitNulls = true }
+
+@Serializable
+internal data class SyncWriteRequest(
+    val books: List<BookDto>,
+    val items: List<ItemDto>,
+    val attachments: List<AttachmentDto>,
+    val collageStates: List<CollageStateDto>,
+    val bookBases: List<BookBase>,
 ) {
+    companion object {
+        fun decode(body: JsonObject): SyncWriteRequest {
+            val request = writeJson.decodeFromJsonElement<SyncWriteRequest>(body)
+            // Long decoding also accepts quoted numbers and exponent notation.
+            for (key in listOf("books", "items", "attachments", "collageStates", "bookBases")) {
+                val field = if (key == "bookBases") "baseUpdatedAt" else "updatedAt"
+                for (row in body.getValue(key).jsonArray) {
+                    val value = row.jsonObject.getValue(field).jsonPrimitive
+                    require(!value.isString && (value.content == "null" || value.content.toLongOrNull() != null))
+                }
+            }
+            return request
+        }
+    }
+
     fun validate() {
         require(books.size.toLong() + items.size + attachments.size + collageStates.size <= SYNC_PAGE_SIZE)
         for (rows in listOf(books, items, attachments, collageStates)) {
             rows.forEach {
                 validateId(it.syncId)
-                require(it.updatedAt < Long.MAX_VALUE)
+                require(it.updatedAt in -MAX_SAFE_TIME..MAX_SAFE_TIME)
             }
         }
+        val ids = books.map { it.id }.toSet()
+        require(ids.size == books.size && bookBases.size == books.size)
+        require(bookBases.map { it.id }.toSet() == ids)
+        bookBases.forEach { require(it.baseUpdatedAt == null || it.baseUpdatedAt in -MAX_SAFE_TIME..MAX_SAFE_TIME) }
         items.forEach { validateId(it.bookId) }
         attachments.forEach { validateId(it.itemId) }
         collageStates.forEach { state ->

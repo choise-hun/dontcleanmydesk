@@ -98,7 +98,7 @@ class V1Services internal constructor(
                 accounts = V1Accounts(ds, supabase?.let(::SupabaseJwtVerifier)),
                 preview = V1LinkPreviewService(desk.room.SafeHttp()),
                 limiter = SlidingWindowRateLimiter(),
-                sync = V1SyncStore(ds),
+                sync = V1SyncStore(ds, zineWriteEnabled = env["ZINE_WRITE_ENABLED"] == "true"),
                 objects = LocalSignedObjectStorage(Path.of(env["FILES_DIR"] ?: "./data/files").resolve(".v1-objects"), fileSecret),
                 config = V1Config(env["TRUST_FORWARDED_FOR"] == "true"),
             )

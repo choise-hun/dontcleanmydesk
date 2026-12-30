@@ -1,6 +1,6 @@
 # 진행 — WP-7R 리소 진 개편
 
-- 2026-12-25 19:54 KST · 사용자 채팅 6개 응답으로 1단계 계약·불변식·배정 승인 완료. 당시에는 로컬 명세만 보완했다. 현재는 §10 관문 기록과 §11 다음 행동을 따른다.
+- 2026-12-25 19:54 KST · 사용자 채팅 6개 응답으로 1단계 계약·불변식·배정 승인 완료. 당시에는 로컬 명세만 보완했다. 당시 승인은 R-1~3에 한한다. R-4는 2026-12-30 A~D 승인 완료(§12).
 - 기준 [상용 서비스 계획](../계획/상용_서비스_계획.md) · [세부 명세](명세/WP-7R_구현명세.md) · [영향 목록](명세/WP-7R_영향목록.md)
 - 명세 §1·§3~6을 따른다. WP-7B 실기기 잔여 조건을 승계하고 WP-8 전에 진행한다.
 
@@ -11,9 +11,10 @@
 | WP-7R-1 홈·빠른 작성·공통 토큰 | 시니어 · 네이티브 외관 전파와 초안 유지 | 홈·실제 저장·키보드·셸·다크·미지 표지 무손실 편집 | PR #48 머지 ([결과](결과/WP-7R-1_홈_빠른작성.md)) |
 | WP-7R-2 노트 생성·표지 편집 | 시니어 · 영속 값과 구버전 호환 | 새 표지·기존 이미지·동기화·복원 왕복 | PR #49 머지 ([결과](결과/WP-7R-2_노트_생성_표지_편집.md)). §3.1 미충족, 전체 수용 보류 |
 | WP-7R-3 펼침·상세·나머지 디자인 통일 | 시니어 · 좌표·노출·미디어·필터 | 흑백→원색·이동·목록·전 화면 대조 | PR #50 머지(`0122306`), 독립 관문 조건부 통과(§10) ([결과](결과/WP-7R-3_펼침_상세_디자인통일.md)) |
+| WP-7R-4 새 표지 쓰기 | 시니어 · §12의 4a~4c | [계약·증거 V1~9](명세/WP-7R-4_구현명세.md) | A~D 승인 완료. 4a 리뷰 대기 — [PR #58](https://github.com/choise-hun/dontcleanmydesk/pull/58)(CI 4/4 통과, 자동 리뷰 지적 0건; 머지 시 4a 완료) ([결과 §4a](결과/WP-7R-4_새표지쓰기.md)) |
 | WP-7R 관문 | 독립 적대적 리뷰 | 회귀·실기·시각 차이·미확인·결함 판정 | R-3 범위 조건부 통과(§10). R-2 전체 수용은 `WP-7R-4` 실증 전까지 보류 |
 
-각 중간 Step마다 시니어 타깃 검증 후 주니어 4단계에서 전체 회귀와 승인된 Git 게시·CI·리뷰를 맡는다. 1단계에서는 구현·게시·배포를 제외했다. 이번 0단계는 R-3 구현과 타깃 검증까지다.
+각 중간 Step마다 시니어 타깃 검증 후 주니어 4단계에서 전체 회귀와 승인된 Git 게시·CI·리뷰를 맡는다. 1단계에서는 구현·게시·배포를 제외했다. R-4의 전체 회귀는 4c 마감에서만 실행한다.
 
 ## 2. 사전 검토 당시 기록(5652b2c)
 
@@ -368,9 +369,9 @@ Git 처리: step/WP-7R-2-book-sheet에서 §6.1과 4단계 산출물만 커밋·
 
 ## 11. 다음 행동
 
-1. `DEF-042`·`DEF-043` 검사 추가·타깃 검증(§11.1) 및 주니어 4단계 문서·PR 게시 정리 완료(머지 시 종결). 별도 가로 이탈(12/14 배치 `−0.159px`)은 사용자 결정 전 수정 금지.
+1. `DEF-042`·`DEF-043` 검사 추가·타깃 검증(§11.1) 및 주니어 4단계 문서·PR 게시 정리 완료(PR #57 머지로 종결). 별도 가로 이탈(12/14 배치 `−0.159px`)은 사용자 결정 전 수정 금지.
 2. ~~iPhone LiveContainer에서 펼침 사진 흑백, 편집 화면 원색 확인~~ 사용자 확인 완료(2026-12-30, 다크 모드).
-3. `WP-7R-4` 새 표지 쓰기(2026-12-30 사용자 결정: 연다). 최소 쓰기 버전 강제와 거절된 대기 쓰기 처리의 세부 계약을 명세로 정하고 구현한다. §3.1 증거 전까지 신규 쓰기는 막아 둔다.
+3. `WP-7R-4` 새 표지 쓰기(2026-12-30 사용자 결정: 연다). 1단계 세부 명세 작성 완료, §12의 A~D 사용자 승인 완료. §3.1 증거 전까지 신규 쓰기는 막아 둔다.
 
 ### 11.1 DEF-042·043 시니어 검증 (2026-12-30, 최소 step 후속 검사)
 
@@ -384,3 +385,33 @@ Git 처리: step/WP-7R-2-book-sheet에서 §6.1과 4단계 산출물만 커밋·
   - `diff -qr src ~/code/desk/app/src` 차이 없음. 복원 후 `npm run export:web`, 18745에서 `-g DEF-04` 2/2 통과.
 - **별도 제품 결함, 사용자 통지·미수정.** 현재 웹 빌드에서 사본의 DEF-043 시각만 2026-12-14T09:00:00Z로 바꾸면 −5.57953° 회전에서 왼쪽 위 이동 후 왼쪽 −0.15926px, 위 +29.31828px. :103 가로 여백 5px보다 회전 외곽이 더 넓다. `bash ../probe.sh 18742 -g 'day 14 DEF'` 재현. 12/1~13 통과, 14 실패 후 15~31 일괄 탐색 중단. 세로 변이와 구분하며 모든 각도의 경계 보장을 선언하지 않는다.
 - 미실행은 전체 회귀·기기·서버·§3.1·커밋·push·PR·CI·리뷰·결과 파일·WP-7R-4·WP-8. 제품·신규 표지 쓰기 변경 없음. 다음은 인수인계 §6 주니어 4단계로 이번 검사와 관련 문서 변경분만 선별한다. 게시 권한은 다음 지시 기준.
+
+## 12. WP-7R-4 새 표지 쓰기 1단계 (2026-12-30)
+
+- PR [#57](https://github.com/choise-hun/dontcleanmydesk/pull/57) MERGED 확인. git fetch origin main 후 변경 경로 대조, git switch main 및 git merge --ff-only origin/main으로 edf528e → e449750. DEF-042·043 종결. 12/14 사진 가로 이탈 수정 여부는 별도 결정 대기.
+- [세부 명세](명세/WP-7R-4_구현명세.md) §2 실제 코드 대조, §3~5 계약안, §6 불변식·실패·증거, §7 승인표 작성. 기존 계획·상위 미추적 명세 2개·server/bin/·중앙 config 보존. 이번 변경은 새 명세와 이 진행 파일, 인수인계 메모뿐이며 미커밋이다.
+- 기존 §3.1의 손실 사례와 현재 시트의 생략 처리 차이를 반영했다. 구 대기 행에 버전만 추가해도 서버 최신 시각 우선 처리로 표지를 잃을 수 있다. 운영·구 빌드 동작은 미확인이다.
+- **1단계 종료 시점** 다음 행동은 사용자 승인 후 4a §0이었다. 구현·빌드·테스트·실증·커밋·push·PR·CI·머지·배포 미실행. 신규 쓰기와 R-2 전체 수용은 V1~9 증거 전 보류한다.
+
+| 최소 step | 입력 → 결과(각 주니어 4단계에서 작성) | 완료 기준 | 담당·effort |
+| --- | --- | --- | --- |
+| WP-7R-4a | 세부 명세 §2~3·6, V1SyncModels·V1SyncStore·Application → 결과/WP-7R-4_새표지쓰기.md §4a | V1~3 서버 거절·원자성 | 시니어 높음 |
+| WP-7R-4b | §3~4·6, 4a 결과, v1Client·syncEngine·notes·localDb.web·sqliteDb·settings → 같은 결과 §4b | V3~6 보존·해제·계정 경계 | 시니어 높음 |
+| WP-7R-4c | §5~7, 4b 결과, 상위 §3.1·BookSheet 양쪽·cover·exportZip → 같은 결과 §4c | V1~9 실제 차단·복원과 중간 step 전체 회귀 1회 | 시니어 높음 |
+
+각 최소 step의 타깃 검증 후 주니어 4단계로 인계한다. 선행 PR 사용자 머지와 main 안전 동기화 후 다음 최소 step에 착수한다. 인계문 자체는 구현·게시 승인이 아니다.
+
+### 12.1 WP-7R-4a 서버 최소 쓰기 버전 강제 · 시니어 §0 (2026-12-30)
+
+- 사용자 원문 “A~D 승인.”으로 §7 계약 및 I1~5 승인. 이번 실행은 4a I1~3·V1~3 서버만. gh pr view 57 MERGED, git rev-parse HEAD origin/main 및 git ls-remote origin refs/heads/main 모두 e44975056894ee8f56d12d682244087d2c99a0e4, gh pr list 열린 PR 없음. main 미커밋·스테이징 없음.
+- 확인 문서 AGENTS.md, CLAUDE.md 불변식, 인수인계_메모.md, 진행 §12, 세부 명세 §2~3·6~7, .team_docs/문서_운영.md §2·4~6, 협업_시니어주니어.md §1.2·4.1, 프롬프트_템플릿_4단계.md §0·4, rules/backend-kotlin.md·testing-security.md.
+- 변경 파일은 server/src/main/kotlin/desk/room/ 아래 Application.kt:116(CORS), v1/V1Auth.kt:101(기존 V1Services.create에서 환경값 true만 ON), v1/V1SyncModels.kt:160–203(요청 전용 SyncWriteRequest·필수 기준·안전 정수, conflicts 유지), v1/V1SyncStore.kt:53–79,135–200,345–360(인증→버전→파싱, 계정 잠금 후 기준·표지·기본 책상 강등 시각 검사, 쓰기·취소·pull 헤더). 테이블·경로 불변.
+- server/src/test/kotlin/desk/room/V1AuthTest.kt:113–121 정상 대조군에 필수 헤더와 배열 추가. V1SyncTest.kt:60–86,103–151,314 이하 기존 요청 변환·새 증거. 문서는 이 파일·인수인계_메모.md·명세/WP-7R-4_구현명세.md에 승인·진행 반영. 기존 사용자 변경, 계획/상용_서비스_계획.md, 상위 미추적 명세 2개, server/bin/, 중앙 config 보존.
+- 원본 증거 E = ~/Documents/RemoteBuild/evidence/20261230-173237-WP-7R-4a/ (각 이름.log·.xml, green-auth.xml·h2-auth.xml, artifacts.txt, sources.sha256). 기준 e449750 + 미커밋 6파일 SHA 원격 일치. Linux 6.8.0-155-generic, 17:28~17:32 KST, 전용 loopback PostgreSQL 17.12 컨테이너 및 별도 H2 메모리, 합성 UUID 계정 A/B. 기본 OFF, 시험 store에서만 ON. Ktor testApplication 사용, 브라우저·SW BUILD_ID 해당 없음.
+- 공통 명령 ~/Documents/RemoteBuild/desk backend → bash gradlew build --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process --console=plain. 전체 회귀 방지를 위해 실행 중에만 tasks.test.filter.includeTestsMatching("desk.room.V1SyncTest") 및 "desk.room.V1AuthTest.T1*" 지정, PostgreSQL은 WP32_TEST_POSTGRES_URL 주입. build.gradle.kts 로컬·원격 두 사본 원복 SHA 63411128… 확인, 격리 컨테이너·임시 접속 파일 정리.
+- Red(red, V1SyncTest.V*만, rc 1) 기존 코드 412→400, 409→200. first(rc 0) 동기화 11 + 인증 1. full(rc 1) 전 실행의 성공 재시도 행이 S-12 고정 CHECK와 충돌. 시험 ID를 계정별로 분리하고 500·전체 rollback·재시도 성공 단언 유지.
+- V1 :314 인증 401 우선, 잘못된 버전·중복·누락·대체 시도와 깨진 본문 412, 유효 버전 본문 오류 400, 정상 200·OPTIONS·pull 노출 확인. 누락 허용 변이(version, V1* + T1, rc 1) 412 대신 400으로 실패.
+- V2 :354–483 마지막 Book 오류·낡은 기준·tombstone·누락/중복·500/501·미지 값·안전 정수·OFF 403·기본 책상·ON 제한 검증. 거절 전후 A/B 네 테이블 payload·seq·기본값, 시퀀스 및 pull 불변. 정상 변경·삭제·복원 확인.
+- V3 :486 이하 PostgreSQL pg_blocking_pids로 잠금 대기 1→2 확인, 200/409 한 건씩. 기준 비교 제거 변이(base, V3* + T1, rc 1) 200/200으로 실패. 두 변이 원복. 네 종류 쓰기 후 커밋 전 취소 전파·행 rollback, S-12 중간 SQL 예외 rollback, 응답 본문을 버린 뒤 이전 커서 재조회·재전송 중복 없음, S-11·T5 타 기기 변경 수신 확인. 실제망 응답 단절은 모사. PostgreSQL nextval은 트랜잭션 취소 시 번호 공백이 가능하며 사전 거절은 할당 자체가 없음.
+- 최종 h2(17:32:22)·green(PostgreSQL 17:32:37) 각각 rc 0, 동기화 15 + 인증 T1 1, 실패·skip 0. 원격 runs/server/build/libs/messy-room-server-0.1.0.jar SHA256 1e621439c721d3ecb9dcf78dc01bea70b6060cf46dbef6c052c7a08f4d7acda6. 원격 셸 jar·unzip 미설치로 Python zipfile·tarfile로 신규 클래스·CRC·distributions ZIP/TAR 내부 JAR 바이트 일치 확인. git diff --check 통과.
+- **다음 행동** 주니어 4단계 최소 step 마감 완료(`step/WP-7R-4a`, [PR #58](https://github.com/choise-hun/dontcleanmydesk/pull/58), 코드 head `cb40ff0` CI 4/4 통과·자동 리뷰 지적 0건, [결과 §4a](결과/WP-7R-4_새표지쓰기.md)). 전체 회귀는 4c 끝 1회. 4b·4c, 실기·운영 프록시, V4~9, 12/14 이탈 수정 미실행. 신규 표지 쓰기 OFF·R-2 전체 수용 보류. 다음은 사용자 PR #58 머지 확인 및 `main` 안전 동기화 뒤 `WP-7R-4b` 시니어 §0 별도 세션.
