@@ -2,6 +2,8 @@ package desk.room
 
 import desk.room.v1.*
 import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.header
+import io.ktor.client.request.options
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -18,6 +20,13 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.test.AfterTest
+import kotlin.test.assertFailsWith
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -26,6 +35,11 @@ import kotlin.test.assertTrue
 class V1SyncTest {
     private val clock = TestClock()
     private val deps = testDeps(clock, dbUrl = concurrencyDbUrl())
+
+    @AfterTest
+    fun closePool() {
+        (deps.store.ds as AutoCloseable).close()
+    }
 
     private fun app(block: suspend ApplicationTestBuilder.() -> Unit) = testApplication {
         application { module(deps) }
@@ -55,15 +69,18 @@ class V1SyncTest {
         items: List<ItemDto> = emptyList(),
         attachments: List<AttachmentDto> = emptyList(),
         collages: List<CollageStateDto> = emptyList(),
-    ) = SyncPushRequest(books, items, attachments, collages)
+        bases: List<BookBase> = books.map { BookBase(it.id, null) },
+    ) = SyncWriteRequest(books, items, attachments, collages, bases)
 
-    private suspend fun ApplicationTestBuilder.requestPush(user: String?, json: String) = client.post("/v1/sync/push") {
-        user?.let { bearerAuth(V1TestTokens.issue(it, clock.now)) }
-        contentType(ContentType.Application.Json)
-        setBody(json)
-    }
+    private suspend fun ApplicationTestBuilder.requestPush(user: String?, json: String, versions: List<String> = listOf("2")) =
+        client.post("/v1/sync/push") {
+            versions.forEach { header("X-Sync-Write-Version", it) }
+            user?.let { bearerAuth(V1TestTokens.issue(it, clock.now)) }
+            contentType(ContentType.Application.Json)
+            setBody(json)
+        }
 
-    private suspend fun ApplicationTestBuilder.push(user: String, payload: SyncPushRequest): SyncPushResponse =
+    private suspend fun ApplicationTestBuilder.push(user: String, payload: SyncWriteRequest): SyncPushResponse =
         requestPush(user, Json.encodeToString(payload)).decode()
 
     private suspend fun ApplicationTestBuilder.pull(user: String?, cursor: String? = null) =
@@ -93,7 +110,7 @@ class V1SyncTest {
             .replace("\"mimeType\":", "\"localUri\":\"idb-file:original\",\"mimeType\":")
         val written = requestPush(user, json).decode<SyncPushResponse>()
         assertEquals(SyncApplied(listOf("book"), listOf("item"), listOf("attachment"), listOf("book")), written.applied)
-        assertEquals(batch(), written.conflicts)
+        assertEquals(SyncPushRequest(emptyList(), emptyList(), emptyList(), emptyList()), written.conflicts)
         val response = pull(user)
         val responseJson = response.bodyAsText()
         assertFalse("idb-file:" in responseJson)
@@ -120,8 +137,9 @@ class V1SyncTest {
     fun `S-12 rolls back earlier collection writes when a later write fails`() = app {
         val user = account()
         fun alter(sql: String) = deps.store.ds.connection.use { c -> c.createStatement().use { it.execute(sql) } }
-        val failed = batch(books = listOf(book("book")), items = listOf(item(id = "rollback-sentinel")))
-        alter("ALTER TABLE v1_items ADD CONSTRAINT wp32_test_rollback CHECK (id <> 'rollback-sentinel')")
+        val sentinel = "rollback-$user"
+        val failed = batch(books = listOf(book("book")), items = listOf(item(id = sentinel)))
+        alter("ALTER TABLE v1_items ADD CONSTRAINT wp32_test_rollback CHECK (id <> '$sentinel')")
         try {
             requestPush(user, Json.encodeToString(failed)).assertError(HttpStatusCode.InternalServerError, "internal")
             assertEquals(SyncPullResponse(emptyList(), emptyList(), emptyList(), emptyList(), 0, false), pull(user).decode())
@@ -130,7 +148,7 @@ class V1SyncTest {
         }
         val retry = push(user, failed)
         assertEquals(listOf("book"), retry.applied.books)
-        assertEquals(listOf("rollback-sentinel"), retry.applied.items)
+        assertEquals(listOf(sentinel), retry.applied.items)
     }
 
     @Test
@@ -290,5 +308,266 @@ class V1SyncTest {
         assertEquals(listOf(bBook), pull(b).decode<SyncPullResponse>().books)
         assertEquals(SyncPullResponse(ownerData.books, ownerData.items, ownerData.attachments, ownerData.collageStates, aCursor, false),
             pull(a).decode())
+    }
+
+    @Test
+    fun `V1 version before decoding and after authentication`() = app {
+        val user = account()
+        val empty = """{"books":[],"items":[],"attachments":[],"collageStates":[],"bookBases":[]}"""
+        requestPush(null, "{", emptyList()).assertError(HttpStatusCode.Unauthorized, "unauthorized")
+        for (v in listOf("", "0", "1", "-2", "+2", "02", "2.0", "2,2", "3", "２", "9".repeat(80)).map { listOf(it) } +
+            listOf(emptyList(), listOf("2", "2"))) {
+            requestPush(user, "{", v).assertError(HttpStatusCode.PreconditionFailed, "validation_failed")
+        }
+        for (body in listOf(empty, Json.encodeToString(batch(items = listOf(item()))),
+            Json.encodeToString(batch(listOf(book("d").copy(deletedAt = 2)), listOf(item()))))) {
+            requestPush(user, body, emptyList()).assertError(HttpStatusCode.PreconditionFailed, "validation_failed")
+        }
+        client.post("/v1/sync/push?version=2") {
+            bearerAuth(V1TestTokens.issue(user, clock.now))
+            header("User-Agent", "X-Sync-Write-Version: 2")
+            contentType(ContentType.Application.Json)
+            setBody(empty.replaceFirst("{", "{\"version\":2,"))
+        }.assertError(HttpStatusCode.PreconditionFailed, "validation_failed")
+        requestPush(user, "{").assertError(HttpStatusCode.BadRequest, "validation_failed")
+        assertEquals(0L, requestPush(user, empty).decode<SyncPushResponse>().cursor)
+        assertEquals(0L, requestPush(user, empty, listOf(" 2 ")).decode<SyncPushResponse>().cursor)
+        val version = "X-Sync-Write-Version"
+        val origin = "https://web.example.test"
+        val options = client.options("/v1/sync/push") {
+            header("Origin", origin)
+            header("Access-Control-Request-Method", "POST")
+            header("Access-Control-Request-Headers", "authorization,content-type,x-sync-write-version")
+        }
+        assertEquals(HttpStatusCode.OK, options.status)
+        assertTrue(options.headers["Access-Control-Allow-Headers"].orEmpty().contains(version, true))
+        val result = client.get("/v1/sync/pull") {
+            bearerAuth(V1TestTokens.issue(user, clock.now))
+            header("Origin", origin)
+        }
+        assertEquals("2", result.headers[version])
+        assertTrue(result.headers["Access-Control-Expose-Headers"].orEmpty().contains(version, true))
+        assertEquals(0L, result.decode<SyncPullResponse>().nextCursor)
+    }
+
+    @Test
+    fun `V2 stale base rejects even a newer submitted time`() = app {
+        val user = account()
+        val original = book("b")
+        fun body(row: BookDto, base: Long?) = Json.encodeToString(
+            batch(listOf(row), bases = listOf(BookBase(row.id, base))))
+        requestPush(user, body(original, null)).decode<SyncPushResponse>()
+        requestPush(user, body(original.copy(updatedAt = 10, coverPreset = "cover-1"), 1))
+            .assertError(HttpStatusCode.Conflict, "validation_failed")
+        assertEquals(listOf(original), pull(user).decode<SyncPullResponse>().books)
+    }
+
+    private fun snapshot(vararg users: String) = deps.store.ds.connection.use { connection ->
+        buildList {
+            for (table in listOf("v1_books", "v1_items", "v1_attachments", "v1_collage_states")) {
+                val flag = if (table == "v1_books") ", is_default" else ""
+                connection.prepareStatement("SELECT seq, payload, updated_at, deleted_at$flag FROM $table WHERE user_id=? ORDER BY seq").use { sql ->
+                    for (user in users) {
+                        sql.setString(1, user)
+                        sql.executeQuery().use { rows ->
+                            while (rows.next()) add(listOf(user, table) + (1..rows.metaData.columnCount).map { rows.getString(it) })
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sequence() = deps.store.ds.connection.use { c ->
+        val query = if (c.metaData.databaseProductName == "PostgreSQL") "SELECT last_value FROM v1_sync_seq"
+            else "SELECT base_value FROM information_schema.sequences WHERE sequence_name='v1_sync_seq'"
+        c.createStatement().use { sql -> sql.executeQuery(query).use { rows -> check(rows.next()); rows.getLong(1) } }
+    }
+
+    @Test
+    fun `V2 all collections survive rejected batches across owners and cover gates`() = app {
+        val a = account()
+        val b = account()
+        val desk = book("desk", default = true)
+        val zine = book("z").copy(coverPreset = "zine-1")
+        val dead = book("dead").copy(deletedAt = 2)
+        val seed = batch(listOf(desk, zine, dead), listOf(item()), listOf(attachment()),
+            listOf(CollageStateDto("book", emptyList(), 2, 2)))
+        pull(a).decode<SyncPullResponse>()
+        val enabled = V1SyncStore(deps.store.ds, clock::read, zineWriteEnabled = true)
+        enabled.push(a, seed)
+        push(b, batch(listOf(book("z", 7))))
+        val before = snapshot(a, b)
+        val seq = sequence()
+        val initial = pull(a).decode<SyncPullResponse>()
+        val changed = zine.copy(updatedAt = 9, name = "rename")
+        val mixed = batch(listOf(book("first", default = true), changed), listOf(item(updatedAt = 9)),
+            listOf(attachment("new")), listOf(CollageStateDto("new", emptyList(), 9, 9)),
+            listOf(BookBase("z", 2), BookBase("first", null)))
+        suspend fun reject(req: SyncWriteRequest, status: HttpStatusCode) {
+            requestPush(a, Json.encodeToString(req)).assertError(status, "validation_failed")
+        }
+        val conflict = HttpStatusCode.Conflict
+        val bad = HttpStatusCode.BadRequest
+        val raw = Json.encodeToString(mixed)
+        requestPush(a, raw, emptyList()).assertError(HttpStatusCode.PreconditionFailed, "validation_failed")
+        reject(mixed.copy(bookBases = listOf(BookBase("first", null), BookBase("z", 7))), conflict)
+        reject(batch(listOf(changed)), conflict)
+        reject(batch(listOf(dead.copy(updatedAt = 20))), conflict)
+        reject(batch(listOf(book("new")), bases = listOf(BookBase("new", 2))), conflict)
+        for (time in listOf(1L, 2L)) reject(batch(listOf(zine.copy(updatedAt = time)), bases = listOf(BookBase("z", 2))), conflict)
+        for (cover in listOf("zine-1", "zine-2", "zine-3", "zine-4")) {
+            reject(batch(listOf(book("new").copy(coverPreset = cover))), HttpStatusCode.Forbidden)
+        }
+        reject(mixed.copy(books = listOf(book("first"), changed.copy(coverPreset = "zine-2"))), HttpStatusCode.Forbidden)
+        for (cover in listOf("zine-0", "zine-5", "solid-9", "cover-0", "future")) {
+            reject(batch(listOf(book("new").copy(coverPreset = cover))), bad)
+        }
+        reject(mixed.copy(books = listOf(changed, changed)), bad)
+        reject(mixed.copy(bookBases = emptyList()), bad)
+        reject(mixed.copy(bookBases = List(2) { BookBase("z", 2) }), bad)
+        reject(mixed.copy(bookBases = mixed.bookBases + BookBase("extra", null)), bad)
+        reject(batch(listOf(book("later", MAX_SAFE_TIME, createdAt = 3, default = true))), bad)
+        reject(batch(List(501) { book("id-$it") }), bad)
+        for (json in listOf(
+            Json.encodeToString(SyncPushRequest(emptyList(), emptyList(), emptyList(), emptyList())),
+            raw.replace(",\"baseUpdatedAt\":null", ""),
+            raw.replace("\"updatedAt\":9", "\"updatedAt\":9007199254740992"),
+            raw.replace("\"updatedAt\":9", "\"updatedAt\":\"9\""),
+        ) + listOf("\"2\"", "2.5", "true", "9007199254740992", "-9007199254740992").map {
+            raw.replace("\"baseUpdatedAt\":2", "\"baseUpdatedAt\":$it")
+        }) requestPush(a, json).assertError(bad, "validation_failed")
+        assertFailsWith<IllegalArgumentException> { enabled.push(a, batch(listOf(desk.copy(id = "x", coverPreset = "zine-2")))) }
+        assertFailsWith<IllegalArgumentException> { enabled.push(a, batch(listOf(book("x").copy(coverPreset = "zine-5")))) }
+        assertEquals(conflict, assertFailsWith<V1ApiException> { enabled.push(a, batch(listOf(changed))) }.status)
+        assertEquals(seq, sequence())
+        assertEquals(before, snapshot(a, b))
+        assertEquals(initial, pull(a).decode<SyncPullResponse>())
+        val other = snapshot(b)
+        val ok = push(a, mixed.copy(books = listOf(book("first"), changed)))
+        assertEquals(listOf("first", "z"), ok.applied.books)
+        assertEquals(changed, pull(a).decode<SyncPullResponse>().books.single { it.id == "z" })
+        val deleted = changed.copy(updatedAt = 10, deletedAt = 10)
+        push(a, batch(listOf(deleted), bases = listOf(BookBase("z", 9))))
+        val restored = changed.copy(updatedAt = 11, coverPreset = "solid-8")
+        push(a, batch(listOf(restored), bases = listOf(BookBase("z", 10))))
+        assertEquals(restored, pull(a).decode<SyncPullResponse>().books.single { it.id == "z" })
+        assertEquals(other, snapshot(b))
+        assertFalse(snapshot(a).flatten().any { it?.contains("bookBases") == true })
+    }
+
+    @Test
+    fun `V2 preserve unknown originals and hold unrepresentable legacy rows`() = app {
+        val user = account()
+        push(user, batch(listOf(book("legacy"), book("unsafe"))))
+        val legacy = book("legacy").copy(coverPreset = "future")
+        val unsafe = book("unsafe", MAX_SAFE_TIME + 1)
+        deps.store.ds.connection.use { c ->
+            c.prepareStatement("UPDATE v1_books SET updated_at=?, payload=? WHERE user_id=? AND id=?").use { sql ->
+                for (row in listOf(legacy, unsafe)) {
+                    sql.setLong(1, row.updatedAt)
+                    sql.setString(2, Json.encodeToString(row))
+                    sql.setString(3, user)
+                    sql.setString(4, row.id)
+                    assertEquals(1, sql.executeUpdate())
+                }
+            }
+        }
+        val edited = legacy.copy(name = "renamed", updatedAt = 3)
+        push(user, batch(listOf(edited), bases = listOf(BookBase("legacy", 2))))
+        val before = snapshot(user)
+        val attempt = batch(listOf(book("unsafe", MAX_SAFE_TIME)), bases = listOf(BookBase("unsafe", 2)))
+        requestPush(user, Json.encodeToString(attempt)).assertError(HttpStatusCode.Conflict, "validation_failed")
+        assertEquals(before, snapshot(user))
+        assertEquals(setOf(edited, unsafe), pull(user).decode<SyncPullResponse>().books.toSet())
+    }
+
+    @Test
+    fun `V3 two devices queue on one base and replay cannot advance the cursor`() = app {
+        val user = account()
+        val cursor = push(user, batch(listOf(book("same")))).cursor
+        fun change(time: Long) = Json.encodeToString(batch(listOf(book("same", time)), bases = listOf(BookBase("same", 2))))
+        coroutineScope {
+            deps.store.ds.connection.use { holder ->
+                holder.autoCommit = false
+                holder.prepareStatement("SELECT id FROM v1_accounts WHERE id=? FOR UPDATE").use {
+                    it.setString(1, user)
+                    it.executeQuery().use { rows -> check(rows.next()) }
+                }
+                val postgres = holder.metaData.databaseProductName == "PostgreSQL"
+                suspend fun waitForLocks(count: Int) {
+                    if (postgres) withTimeout(10000) {
+                        holder.createStatement().use { sql ->
+                            while (true) {
+                                sql.execute("SELECT pg_stat_clear_snapshot()")
+                                val waiting = sql.executeQuery("""
+                                    WITH RECURSIVE waiting(pid) AS (
+                                        SELECT pg_backend_pid()
+                                        UNION
+                                        SELECT a.pid FROM pg_stat_activity a JOIN waiting w
+                                          ON w.pid = ANY(pg_blocking_pids(a.pid))
+                                    )
+                                    SELECT count(*) - 1 FROM waiting
+                                """.trimIndent()).use {
+                                    it.next()
+                                    it.getInt(1)
+                                }
+                                if (waiting >= count) break
+                                delay(10)
+                            }
+                        }
+                    }
+                }
+                val first = async(Dispatchers.IO) { requestPush(user, change(3)) }
+                val second = try {
+                    waitForLocks(1)
+                    async(Dispatchers.IO) { requestPush(user, change(4)) }.also { waitForLocks(2) }
+                } finally {
+                    holder.rollback()
+                }
+                val responses = listOf(first.await(), second.await())
+                assertEquals(listOf(200, 409), responses.map { it.status.value }.sorted())
+                responses.single { it.status == HttpStatusCode.Conflict }.assertError(HttpStatusCode.Conflict, "validation_failed")
+                // Discard the winning response body and recover from the previous pull cursor.
+                val delta = pull(user, cursor.toString()).decode<SyncPullResponse>()
+                val winner = delta.books.single()
+                assertEquals(book("same", if (responses.first().status.value == 200) 3 else 4), winner)
+                val seq = sequence()
+                for (time in listOf(winner.updatedAt, 5L)) {
+                    requestPush(user, change(time)).assertError(HttpStatusCode.Conflict, "validation_failed")
+                }
+                assertEquals(seq, sequence())
+                assertEquals(delta, pull(user, cursor.toString()).decode<SyncPullResponse>())
+            }
+        }
+    }
+
+    @Test
+    fun `V3 cancellation after all writes rolls back and propagates`() = app {
+        val user = account()
+        val initial = push(user, batch(listOf(book("desk", default = true))))
+        val before = snapshot(user)
+        val reached = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val store = V1SyncStore(deps.store.ds, nowMillis = {
+            reached.complete(Unit)
+            check(release.await(10, TimeUnit.SECONDS))
+            clock.now
+        })
+        coroutineScope {
+            val attempt = async(Dispatchers.IO) {
+                store.push(user, batch(listOf(book("new")), listOf(item()), listOf(attachment()),
+                    listOf(CollageStateDto("book", emptyList(), 2, 2))))
+            }
+            try {
+                withTimeout(10000) { reached.await() }
+                attempt.cancel()
+            } finally {
+                release.countDown()
+            }
+            assertFailsWith<CancellationException> { attempt.await() }
+        }
+        assertEquals(before, snapshot(user))
+        assertEquals(initial.cursor, pull(user).decode<SyncPullResponse>().nextCursor)
     }
 }

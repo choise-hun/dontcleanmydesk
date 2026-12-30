@@ -6,6 +6,7 @@ import desk.room.v1.V1Services
 import desk.room.v1.isV1Path
 import desk.room.v1.respondV1Error
 import desk.room.v1.v1LinkPreviewRoute
+import desk.room.v1.SYNC_VERSION_HEADER
 import desk.room.v1.v1SyncRoutes
 import desk.room.v1.v1UploadRoutes
 import io.ktor.http.ContentType
@@ -112,6 +113,8 @@ fun Application.module(deps: Deps) {
         if ("*" in deps.corsOrigins) anyHost() else deps.corsOrigins.forEach { allowHost(it.substringAfter("://"), listOf(it.substringBefore("://"))) }
         allowHeader(HttpHeaders.Authorization)
         allowHeader(HttpHeaders.ContentType)
+        allowHeader(SYNC_VERSION_HEADER)
+        exposeHeader(SYNC_VERSION_HEADER)
         allowMethod(HttpMethod.Put)
         allowMethod(HttpMethod.Post)
     }

@@ -1,6 +1,8 @@
 package desk.room.v1
 
+import io.ktor.http.HttpStatusCode
 import io.ktor.server.request.receive
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
@@ -11,12 +13,19 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import java.sql.Connection
 import javax.sql.DataSource
+
+internal const val SYNC_VERSION_HEADER = "X-Sync-Write-Version"
+private const val WRITE_VERSION = "2"
+private val legacyCover = Regex("(cover|solid)-[1-8]")
+private val zineCover = Regex("zine-[1-4]")
 
 internal class V1SyncStore(
     private val ds: DataSource,
     private val nowMillis: () -> Long = System::currentTimeMillis,
+    private val zineWriteEnabled: Boolean = false,
 ) {
     init {
         ds.connection.use { connection ->
@@ -41,7 +50,7 @@ internal class V1SyncStore(
         }
     }
 
-    suspend fun push(userId: String, request: SyncPushRequest): SyncPushResponse {
+    suspend fun push(userId: String, request: SyncWriteRequest): SyncPushResponse {
         request.validate()
         return withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
@@ -52,7 +61,7 @@ internal class V1SyncStore(
                     // Hold the account lock through commit so another push cannot publish a later cursor first.
                     lockAccount(connection, userId)
                     context.ensureActive()
-                    val books = applyRows(connection, userId, booksTable, request.books)
+                    val books = applyBooks(connection, userId, request)
                     val items = applyRows(connection, userId, itemsTable, request.items)
                     val attachments = applyRows(connection, userId, attachmentsTable, request.attachments)
                     val collages = applyRows(connection, userId, collageTable, request.collageStates, ::mergeCollage)
@@ -118,6 +127,74 @@ internal class V1SyncStore(
             sql.setString(1, userId)
             sql.executeQuery().use {
                 if (!it.next()) throw v1Error(V1ErrorCode.UNAUTHORIZED, "로그인이 필요해요.")
+            }
+        }
+    }
+
+    // nextval is not transactional. Reject the entire batch before allocating even the first seq.
+    private suspend fun applyBooks(connection: Connection, userId: String, request: SyncWriteRequest): Changes<BookDto> {
+        val changes = Changes<BookDto>()
+        if (request.books.isEmpty()) return changes
+        val bases = request.bookBases.associate { it.id to it.baseUpdatedAt }
+        val saved = request.books.associate { book ->
+            currentCoroutineContext().ensureActive()
+            val previous = booksTable.find(connection, userId, book.id)
+            if (bases.getValue(book.id) != previous?.updatedAt ||
+                (previous != null && book.updatedAt <= previous.updatedAt)) {
+                throw v1Error(V1ErrorCode.VALIDATION_FAILED, "다른 기기에서 노트가 바뀌었어요.", HttpStatusCode.Conflict)
+            }
+            book.id to previous
+        }
+        for (book in request.books) {
+            val cover = book.coverPreset ?: continue
+            val previous = saved[book.id]
+            if (legacyCover.matches(cover)) continue
+            if (cover == previous?.coverPreset) {
+                require(!zineCover.matches(cover) || !book.isDefault || previous.isDefault)
+                continue
+            }
+            require(zineCover.matches(cover))
+            if (!zineWriteEnabled) {
+                throw v1Error(V1ErrorCode.VALIDATION_FAILED, "새 표지 저장이 중단됐어요.", HttpStatusCode.Forbidden)
+            }
+            require(!book.isDefault)
+        }
+        checkDefaultTimes(connection, userId, request.books)
+        for (book in request.books) {
+            currentCoroutineContext().ensureActive()
+            booksTable.write(connection, userId, book, exists = saved[book.id] != null)
+            changes.applied += book.id
+        }
+        return changes
+    }
+
+    // Demotion advances updatedAt by at least one, even for a default absent from the batch.
+    private fun checkDefaultTimes(connection: Connection, userId: String, incoming: List<BookDto>) {
+        val defaults = incoming.filter { it.isDefault && it.deletedAt == null }
+        if (defaults.isEmpty()) return
+        val replaced = incoming.mapTo(mutableSetOf()) { it.id }
+        val candidates = defaults.toMutableList()
+        connection.prepareStatement("SELECT payload FROM v1_books WHERE user_id=? AND is_default AND deleted_at IS NULL").use { sql ->
+            sql.setString(1, userId)
+            sql.executeQuery().use { rows ->
+                while (rows.next()) {
+                    val row = booksTable.decode(rows.getString(1))
+                    if (row.id !in replaced) candidates.add(row)
+                }
+            }
+        }
+        val atLimit = candidates.filter { it.updatedAt !in -MAX_SAFE_TIME until MAX_SAFE_TIME }
+        if (atLimit.isEmpty() || candidates.size == 1) return
+        // Use the database collation for ties, just like demoteDefaults.
+        val values = candidates.joinToString { "(CAST(? AS VARCHAR(64)), CAST(? AS BIGINT))" }
+        connection.prepareStatement("SELECT id FROM (VALUES $values) AS d(id, created_at) ORDER BY created_at, id LIMIT 1").use { sql ->
+            candidates.forEachIndexed { i, book ->
+                sql.setString(2 * i + 1, book.id)
+                sql.setLong(2 * i + 2, book.createdAt)
+            }
+            sql.executeQuery().use { rows ->
+                check(rows.next())
+                require(atLimit.singleOrNull()?.id == rows.getString(1))
             }
         }
     }
@@ -267,13 +344,19 @@ internal class V1SyncStore(
 internal fun Route.v1SyncRoutes(services: V1Services) {
     post("/sync/push") {
         val userId = call.requireV1User(services.accounts)
-        call.respond(services.sync.push(userId, call.receive<SyncPushRequest>()))
+        val version = call.request.headers.getAll(SYNC_VERSION_HEADER)?.singleOrNull()?.trim(' ', '\t')
+        if (version != WRITE_VERSION) {
+            throw v1Error(V1ErrorCode.VALIDATION_FAILED, "동기화하려면 앱이나 웹을 업데이트해 주세요.", HttpStatusCode.PreconditionFailed)
+        }
+        call.respond(services.sync.push(userId, SyncWriteRequest.decode(call.receive<JsonObject>())))
     }
     get("/sync/pull") {
         val userId = call.requireV1User(services.accounts)
         val raw = call.request.queryParameters["cursor"]
         val cursor = if (raw == null) 0L else raw.toLongOrNull()?.takeIf { it >= 0 }
             ?: throw v1Error(V1ErrorCode.VALIDATION_FAILED, "동기화 커서가 올바르지 않아요.")
-        call.respond(services.sync.pull(userId, cursor))
+        val result = services.sync.pull(userId, cursor)
+        call.response.header(SYNC_VERSION_HEADER, WRITE_VERSION)
+        call.respond(result)
     }
 }

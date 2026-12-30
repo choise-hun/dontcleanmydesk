@@ -113,11 +113,12 @@ class V1AuthTest {
     private suspend fun ApplicationTestBuilder.protectedRoutes(token: String?): Map<String, HttpResponse> {
         suspend fun call(method: HttpMethod, path: String, body: String? = null) = client.request(path) {
             this.method = method
+            if (path == "/v1/sync/push") header("X-Sync-Write-Version", "2")
             token?.let { header(HttpHeaders.Authorization, "Bearer $it") }
             body?.let { contentType(ContentType.Application.Json); setBody(it) }
         }
         return mapOf(
-            "push" to call(HttpMethod.Post, "/v1/sync/push", """{"books":[],"items":[],"attachments":[],"collageStates":[]}"""),
+            "push" to call(HttpMethod.Post, "/v1/sync/push", """{"books":[],"items":[],"attachments":[],"collageStates":[],"bookBases":[]}"""),
             "pull" to call(HttpMethod.Get, "/v1/sync/pull"),
             "presign" to call(HttpMethod.Post, "/v1/uploads/presign", """{"purpose":"attachment","mimeType":"image/png","bytes":4}"""),
             "files" to call(HttpMethod.Get, "/v1/files/users/$userId/attachment/018bcfe5-6800-7f36-a238-b7791d127469.png"),
