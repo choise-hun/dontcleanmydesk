@@ -2,7 +2,7 @@
 
 - **마감:** 중간 step 끝, 4단계(2026-12-25, macOS, Gemini 주니어). 기준 `main` `b51fe12` (PR #49 머지 확인), 작업 브랜치 `step/WP-7R-3-spread`.
 - **명세:** [WP-7R 구현명세](../명세/WP-7R_구현명세.md) §3~7 · [화면계약_앱_노트](../명세/화면계약_앱_노트.md) · [진행 §9~10](../진행_WP-7R.md).
-- **상태 구분:** **게시·검증 완료(PR 머지 대기)** / **§3.1 R-2 전체 수용 보류** (`zine-1~4`는 읽기·무손실 편집만 유지, 신규 선택·쓰기 금지. 서버 계약 변경 없음).
+- **상태 구분:** **PR #50 머지(`0122306`)·독립 관문 조건부 통과** / **§3.1 R-2 전체 수용 보류** (`zine-1~4`는 읽기·무손실 편집만 유지, 신규 선택·쓰기 금지. 서버 계약 변경 없음).
 - **제외 범위:** `계획/상용_서비스_계획.md`, `개발산출물/명세/WP-7R_{구현명세,영향목록}.md`, 중앙 config(`~/config/dontcleanmydesk/`), 서버 계약 변경, `zine-1~4` 신규 쓰기.
 
 ## 1. 바뀐 파일 (시니어 인계 13개 + 문서 갱신)
@@ -53,3 +53,26 @@ E2E (remaining 5 specs): 1 failed (collage-preview.spec.js:302 W1-04) / 137 pass
 ## 5. PR·CI·리뷰 판정
 
 - `step/WP-7R-3-spread → main` PR 생성 및 `bash ~/config/bin/pr-wait.sh <PR 번호>` 결과는 PR 등록 후 완료 보고에 기록한다.
+
+## 6. 독립 관문 (2026-12-25)
+
+구현하지 않은 새 세션(Claude Opus 5.6)에서 **조건부 통과**. S1 0건, S2 2건(`DEF-042` 필터 중 `p.` 유지, `DEF-043` 웹 사진 조각의 판 경계 단언 누락, 기한 WP-8 착수 전). 현재 동작은 둘 다 정상이다. iPhone 실기기(LiveContainer, 다크 모드)의 펼침 흑백·편집 원색은 2026-12-30 사용자가 확인했다. 명령·변이·미검증은 [진행 §10](../진행_WP-7R.md#10-wp-7r-3-독립-관문-2026-12-25-macos).
+
+## 7. DEF-042·DEF-043 후속 검사 (2026-12-30, 최소 step)
+
+- **마감:** 최소 step 후속 검사, 4단계(2026-12-30, macOS, Gemini 주니어). 기준 `main` `edf528e`, 작업 브랜치 `step/WP-7R-def-042-043`.
+- **바뀐 파일:** `app/test/e2e/layout/notebook-view.spec.js` (+53행, 검사 2건 추가), `개발산출물/진행_WP-7R.md`, `개발산출물/결과/WP-7R-3_펼침_상세_디자인통일.md`, `개발산출물/인수인계_메모.md`. 제품 코드·서버·`zine-1~4` 신규 쓰기 변경 없음. 기존 미커밋 `계획/상용_서비스_계획.md`, 미추적 `개발산출물/명세/WP-7R_{구현명세,영향목록}.md`, `server/bin/`, 중앙 config는 보존·제외.
+- **검사 검토 (`WP-7R_구현명세.md` §3, `진행_WP-7R.md` §10~11.1 대조):**
+  - `DEF-042` (`notebook-view.spec.js:696-714`): 검색 전·중·해제 후(3→1→3개) `fruit-2`(수박)의 `p.003` 유지 단언.
+  - `DEF-043` (`notebook-view.spec.js:716-747`): 390×844, `2026-12-30T09:00:00Z` 고정 시각에서 사진 조각을 네 모서리로 드래그한 뒤 회전 외곽 네 변 여백 `≥ 0`과 목적지 도달 단언.
+  - 문법 점검: `node --check app/test/e2e/layout/notebook-view.spec.js` 및 `git diff --check` 통과. 주니어 체크리스트 점검 완료.
+- **시니어 검증 기록 확인 (`진행_WP-7R.md` §11.1):**
+  - `~/Documents/RemoteBuild/desk web` 성공 (SW `f3f0e9a86e4b`).
+  - `NODE_PATH=~/code/doloop/node_modules WP2_BASE_URL=http://127.0.0.1:18742 ~/code/doloop/node_modules/.bin/playwright test test/e2e/layout/notebook-view.spec.js --reporter=list` **38/38 통과**.
+  - 실제 변이 2건 검출:
+    - `DEF-042` (`src/app/book/[id].web.tsx:87,270` `pages={contents(memoFilter.matched).pages}`): `:710`에서 `p.003` 대신 `p.001`로 실패(종료 1).
+    - `DEF-043` (`src/features/collage/NotebookSpread2D.web.tsx:16,71,104` 미디어 `verticalMargin` 90→0): `:743` 왼쪽 위 최소 여백 `−57.219px`로 실패(종료 1).
+  - 소스 복원 후 `diff -qr` 차이 없음, `-g DEF-04` **2/2 통과**.
+- **별도 제품 결함 (미수정, 사용자 결정 대기):** `2026-12-14T09:00:00Z` 배치(`−5.57953°` 회전)에서 사진 왼쪽 위 이동 시 왼쪽 `−0.15926px` 이탈 재현(`NotebookSpread2D.web.tsx:103` 가로 여백 5px 초과). 세로 변이와 구분하며 별도 사용자 결정 전 수정하지 않는다.
+- **미실행 범위:** 전체 회귀 미실행(최소 step 후속 검사 — 중간 step 끝에서 일괄), 기기·서버·§3.1 실증·`WP-7R-4`·`WP-8`·머지·배포.
+- **PR·CI·리뷰 판정:** `step/WP-7R-def-042-043 → main` PR 생성 후 `bash ~/config/bin/pr-wait.sh <PR 번호>` 결과는 완료 보고에 기록한다.
