@@ -3,6 +3,7 @@ import { useState, useSyncExternalStore } from 'react';
 import { StyleSheet, Switch, Text, View } from 'react-native';
 
 import { shareBackup } from '@/data/exportFile';
+import { useWriteReview } from '@/features/settings/useWriteReview';
 import { syncEngine, useSyncStatus } from '@/data/syncEngine';
 import { saveMotionPreference, useReduceMotion } from '@/features/settings/reduceMotion';
 import { Action, Card, ErrorText, Note, SettingsScreen } from '@/features/settings/SettingsScreen';
@@ -26,6 +27,37 @@ function useTask(work: () => Promise<void>) {
     }
   }
   return { busy, failed, run: () => { void run(); } };
+}
+
+function WriteReview() {
+  const r = useWriteReview();
+  return (
+    <>
+      <Note>{r.status}</Note>
+      {r.canReview && (
+        <>
+          {r.lines.map((line) => (
+            <Note key={line}>{line}</Note>
+          ))}
+          {r.choices.map((c) => (
+            <Action
+              key={c.key}
+              testID={'review-' + c.key}
+              kind="text"
+              label={c.label + (c.checked ? ' · 선택됨' : ' · 선택 안 됨')}
+              disabled={r.busy}
+              onPress={c.toggle}
+            />
+          ))}
+          {!!r.result && <Note>{r.result}</Note>}
+          {!!r.warning && <ErrorText>{r.warning}</ErrorText>}
+          {!!r.error && <ErrorText>{r.error}</ErrorText>}
+          <Action testID="settingsReview" kind={r.review ? 'primary' : 'text'} busy={r.busy} label={r.action} onPress={r.run} />
+          {r.review && <Action testID="reviewLater" label="나중에 결정" kind="text" disabled={r.busy} onPress={r.close} />}
+        </>
+      )}
+    </>
+  );
 }
 
 export default function Settings() {
@@ -58,10 +90,11 @@ export default function Settings() {
       {sync.user ? <>
         <Note>{`마지막 동기화: ${sync.syncedAt === null ? '아직 없음' : new Date(sync.syncedAt).toLocaleString('ko-KR')}`}</Note>
         <Note>{`대기 중인 변경: ${sync.pending}건`}</Note>
+        {(!!sync.writeBlock||!!sync.reason)&&<WriteReview key={sync.user.id}/>}
       </> : <Note>서버에 연결되면 이어서 동기화해요.</Note>}
-      <Action testID="settingsSyncNow" label={syncing ? '동기화하는 중…' : '지금 동기화'} busy={syncing} onPress={syncNow.run} />
+      <Action testID="settingsSyncNow" label={syncing ? '동기화하는 중…' : '지금 동기화'} busy={syncing} disabled={syncing||sync.writeBlock==='upgrade'||sync.writeBlock==='review'||sync.writeBlock==='paused'} onPress={syncNow.run} />
     </Card>}
-    {Boolean(sync.error) && <ErrorText testID="settingsSyncError">동기화하지 못했어요. 잠시 후 다시 시도해 주세요.</ErrorText>}
+    {Boolean(sync.error)&&!sync.writeBlock&&!sync.reason && <ErrorText testID="settingsSyncError">동기화하지 못했어요. 잠시 후 다시 시도해 주세요.</ErrorText>}
     <Card title="화면">
       <View style={styles.switchRow}>
         <Text style={styles.switchLabel}>움직임 줄이기</Text>

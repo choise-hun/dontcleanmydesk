@@ -5,6 +5,26 @@ import { mergeCollageState } from '@/features/collage/collageAlgo';
 import { fillRandom } from '@/platform/random';
 
 import { type AttachmentKind, checkFile, classifyText, classifyUrl } from './capture';
+import {
+  journal,
+  recordLocal,
+  initialize,
+  keyOf,
+  each,
+  checkTicket,
+  compare,
+  fail,
+  finish,
+  hold,
+  reserve,
+  sameWire,
+  unprotected,
+  uriOf,
+  type Operation,
+  type Ticket,
+  type Review,
+  type WriteBlock,
+} from './syncWrite';
 import { localDb } from './localDb';
 import { NotesError } from './notesError';
 
@@ -213,7 +233,7 @@ type SyncGuard = Pick<AbortSignal, 'aborted'>;
 const ROW_NAMES = ['books', 'items', 'attachments', 'collageStates'] as const;
 const ALL_ROWS = { books: 'all', items: 'all', attachments: 'all', collageStates: 'all' } as const;
 const SYNC_STORES: StoreName[] = [...ROW_NAMES, 'meta'];
-const SYNC_META = ['syncDirty', 'syncUserId', 'syncCursor', 'defaultBookId'];
+const SYNC_META = ['syncWriteV2', 'syncDirty', 'syncUserId', 'syncCursor', 'defaultBookId'];
 function readDirty(meta: TxGot['meta']): Required<RowDeletes> {
   const stored = meta.syncDirty as RowDeletes | undefined;
   return {
@@ -334,18 +354,35 @@ export interface NotesRepo {
   setUserThumbnail(itemId: string, blob: Blob): Promise<Item>;
   subscribeChanges(listener: () => void): () => void;
   applyLinkPreview(itemId: string, sourceUrl: string, preview: LinkPreview, signal?: SyncGuard): Promise<boolean>;
-  getSyncState(): Promise<{ userId: string | null; cursor: number; pending: number; syncedAt: number | null }>;
+  writeSync(userId: string, signal: SyncGuard, epoch: number, op: Operation): Promise<{ ticket?: Ticket; reviews?: Review[] }>;
+  getSyncState(): Promise<{
+    epoch: number;
+    writeBlock: WriteBlock;
+    retryAt?: number;
+    uncertain?: boolean;
+    reason?: number;
+    userId: string | null;
+    cursor: number;
+    pending: number;
+    syncedAt: number | null;
+  }>;
   connectSync(userId: string, signal: SyncGuard): Promise<boolean>;
   countUnsynced(): Promise<number>;
   /**
    * 이 기기의 노트와 파일을 모두 지우고 userId의 노트(remote)로 바꾼다. 되돌릴 수 없으므로 사용자가 확인한 뒤에만 부른다.
    * 확인한 것보다 보내지 못한 변경이 늘었으면 지우지 않고 false를 준다.
    */
-  switchAccount(userId: string, confirmedUnsynced: number, remote: NoteRows, cursor: number): Promise<boolean>;
+  switchAccount(
+    userId: string,
+    confirmedUnsynced: number,
+    remote: NoteRows,
+    cursor: number,
+    expected?: { userId: string | null; epoch: number; signal: SyncGuard },
+  ): Promise<boolean>;
   collectDirty(all?: boolean): Promise<NoteRows>;
-  markSynced(applied: Required<RowDeletes>, syncedAt: number, sent: NoteRows, userId: string, signal: SyncGuard): Promise<void>;
+  markSynced(applied: Required<RowDeletes>, syncedAt: number, sent: NoteRows, userId: string, signal: SyncGuard, ticket:Ticket,conflicts?:NoteRows): Promise<void>;
   applyRemoteChanges(changes: NoteRows, cursor: number | null, syncedAt: number,
-    userId?: string, signal?: SyncGuard, sent?: NoteRows): Promise<void>;
+    userId?: string, signal?: SyncGuard, sent?: NoteRows, epoch?:number): Promise<void>;
   markAttachmentUpload(attachmentId: string, state: Attachment['uploadState'], remoteKey?: string | null): Promise<void>;
   applySyncAsset(asset: SyncAsset, update: { remoteKey: string } | { blob: Blob } | { failed: true },
     userId: string, signal: SyncGuard): Promise<void>;
@@ -737,7 +774,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
     decide: (got: TxGot) => { write: TxWrite; result: R }): Promise<R> {
     let wroteRows = false;
     const result = await db.transact(stores.includes('meta') ? stores : [...stores, 'meta'],
-      { ...read, meta: [...new Set([...(read.meta ?? []), 'syncDirty', 'syncUserId', 'syncLocalAt'])] }, (got) => {
+      { ...read, meta: [...new Set([...(read.meta ?? []), 'syncDirty', 'syncUserId', 'syncLocalAt', 'syncWriteV2'])] }, (got) => {
         const decision = decide(got);
         const { write } = decision;
         wroteRows = ROW_NAMES.some((name) => write[name]?.length);
@@ -758,6 +795,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
           dirty[name] = [...ids];
         }
         write.meta = { ...write.meta, syncDirty: dirty, syncLocalAt: localAt };
+        recordLocal(got, write);
         return decision;
       });
     if (wroteRows) {
@@ -792,8 +830,12 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
     inflight = Promise.resolve().then(async () => {
       await db.open();
       const candidate = newDefaultBook();
-      await db.transact(['books', 'meta'], { books: 'all', meta: SYNC_META }, (got) => {
+      await db.transact(SYNC_STORES, { ...ALL_ROWS, meta: SYNC_META }, (got) => {
         const decision = decideDefault(got, candidate);
+        const j=journal(got.meta);
+        initialize(j,got,readDirty(got.meta));
+        if(decision.write.books?.length) j.entries[keyOf('books',candidate)]={generation:1,base:'absent'};
+        decision.write.meta={...decision.write.meta,syncWriteV2:j};
         if (decision.write.books?.length && got.meta.syncUserId) {
           const syncDirty = readDirty(got.meta);
           syncDirty.books = [...new Set([...syncDirty.books, candidate.id])];
@@ -866,11 +908,71 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       changes.add(listener);
       return () => { changes.delete(listener); };
     },
+    async writeSync(userId, signal, epoch, op) {
+      await init();
+      const now = deps.now();
+      const copyId = op.type === 'compare' && op.choice?.fields?.includes('copy') ? uuidv7(now, deps.random) : undefined;
+      const result = await db.transact(
+        [...SYNC_STORES, 'files'],
+        { ...ALL_ROWS, meta: SYNC_META, fileKeys: op.type === 'compare' },
+        (got) => {
+          const j = journal(got.meta);
+          if (!isCurrent(got.meta, userId, signal) || j.epoch !== epoch) throw new NotesError('invalid', 'sync_stale');
+          const dirty = readDirty(got.meta);
+          const write: TxWrite = { meta: { syncWriteV2: j, syncDirty: dirty } };
+          const result: { ticket?: Ticket; reviews?: Review[] } = {};
+          switch (op.type) {
+            case 'support':
+              if (!op.supported) {
+                if (!j.block || j.block === 'review') j.block = 'unsupported';
+              } else if (j.block === 'unsupported') {
+                j.block = null;
+                initialize(j, got, dirty);
+              }
+              break;
+            case 'reserve':
+              result.ticket = reserve(j, got, op.batch);
+              break;
+            case 'fail':
+              fail(j, op, got, dirty);
+              break;
+            case 'compare': {
+              const oldFiles = new Set<string>();
+              for (const e of Object.values(j.entries)) {
+                const key = e.original && fileKeyOf(uriOf(e.original));
+                if (key) oldFiles.add(key);
+              }
+              result.reviews = compare(j, got, dirty, op, now, write, copyId);
+              const live = new Set<string | null>();
+              each(got, (k, r) => {
+                if (!write.deleteRows?.[k]?.includes(rowId(r)) && !write[k]?.some((next) => rowId(next) === rowId(r)))
+                  live.add(fileKeyOf(uriOf(r)));
+              });
+              each(write, (_, r) => live.add(fileKeyOf(uriOf(r))));
+              write.deleteFiles = unprotected(
+                j,
+                [...oldFiles].filter((key) => !live.has(key)),
+              );
+              break;
+            }
+          }
+          return { write, result };
+        },
+      );
+      if (op.type === 'compare') await refreshSnapshot(signal);
+      return result;
+    },
     async getSyncState() {
       await init();
       const { meta } = await db.loadAll();
       const dirty = readDirty(meta);
+      const j = journal(meta);
       return {
+        epoch: j.epoch,
+        writeBlock: j.block ?? (j.flight ? 'review' : null),
+        retryAt: j.retryAt,
+        uncertain: j.uncertain || !!j.flight,
+        reason: j.reason,
         userId: (meta.syncUserId as string | undefined) ?? null,
         cursor: Number(meta.syncCursor ?? 0),
         pending: ROW_NAMES.reduce((count, name) => count + dirty[name].length, 0),
@@ -879,7 +981,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
     },
     async connectSync(userId, signal) {
       await init();
-      return db.transact(SYNC_STORES, { ...ALL_ROWS, meta: ['syncUserId'] }, (got) => {
+      return db.transact(SYNC_STORES, { ...ALL_ROWS, meta: SYNC_META }, (got) => {
         if (signal.aborted || (got.meta.syncUserId && got.meta.syncUserId !== userId)) {
           return { write: {}, result: false };
         }
@@ -888,14 +990,18 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
           books: got.books.map(({ id }) => id), items: got.items.map(({ id }) => id),
           attachments: got.attachments.map(rowId), collageStates: got.collageStates.map(rowId),
         };
-        return { write: { meta: { syncUserId: userId, syncDirty, syncCursor: 0 } }, result: true };
+        const j = journal(got.meta);
+        j.owner = userId;
+        j.epoch++;
+        initialize(j, got, syncDirty);
+        return { write: { meta: { syncWriteV2: j, syncUserId: userId, syncDirty, syncCursor: 0 } }, result: true };
       });
     },
     async countUnsynced() {
       await init();
       return countUnsynced(await db.loadAll());
     },
-    async switchAccount(userId, confirmedUnsynced, remote, cursor) {
+    async switchAccount(userId, confirmedUnsynced, remote, cursor, expected) {
       await init();
       // 파일은 동기화가 이어서 받는다.
       const incoming = {
@@ -907,7 +1013,20 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       const switched = await db.transact([...SYNC_STORES, 'files'], { ...ALL_ROWS, meta: SYNC_META, fileKeys: true }, (got) => {
         // 다른 탭이 먼저 바꿨으면 새 계정의 노트를 지우지 않는다.
         if (got.meta.syncUserId === userId) return { write: {}, result: true };
-        if (countUnsynced(got) > confirmedUnsynced) return { write: {}, result: false };
+        const prior = journal(got.meta);
+        if (
+          prior.flight ||
+          (prior.block && countUnsynced(got) > 0) ||
+          countUnsynced(got) !== confirmedUnsynced ||
+          (expected && (expected.signal.aborted || prior.owner !== expected.userId || prior.epoch !== expected.epoch))
+        )
+          return { write: {}, result: false };
+        const next = journal({ syncUserId: userId });
+        next.epoch = prior.epoch + 1;
+        each(incoming, (k, r) => {
+          next.entries[keyOf(k, r)] = { base: r, generation: 0 };
+        });
+        if (!existing) next.entries[keyOf('books', candidate)] = { base: 'absent', generation: 1 };
         const stale = (name: (typeof ROW_NAMES)[number]) => {
           const kept = new Set(incoming[name].map(rowId));
           return got[name].map(rowId).filter((id) => !kept.has(id));
@@ -922,7 +1041,12 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
             },
             deleteFiles: got.fileKeys ?? [],
             meta: {
-              syncUserId: userId, syncCursor: cursor, syncAt: null, syncLocalAt: 0, defaultBookId: (existing ?? candidate).id,
+              syncWriteV2: next,
+              syncUserId: userId,
+              syncCursor: cursor,
+              syncAt: null,
+              syncLocalAt: 0,
+              defaultBookId: (existing ?? candidate).id,
               syncDirty: { books: existing ? [] : [candidate.id], items: [], attachments: [], collageStates: [] },
             },
           },
@@ -943,25 +1067,94 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       }
       return { books: select('books'), items: select('items'), attachments: select('attachments'), collageStates: select('collageStates') };
     },
-    async markSynced(applied, syncedAt, sent, userId, signal) {
-      const read = { books: applied.books, items: applied.items, attachments: applied.attachments, collageStates: applied.collageStates, meta: SYNC_META };
-      await db.transact(SYNC_STORES, read, (got) => {
+    async markSynced(applied, _syncedAt, sent, userId, signal, ticket, conflicts) {
+      await db.transact([...SYNC_STORES, 'files'], { ...ALL_ROWS, meta: SYNC_META }, (got) => {
         if (!isCurrent(got.meta, userId, signal)) return { write: {}, result: undefined };
-        const syncDirty = readDirty(got.meta);
-        for (const name of ROW_NAMES) {
-          const submitted = new Map(sent[name].map((row) => [rowId(row), row.updatedAt]));
-          const confirmed = new Set(got[name].filter((row) => row.updatedAt === submitted.get(rowId(row))).map(rowId));
-          syncDirty[name] = syncDirty[name].filter((id) => !confirmed.has(id));
+        const j = journal(got.meta),
+          syncDirty = readDirty(got.meta);
+        checkTicket(j, ticket);
+        const released: string[] = [];
+        each(sent, (kind, row) => {
+          const key = keyOf(kind, row),
+            id = rowId(row);
+          if (!applied[kind].includes(id)) return;
+          const e = j.entries[key];
+          const current = got[kind].find((r) => rowId(r) === id);
+          if (!current || !e) return;
+
+          e.base = row;
+          if (ticket.generations[key] !== e.generation || !sameWire(current, row)) return;
+          const file = e.original && fileKeyOf(uriOf(e.original));
+          if (file) released.push(file);
+          j.entries[key] = { generation: e.generation, base: row };
+          syncDirty[kind] = syncDirty[kind].filter((v) => v !== id);
+        });
+        const write: TxWrite = { meta: { syncDirty, syncWriteV2: j } };
+        if (conflicts)
+          each(conflicts, (k, r) => {
+            const key = keyOf(k, r);
+            const e = (j.entries[key] ??= { generation: 0, base: 'unknown' });
+            const local = got[k].find((v) => rowId(v) === rowId(r));
+            if (local && syncDirty[k].includes(rowId(r))) {
+              hold(e, local);
+              e.remote = r;
+            } else if ('isDefault' in r && (!local || local.updatedAt <= r.updatedAt)) {
+              e.base = r;
+              const book = got.books.find((b) => b.id === r.id);
+              (write.books ??= []).push({
+                ...r,
+                coverLocalUri: book && book.coverRemoteKey === r.coverRemoteKey ? book.coverLocalUri : null,
+              });
+            }
+          });
+        if(write.books?.some(b=>b.id===got.meta.defaultBookId&&!b.isDefault)){
+          const defaults=new Map([...got.books,...write.books].map(b=>[b.id,b]));
+          write.meta!.defaultBookId=[...defaults.values()].find(b=>b.isDefault&&active(b))?.id??null;
         }
-        return { write: { meta: { syncDirty, syncAt: syncedAt } }, result: undefined };
+        finish(j);
+        const live = new Set<string | null>();
+        each(got, (_, r) => live.add(fileKeyOf(uriOf(r))));
+        write.deleteFiles = unprotected(
+          j,
+          released.filter((k) => !live.has(k)),
+        );
+        return { write, result: undefined };
       });
+      if (conflicts?.books.length && !signal.aborted) await refreshSnapshot(signal);
     },
-    async applyRemoteChanges(incoming, cursor, syncedAt, userId, signal, sent) {
+    async applyRemoteChanges(incoming, cursor, syncedAt, userId, signal, sent, epoch) {
       await init();
       const changed = await db.transact(SYNC_STORES, { ...ALL_ROWS, meta: SYNC_META }, (got) => {
         if (signal?.aborted || (userId && got.meta.syncUserId !== userId) ||
           (cursor !== null && cursor < Number(got.meta.syncCursor ?? 0))) return { write: {}, result: false };
         const dirty = readDirty(got.meta);
+        const j = journal(got.meta);
+        if (epoch !== undefined && epoch !== j.epoch) return { write: {}, result: false };
+        const clean: NoteRows = { books: [], items: [], attachments: [], collageStates: [] };
+        each(incoming, (k, r) => {
+          const key = keyOf(k, r);
+          const e = (j.entries[key] ??= { generation: 0, base: 'unknown' });
+          const before = got[k].find((v) => rowId(v) === rowId(r));
+          // A confirmed row may still have an upload pending. A subsequent pull
+          // must not orphan its only file before the matching remote key arrives.
+          if (before && uriOf(before) && !sameWire(e.base,r) && before.deletedAt===null &&
+             (('coverRemoteKey' in before && !before.coverRemoteKey) ||
+              ('thumbnailRemoteKey' in before && !before.thumbnailRemoteKey) ||
+              ('remoteKey' in before && !before.remoteKey)) && !dirty[k].includes(rowId(r))) {
+            dirty[k].push(rowId(r));
+          }
+          if (before && dirty[k].includes(rowId(r))) {
+            if (!sameWire(e.base, r)) {
+              hold(e, before);
+              e.remote = r;
+              j.block ??= 'review';
+            }
+            return;
+          }
+          if (!before || before.updatedAt <= r.updatedAt) e.base = r;
+          (clean[k] as (typeof r)[]).push(r);
+        });
+        incoming = clean;
         const booksDirty = new Set(dirty.books);
         const itemsDirty = new Set(dirty.items);
         const attachmentsDirty = new Set(dirty.attachments);
@@ -1002,9 +1195,9 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         const defaultBookId = defaults.find(({ id }) => id === got.meta.defaultBookId)?.id
           ?? defaults.sort((a, b) => a.createdAt - b.createdAt || byId(a, b))[0]?.id ?? null;
         const meta = {
-          defaultBookId,
+          defaultBookId,syncWriteV2:j,
           syncDirty: { books: [...booksDirty], items: [...itemsDirty], attachments: [...attachmentsDirty], collageStates: [...collagesDirty] },
-          ...(cursor === null ? {} : { syncCursor: cursor, syncAt: syncedAt }),
+          ...(cursor === null ? {} : { syncCursor: cursor,...(!j.block?{syncAt:syncedAt}:{}) }),
         };
         return { write: { books, items, attachments, collageStates, meta }, result: Boolean(books.length || items.length || attachments.length || collageStates.length) };
       });
@@ -1063,7 +1256,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       const read = { [store]: [asset.id], meta: SYNC_META };
       const decide = (got: TxGot) => {
         const write: TxWrite = {};
-        if (!isCurrent(got.meta, userId, signal)) return { write, result: false };
+        if (!isCurrent(got.meta, userId, signal) || journal(got.meta).block) return { write, result: false };
         const localUri = key ? FILE_URI_PREFIX + key : asset.localUri;
         const remoteKey = 'remoteKey' in update ? update.remoteKey : asset.remoteKey;
         const updatedAt = 'remoteKey' in update ? now : undefined;
@@ -1097,7 +1290,11 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
     },
     async exportAllData() {
       await init();
-      return db.exportAll();
+      const { books, items, attachments, collageStates, files } = await db.exportAll();
+      const rows = { books, items, attachments, collageStates };
+      const referenced = new Set<string | null>();
+      each(rows, (_, r) => referenced.add(fileKeyOf(uriOf(r))));
+      return { ...rows, files: files.filter((file) => referenced.has(file.key)) };
     },
     async saveCollageState(bookId, { placements, lastCycleAt, openedAt }) {
       await init();
@@ -1130,7 +1327,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       const outcome = await db.transact(stores, {
         items: [...new Set(itemIds)],
         collageStates: touchBookId ? [touchBookId] : undefined,
-        meta: touchBookId ? ['syncDirty', 'syncUserId', 'syncLocalAt'] : undefined,
+        meta: touchBookId ? ['syncDirty', 'syncUserId', 'syncLocalAt', 'syncWriteV2'] : undefined,
       }, ({ items, collageStates, meta }) => {
         const seen = items.filter(active).map((item) => ({
           ...item, seenCount: item.seenCount + 1, lastSeenAt: Math.max(now, item.lastSeenAt ?? 0),
@@ -1154,6 +1351,11 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
               ? { ...p, touchedAt: Math.max(now, p.touchedAt), updatedAt: Math.max(now, p.updatedAt + 1) } : p),
           }];
           write.meta = { syncDirty: dirty, syncLocalAt: localAt };
+          const j=journal(meta);
+          const entry=j.entries[keyOf('collageStates',state)]??={base:'unknown',generation:0};
+          entry.generation++;
+          if(entry.base==='unknown'){hold(entry,state);j.block??='review';}
+          write.meta.syncWriteV2=j;
           touchedCollage = true;
         }
         return { write, result: { changed: seen.length > 0, touchedCollage } };
@@ -1658,7 +1860,12 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
           row.coverRemoteKey = null;
         }
         return {
-          write: { books: [row], files: cover ? [cover] : undefined, deleteFiles: replaced ? [replaced] : undefined },
+          write: {
+            books: [row],
+            meta: { coverChosenId: !keepCoverPreset || input.coverImage !== undefined ? id : undefined },
+            files: cover ? [cover] : undefined,
+            deleteFiles: replaced ? [replaced] : undefined,
+          },
           result: row,
         };
       });
@@ -1721,7 +1928,10 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
             const removed = new Set(rows[name]);
             dirty[name] = dirty[name].filter((id) => !removed.has(id));
           }
-          return { write: { deleteRows: rows, deleteFiles: files, meta: { syncDirty: dirty } }, result: counts };
+          const j=journal(got.meta);
+          const deleteFiles=unprotected(j,files);
+          for(const k of ROW_NAMES)for(const id of rows[k])delete j.entries[k+':'+id];
+          return { write: { deleteRows: rows, deleteFiles, meta: { syncDirty: dirty,syncWriteV2:j } }, result: {...counts,files:deleteFiles.length} };
         });
     },
     async pullDeskItemsToBook(targetBookId) {

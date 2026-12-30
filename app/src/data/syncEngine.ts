@@ -4,23 +4,37 @@ import { AuthFailure, type AuthPort, type AuthResult, isAuthFailure, linkCode } 
 import { authPort } from '@/platform/authPort';
 import { transport } from '@/platform/transport';
 
+import { idOf, kinds, type Review, type WriteBlock } from './syncWrite';
 import { type NoteRows, type NotesRepo, notes, type SyncAsset } from './notes';
 import { createV1Client, decodeRows, SYNC_PAGE_SIZE, V1ApiError, type V1Client, type V1User } from './v1Client';
 
 const RETRY_DELAYS = [2_000, 4_000, 8_000, 30_000];
 type Timer = ReturnType<typeof setTimeout>;
 interface SyncStatus {
+  writeBlock: WriteBlock;
+  reason?: number;
   user: V1User | null;
   syncing: boolean;
   pending: number;
   syncedAt: number | null;
   error: unknown;
 }
-const SIGNED_OUT: SyncStatus = { user: null, syncing: false, pending: 0, syncedAt: null, error: null };
+const SIGNED_OUT: SyncStatus = {
+  writeBlock: null,
+  reason: undefined,
+  user: null,
+  syncing: false,
+  pending: 0,
+  syncedAt: null,
+  error: null,
+};
 
 /** 이 기기의 노트가 다른 계정의 것이다. 새 로그인은 confirmSwitch나 cancelSwitch를 부를 때까지 보류한다. */
 export class AccountMismatch extends Error {
-  constructor(readonly unsynced: number) {
+  constructor(
+    readonly unsynced: number,
+    readonly blocked = false,
+  ) {
     super('sync_account_mismatch');
     this.name = 'AccountMismatch';
   }
@@ -35,12 +49,16 @@ interface Session {
   rerun: boolean;
   assetRun?: Promise<void>;
   assetFailures: Set<string>;
+  epoch: number;
+  supported?: boolean;
+  reviewing?: boolean;
 }
 interface PlatformEvents {
   subscribeFocus(listener: () => void): () => void;
   subscribeOnline(listener: () => void): () => void;
   subscribeSignOut?(listener: () => void): () => void;
   /** 세션을 읽고 쓰는 일이 다른 탭이나 앞선 작업과 겹치지 않게 한다. */
+  withSyncLock?<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T>;
   withAuthLock?<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T>;
   /** 저장된 로그인의 계정. SDK를 읽지 않고 바로 답한다. */
   readUser(): V1User | null;
@@ -48,12 +66,18 @@ interface PlatformEvents {
 
 function* pushBatches(rows: NoteRows) {
   const { books, items, attachments, collageStates } = rows;
-  let b = 0, i = 0, a = 0, c = 0;
+  let b = 0,
+    i = 0,
+    a = 0,
+    c = 0;
   while (b < books.length || i < items.length || a < attachments.length || c < collageStates.length) {
     const bookBatch = books.slice(b, b + SYNC_PAGE_SIZE);
     const itemBatch = items.slice(i, i + SYNC_PAGE_SIZE - bookBatch.length);
     const attachmentBatch = attachments.slice(a, a + SYNC_PAGE_SIZE - bookBatch.length - itemBatch.length);
-    const collageBatch = collageStates.slice(c, c + SYNC_PAGE_SIZE - bookBatch.length - itemBatch.length - attachmentBatch.length);
+    const collageBatch = collageStates.slice(
+      c,
+      c + SYNC_PAGE_SIZE - bookBatch.length - itemBatch.length - attachmentBatch.length,
+    );
     b += bookBatch.length;
     i += itemBatch.length;
     a += attachmentBatch.length;
@@ -62,23 +86,70 @@ function* pushBatches(rows: NoteRows) {
   }
 }
 
+function validateAck(batch: NoteRows, result: Awaited<ReturnType<V1Client['syncPush']>>) {
+  for (const kind of kinds) {
+    const sent = new Set(batch[kind].map(idOf));
+    const ids = result.applied[kind];
+    const applied = new Set(ids);
+    const conflicts = new Set<string>();
+    if (applied.size !== ids.length || ids.some((id) => !sent.has(id))) throw Error('invalid_ack');
+    for (const row of result.conflicts[kind]) {
+      const id = idOf(row as NoteRows[typeof kind][number]);
+      const submitted = batch.books.find((b) => b.id === id);
+      const demoted =
+        kind === 'books' &&
+        'isDefault' in row &&
+        row.isDefault === false &&
+        row.deletedAt == null &&
+        Number.isSafeInteger(row.updatedAt) &&
+        (!submitted || (submitted.isDefault && applied.has(id) && row.updatedAt > submitted.updatedAt));
+      if (conflicts.has(id) || (!sent.has(id) && !demoted) || (applied.has(id) && !demoted && kind !== 'collageStates'))
+        throw Error('invalid_conflict');
+      conflicts.add(id);
+    }
+    for (const id of sent) if (!applied.has(id) && !conflicts.has(id)) throw Error('missing_ack');
+  }
+}
+
 function checkCursor({ nextCursor, hasMore }: { nextCursor: number; hasMore: boolean }, cursor: number) {
-  if (!Number.isSafeInteger(nextCursor) || nextCursor < cursor || (hasMore && nextCursor === cursor)) throw new Error('invalid_pull_cursor');
+  if (
+    typeof hasMore !== 'boolean' ||
+    !Number.isSafeInteger(nextCursor) ||
+    nextCursor < cursor ||
+    (hasMore && nextCursor === cursor)
+  )
+    throw new Error('invalid_pull_cursor');
 }
 
 function assetsOf(rows: NoteRows): SyncAsset[] {
   return [
-    ...rows.attachments.map((row): SyncAsset => ({ purpose: 'attachment', id: row.id, localUri: row.localUri, remoteKey: row.remoteKey })),
-    ...rows.books.map((row): SyncAsset => ({ purpose: 'cover', id: row.id, localUri: row.coverLocalUri, remoteKey: row.coverRemoteKey })),
+    ...rows.attachments.map((row): SyncAsset => ({
+      purpose: 'attachment',
+      id: row.id,
+      localUri: row.localUri,
+      remoteKey: row.remoteKey,
+    })),
+    ...rows.books.map((row): SyncAsset => ({
+      purpose: 'cover',
+      id: row.id,
+      localUri: row.coverLocalUri,
+      remoteKey: row.coverRemoteKey,
+    })),
     ...rows.items.map((row): SyncAsset => ({
-      purpose: 'thumbnail', id: row.id, localUri: row.thumbnailLocalUri, remoteKey: row.thumbnailRemoteKey,
+      purpose: 'thumbnail',
+      id: row.id,
+      localUri: row.thumbnailLocalUri,
+      remoteKey: row.thumbnailRemoteKey,
     })),
   ].filter((asset) => Boolean(asset.localUri) !== Boolean(asset.remoteKey));
 }
 
 function wait(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve) => {
-    if (signal.aborted) { resolve(); return; }
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
     const done = () => {
       clearTimeout(timer);
       signal.removeEventListener('abort', done);
@@ -97,7 +168,8 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
   let authAbort: AbortController | undefined;
   let completing: { code: string | null; result: Promise<boolean> } | undefined;
   /** 다른 계정으로 바꿀지 답을 기다리는 로그인 */
-  let switching: { userId: string; unsynced: number; recovery: boolean } | undefined;
+  let switching:
+    { previous: { userId: string | null; epoch: number }; userId: string; unsynced: number; recovery: boolean } | undefined;
   let debounce: Timer | undefined;
   let interval: ReturnType<typeof setInterval> | undefined;
   const previews = new Map<string, { url: string; abort: AbortController }>();
@@ -171,8 +243,9 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
     const { signal } = current.abort;
     if (asset.remoteKey) {
       const key = asset.remoteKey;
-      const mimeType = asset.purpose === 'attachment'
-        ? repo.getSnapshot().attachments.find((row) => row.id === asset.id)?.mimeType : undefined;
+      if (!key.startsWith('users/' + current.user.id + '/')) throw Error('invalid_file_owner');
+      const mimeType =
+        asset.purpose === 'attachment' ? repo.getSnapshot().attachments.find((row) => row.id === asset.id)?.mimeType : undefined;
       const blob = await authorized(current, (token, signal) => client.downloadFile(key, token, signal, mimeType));
       try {
         await repo.applySyncAsset(asset, { blob }, current.user.id, signal);
@@ -201,11 +274,11 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
   }
 
   function syncAssets(current: Session) {
-    if (current.assetRun || !active(current)) return;
+    if (current.assetRun || !active(current) || status.writeBlock) return;
     current.assetRun = (async () => {
       const rows = repo.getSnapshot();
       for (const asset of assetsOf(rows)) {
-        if (!active(current)) return;
+        if (!active(current) || status.writeBlock) return;
         const key = JSON.stringify(asset);
         if (current.assetFailures.has(key)) continue;
         try {
@@ -216,12 +289,16 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
           if (!asset.remoteKey && asset.purpose === 'attachment') {
             await repo.applySyncAsset(asset, { failed: true }, current.user.id, current.abort.signal);
           }
-          publish({ error });
+          if (active(current)) publish({ error });
         }
       }
-    })().catch((error: unknown) => {
-      if (active(current)) publish({ error });
-    }).finally(() => { current.assetRun = undefined; });
+    })()
+      .catch((error: unknown) => {
+        if (active(current)) publish({ error });
+      })
+      .finally(() => {
+        current.assetRun = undefined;
+      });
   }
 
   /** 계정의 노트를 모두 읽는다. 읽는 동안 바뀌어 두 번 온 행은 나중 것을 쓴다. */
@@ -232,6 +309,8 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
     const collageStates = new Map<string, NoteRows['collageStates'][number]>();
     for (let cursor = 0; ;) {
       const pulled = await client.syncPull(cursor, token, signal);
+      signal.throwIfAborted();
+      if (!pulled.writeSupported) throw Error('sync_unsupported');
       checkCursor(pulled, cursor);
       const rows = decodeRows(pulled);
       for (const row of rows.books) books.set(row.id, row);
@@ -240,85 +319,198 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
       for (const row of rows.collageStates) collageStates.set(row.bookId, row);
       cursor = pulled.nextCursor;
       if (!pulled.hasMore) {
-        return { cursor, rows: {
-          books: [...books.values()], items: [...items.values()], attachments: [...attachments.values()], collageStates: [...collageStates.values()],
-        } };
+        return {
+          cursor,
+          rows: {
+            books: [...books.values()],
+            items: [...items.values()],
+            attachments: [...attachments.values()],
+            collageStates: [...collageStates.values()],
+          },
+        };
       }
     }
   }
 
+  // Keep a second tab from recovering a live request as a lost response.
+  function serialized<T>(signal: AbortSignal, work: () => Promise<T>) {
+    signal.throwIfAborted();
+    return platform?.withSyncLock?.(signal, work) ?? work();
+  }
+  const sessions = new WeakMap<Review, Session>();
+  async function reconcile(current: Session, choice?: { review: Review; fields: string[] | null }) {
+    const { signal } = current.abort;
+    const { rows } = await authorized(current, (token, s) => pullAll(token, s));
+    signal.throwIfAborted();
+    const { reviews = [] } = await repo.writeSync(current.user.id, signal, current.epoch, { type: 'compare', rows, choice });
+    signal.throwIfAborted();
+    for (const r of reviews) sessions.set(r, current);
+    return reviews;
+  }
+  async function reviewChanges(choice?: { review: Review; fields: string[] | null }) {
+    const current = session;
+    if (!current || current.reviewing || current.inFlight || (choice && sessions.get(choice.review) !== current))
+      throw Error('sync_stale');
+    current.reviewing = true;
+    try {
+      const reviews = await serialized(current.abort.signal, () => reconcile(current, choice));
+      const state = await repo.getSyncState();
+      current.abort.signal.throwIfAborted();
+      publish({ pending: state.pending, writeBlock: state.writeBlock, reason: state.reason, error: null });
+      if (!reviews.length) {
+        current.reviewing = false;
+        await syncOnce(current);
+      }
+      current.abort.signal.throwIfAborted();
+      return reviews;
+    } finally {
+      current.reviewing = false;
+    }
+  }
+
   function syncOnce(current = session): Promise<void> {
-    if (!current || !active(current)) return Promise.resolve();
+    if (!current || !active(current) || current.reviewing) return Promise.resolve();
     if (current.inFlight) {
       current.rerun = true;
       return current.inFlight;
     }
     const { signal } = current.abort;
     const userId = current.user.id;
-    current.inFlight = Promise.resolve().then(async () => {
-      if (!active(current)) return;
-      publish({ syncing: true, error: null });
-      const dirty = await repo.collectDirty();
-      for (const batch of pushBatches(dirty)) {
-        const result = await authorized(current, (token, signal) => client.syncPush(batch, token, signal));
-        if (!active(current)) return;
-        const conflicts = decodeRows(result.conflicts);
-        if (conflicts.books.length || conflicts.items.length || conflicts.attachments.length || conflicts.collageStates.length) {
-          await repo.applyRemoteChanges(conflicts, null, now(), userId, signal, batch);
-        }
-        await repo.markSynced(result.applied, now(), batch, userId, signal);
-      }
-      // A push cursor is account-wide and can include other devices' unseen changes.
-      let { cursor } = await repo.getSyncState();
-      for (;;) {
-        const pulled = await authorized(current, (token, signal) => client.syncPull(cursor, token, signal));
-        if (!active(current)) return;
-        checkCursor(pulled, cursor);
-        await repo.applyRemoteChanges(decodeRows(pulled), pulled.nextCursor, now(), userId, signal);
-        cursor = pulled.nextCursor;
-        if (!pulled.hasMore) break;
-      }
-      syncAssets(current);
-    }).catch((error: unknown) => {
-      if (active(current)) publish({ error });
-    }).finally(async () => {
-      try {
-        if (active(current)) {
+    current.inFlight = Promise.resolve()
+      .then(() =>
+        serialized(signal, async () => {
+          if (!active(current)) return;
+          publish({ syncing: true, error: null });
+          const { epoch } = current;
           const state = await repo.getSyncState();
-          if (active(current)) publish({ pending: state.pending, syncedAt: state.syncedAt });
-        }
-      } catch (error) {
+          if (state.userId !== userId || epoch !== state.epoch) {
+            if (active(current)) clearSession();
+            return;
+          }
+          if (state.writeBlock === 'upgrade' || (state.retryAt && state.retryAt > now())) return;
+          if (!current.supported || state.writeBlock === 'unsupported') {
+            const probe = await authorized(current, (token, s) => client.syncPull(0, token, s));
+            checkCursor(probe, 0);
+            current.supported = probe.writeSupported;
+            await repo.writeSync(userId, signal, epoch, { type: 'support', supported: current.supported });
+            if (!current.supported) return;
+          }
+          if (state.uncertain) {
+            if ((await reconcile(current)).length) return;
+          }
+          if ((await repo.getSyncState()).writeBlock) return;
+          const dirty = await repo.collectDirty();
+          for (const batch of pushBatches(dirty)) {
+            const { ticket } = await repo.writeSync(userId, signal, epoch, { type: 'reserve', batch });
+            if (!ticket) throw Error('missing_ticket');
+            try {
+              const result = await authorized(current, (token, s) => client.syncPush(batch, token, s, ticket.bookBases));
+              signal.throwIfAborted();
+              validateAck(batch, result);
+              const conflicts = decodeRows(result.conflicts);
+              // A merged conflict must survive even if persisting its candidate fails.
+              const applied = { ...result.applied };
+              for (const kind of kinds) {
+                if (kind === 'books') continue;
+                const disputed = new Set(conflicts[kind].map(idOf));
+                applied[kind] = applied[kind].filter((id) => !disputed.has(id));
+              }
+              await repo.markSynced(applied, now(), batch, userId, signal, ticket, conflicts);
+            } catch (error) {
+              signal.throwIfAborted();
+              const api = error instanceof V1ApiError ? error : null;
+              const reason = api?.status;
+              const validation = api?.code === 'validation_failed';
+              const block =
+                reason === 429 || reason === 401
+                  ? null
+                  : validation && reason === 412
+                    ? 'upgrade'
+                    : validation && reason === 403
+                      ? 'paused'
+                      : 'review';
+              const uncertain = !api || api.status >= 500;
+              await repo.writeSync(userId, signal, epoch, {
+                type: 'fail',
+                ticket,
+                block,
+                reason,
+                uncertain,
+                retryAt: reason === 429 ? now() + 1000 * Math.max(1, api?.retryAfter || 60) : undefined,
+              });
+              throw error;
+            }
+            if ((await repo.getSyncState()).writeBlock) return;
+          }
+          // A push cursor is account-wide and can include other devices' unseen changes.
+          let { cursor } = await repo.getSyncState();
+          for (;;) {
+            const pulled = await authorized(current, (token, signal) => client.syncPull(cursor, token, signal));
+            if (!active(current)) return;
+            checkCursor(pulled, cursor);
+            if (!pulled.writeSupported) {
+              current.supported = false;
+              await repo.writeSync(userId, signal, epoch, { type: 'support', supported: false });
+              return;
+            }
+            await repo.applyRemoteChanges(decodeRows(pulled), pulled.nextCursor, now(), userId, signal, undefined, epoch);
+            if ((await repo.getSyncState()).writeBlock) return;
+            cursor = pulled.nextCursor;
+            if (!pulled.hasMore) break;
+          }
+          if (active(current)) publish({ writeBlock: null, reason: undefined });
+          syncAssets(current);
+        }),
+      )
+      .catch((error: unknown) => {
         if (active(current)) publish({ error });
-      } finally {
-        current.inFlight = undefined;
-        if (active(current)) {
-          publish({ syncing: false });
-          if (current.rerun) {
-            current.rerun = false;
-            void syncOnce(current);
+      })
+      .finally(async () => {
+        try {
+          if (active(current)) {
+            const state = await repo.getSyncState();
+            if (active(current)) {
+              if (state.userId !== userId || state.epoch !== current.epoch) clearSession();
+              else
+                publish({ pending: state.pending, syncedAt: state.syncedAt, writeBlock: state.writeBlock, reason: state.reason });
+            }
+          }
+        } catch (error) {
+          if (active(current)) publish({ error });
+        } finally {
+          current.inFlight = undefined;
+          if (active(current)) {
+            publish({ syncing: false });
+            if (current.rerun) {
+              current.rerun = false;
+              void syncOnce(current);
+            }
           }
         }
-      }
-    });
+      });
     return current.inFlight;
   }
 
   function onChange() {
     const current = session;
     if (!current) return;
-    void repo.getSyncState().then(({ pending }) => {
-      if (active(current)) publish({ pending });
-    }).catch((error: unknown) => {
-      if (active(current)) publish({ error });
-    });
+    void repo
+      .getSyncState()
+      .then(({ pending, userId, epoch }) => {
+        if (active(current) && userId === current.user.id && epoch === current.epoch) publish({ pending });
+      })
+      .catch((error: unknown) => {
+        if (active(current)) publish({ error });
+      });
     clearTimeout(debounce);
-    debounce = setTimeout(() => { void syncOnce(current); }, 5_000);
+    debounce = setTimeout(() => {
+      void syncOnce(current);
+    }, 5_000);
   }
 
   function scanLinks() {
     const { items } = repo.getSnapshot();
-    const wanted = new Map(items.filter((item) => item.sourceUrl && !item.linkMeta?.fetchedAt)
-      .map((item) => [item.id, item]));
+    const wanted = new Map(items.filter((item) => item.sourceUrl && !item.linkMeta?.fetchedAt).map((item) => [item.id, item]));
     for (const [id, preview] of previews) {
       if (wanted.get(id)?.sourceUrl === preview.url) continue;
       preview.abort.abort();
@@ -331,15 +523,20 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
       previews.set(item.id, { url, abort });
       const timeout = setTimeout(() => abort.abort(), 5_000);
       const { signal } = abort;
-      void client.linkPreview(url, signal, session?.token).then(async (preview) => {
-        if (signal.aborted || !(preview.title || preview.description || preview.siteName || preview.imageUrl)) return;
-        const thumbnailBlob = preview.imageUrl && item.thumbnailSource !== 'user'
-          ? await client.previewImage(preview.imageUrl, signal).catch(() => null)
-          : null;
-        await repo.applyLinkPreview(item.id, url, { ...preview, thumbnailBlob }, signal);
-      }).catch((error: unknown) => {
-        if (!signal.aborted) console.debug('[link preview] 절차적 썸네일을 유지합니다.', error);
-      }).finally(() => clearTimeout(timeout));
+      void client
+        .linkPreview(url, signal, session?.token)
+        .then(async (preview) => {
+          if (signal.aborted || !(preview.title || preview.description || preview.siteName || preview.imageUrl)) return;
+          const thumbnailBlob =
+            preview.imageUrl && item.thumbnailSource !== 'user'
+              ? await client.previewImage(preview.imageUrl, signal).catch(() => null)
+              : null;
+          await repo.applyLinkPreview(item.id, url, { ...preview, thumbnailBlob }, signal);
+        })
+        .catch((error: unknown) => {
+          if (!signal.aborted) console.debug('[link preview] 절차적 썸네일을 유지합니다.', error);
+        })
+        .finally(() => clearTimeout(timeout));
     }
   }
 
@@ -352,17 +549,32 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
       abort.signal.throwIfAborted();
       return operation(abort.signal);
     });
-    authOperation = next.then(() => undefined, () => undefined).finally(() => {
-      if (authAbort === abort) authAbort = undefined;
-    });
+    authOperation = next
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .finally(() => {
+        if (authAbort === abort) authAbort = undefined;
+      });
     return next;
   }
 
-  async function connect({ user, accessToken: token, recovery = false }: AuthResult & { recovery?: boolean }, signal: AbortSignal, ask = true) {
-    if (signal.aborted || !await repo.connectSync(user.id, signal)) {
-      const unsynced = signal.aborted ? 0 : await repo.countUnsynced();
+  async function connect(
+    { user, accessToken: token, recovery = false }: AuthResult & { recovery?: boolean },
+    signal: AbortSignal,
+    ask = true,
+  ) {
+    if (signal.aborted || !(await repo.connectSync(user.id, signal))) {
+      signal.throwIfAborted();
+      const previous = await repo.getSyncState();
+      const unsynced = previous.writeBlock ? 0 : await repo.countUnsynced();
+      if (previous.writeBlock && previous.pending) {
+        await auth.signOut(() => publish(SIGNED_OUT));
+        throw new AccountMismatch(0, true);
+      }
       if (ask && !signal.aborted) {
-        switching = { userId: user.id, unsynced, recovery };
+        switching = { previous, userId: user.id, unsynced, recovery };
         throw new AccountMismatch(unsynced);
       }
       await auth.signOut().catch(() => undefined);
@@ -371,32 +583,56 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
     }
     signal.throwIfAborted();
     clearSession();
-    const current: Session = { user, token, abort: new AbortController(), rerun: false, assetFailures: new Set() };
-    session = current;
     const saved = await repo.getSyncState();
+    signal.throwIfAborted();
+    if (saved.userId !== user.id) throw Error('sync_account_changed');
+    const current: Session = {
+      epoch: saved.epoch,
+      user,
+      token,
+      abort: new AbortController(),
+      rerun: false,
+      assetFailures: new Set(),
+    };
+    session = current;
     if (!active(current)) return;
-    publish({ user, syncing: false, syncedAt: saved.syncedAt, pending: saved.pending, error: null });
-    interval = setInterval(() => { void syncOnce(current); }, 60_000);
+    publish({
+      user,
+      writeBlock: saved.writeBlock,
+      reason: saved.reason,
+      syncing: false,
+      syncedAt: saved.syncedAt,
+      pending: saved.pending,
+      error: null,
+    });
+    interval = setInterval(() => {
+      void syncOnce(current);
+    }, 60_000);
     scanLinks();
     void syncOnce(current);
   }
 
   function resumeSession(): Promise<void> {
     if (session || authAbort || switching || !platform?.readUser()) return Promise.resolve();
-    return runAuth((signal) => withAuthLock(signal, async () => {
-      const saved = await auth.current();
-      signal.throwIfAborted();
-      if (saved) await connect(saved, signal, false);
-      else publish(SIGNED_OUT);
-    }).catch((error: unknown) => {
-      // 계정을 바꿀지 답하지 않고 떠난 로그인은 끝낸다. 동기화 오류가 아니다.
-      if (error instanceof AccountMismatch) publish(SIGNED_OUT);
-      else if (!signal.aborted) publish({ error });
-    }));
+    return runAuth((signal) =>
+      withAuthLock(signal, async () => {
+        const saved = await auth.current();
+        signal.throwIfAborted();
+        if (saved) await connect(saved, signal, false);
+        else publish(SIGNED_OUT);
+      }).catch((error: unknown) => {
+        // 계정을 바꿀지 답하지 않고 떠난 로그인은 끝낸다. 동기화 오류가 아니다.
+        if (error instanceof AccountMismatch) publish(SIGNED_OUT);
+        else if (!signal.aborted) publish({ error });
+      }),
+    );
   }
 
   /** 로그인됐으면 결과를, 메일 확인을 기다려야 하면 null을 준다. */
-  function signInWith<T extends AuthResult>(work: (signal: AbortSignal) => Promise<T | null>, caller?: AbortSignal): Promise<T | null> {
+  function signInWith<T extends AuthResult>(
+    work: (signal: AbortSignal) => Promise<T | null>,
+    caller?: AbortSignal,
+  ): Promise<T | null> {
     return runAuth((operationSignal) => {
       const signal = caller ? AbortSignal.any([operationSignal, caller]) : operationSignal;
       return withAuthLock(signal, async () => {
@@ -417,14 +653,16 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
     getStatus: () => status,
     subscribe(listener: () => void) {
       listeners.add(listener);
-      return () => { listeners.delete(listener); };
+      return () => {
+        listeners.delete(listener);
+      };
     },
     start(events: PlatformEvents) {
       platform = events;
       const unsubscribeChanges = repo.subscribeChanges(onChange);
       const unsubscribeSnapshot = repo.subscribe(scanLinks);
       const unsubscribeSignOut = events.subscribeSignOut?.(() => {
-        if (!events.readUser()) clearSession();
+        if (events.readUser()?.id !== session?.user.id) clearSession();
       });
       const unsubscribeFocus = events.subscribeFocus(() => {
         if (session) void syncOnce();
@@ -476,32 +714,36 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
     /** 이 기기의 노트를 비우고 보류한 로그인을 마친다. 비밀번호 재설정이면 true. 그사이 못 보낸 변경이 늘었으면 다시 묻는다. */
     confirmSwitch(): Promise<boolean> {
       const waiting = switching;
-      return runAuth((signal) => withAuthLock(signal, async () => {
-        const saved = waiting && await auth.current();
-        // 다른 탭이 로그아웃했거나 또 다른 계정으로 로그인했다. 그 세션은 건드리지 않는다.
-        if (saved?.user.id !== waiting?.userId || !waiting || !saved) throw new AuthFailure('signed_out');
-        signal.throwIfAborted();
-        clearSession();
-        // 새 계정의 노트를 다 받은 뒤에 비운다. 받지 못하면 지금 노트가 그대로 남는다.
-        const { rows, cursor } = await pullAll(saved.accessToken, signal);
-        signal.throwIfAborted();
-        await repo.switchAccount(waiting.userId, waiting.unsynced, rows, cursor);
-        // 비우지 않았으면 connect가 새 개수로 다시 묻는다.
-        await connect({ ...saved, recovery: waiting.recovery }, signal);
-        return waiting.recovery;
-      }).catch((error: unknown) => {
-        if (!signal.aborted && !(error instanceof AccountMismatch) && !isAuthFailure(error, 'signed_out')) switching = waiting;
-        throw error;
-      }));
+      return runAuth((signal) =>
+        withAuthLock(signal, async () => {
+          const saved = waiting && (await auth.current());
+          // 다른 탭이 로그아웃했거나 또 다른 계정으로 로그인했다. 그 세션은 건드리지 않는다.
+          if (saved?.user.id !== waiting?.userId || !waiting || !saved) throw new AuthFailure('signed_out');
+          signal.throwIfAborted();
+          clearSession();
+          // 새 계정의 노트를 다 받은 뒤에 비운다. 받지 못하면 지금 노트가 그대로 남는다.
+          const { rows, cursor } = await pullAll(saved.accessToken, signal);
+          signal.throwIfAborted();
+          await repo.switchAccount(waiting.userId, waiting.unsynced, rows, cursor, { ...waiting.previous, signal });
+          // 비우지 않았으면 connect가 새 개수로 다시 묻는다.
+          await connect({ ...saved, recovery: waiting.recovery }, signal);
+          return waiting.recovery;
+        }).catch((error: unknown) => {
+          if (!signal.aborted && !(error instanceof AccountMismatch) && !isAuthFailure(error, 'signed_out')) switching = waiting;
+          throw error;
+        }),
+      );
     },
     /** 보류한 로그인을 그만둔다. 노트는 그대로다. */
     async cancelSwitch() {
       const waiting = switching;
       if (!waiting) return;
-      await runAuth((signal) => withAuthLock(signal, async () => {
-        // 다른 탭이 그사이 다른 계정으로 로그인했으면 그 세션을 끝내지 않는다.
-        if (platform?.readUser()?.id === waiting.userId) await auth.signOut(() => publish(SIGNED_OUT));
-      }));
+      await runAuth((signal) =>
+        withAuthLock(signal, async () => {
+          // 다른 탭이 그사이 다른 계정으로 로그인했으면 그 세션을 끝내지 않는다.
+          if (platform?.readUser()?.id === waiting.userId) await auth.signOut(() => publish(SIGNED_OUT));
+        }),
+      );
       // 묻는 동안 미뤄 둔 복원. 다른 탭의 로그인이 남아 있으면 이어 쓴다.
       await authOperation;
       await resumeSession();
@@ -513,6 +755,8 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
       clearSession();
       return runAuth((signal) => withAuthLock(signal, () => auth.signOut(() => publish(SIGNED_OUT))));
     },
+    review: () => reviewChanges(),
+    resolve: (review: Review, fields: string[] | null) => reviewChanges({ review, fields }),
     syncNow,
   };
 }

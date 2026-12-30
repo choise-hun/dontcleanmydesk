@@ -9,6 +9,24 @@ import type { Attachment, Item, StoredFile } from './notes';
 
 import { book, collage, deps, memoryDb, NOW, placement } from './notes.testSupport';
 
+// These acknowledgement tests start with IDs created by v2. Imported IDs require explicit review.
+function freshIds(...keys: string[]) {
+  return {
+    owner: null,
+    epoch: 0,
+    protocol: 2,
+    block: null,
+    entries: Object.fromEntries(keys.map((k) => [k, { base: 'absent', generation: 1 }])),
+  };
+}
+
+async function ticketFor(db: ReturnType<typeof memoryDb>, owner: string, signal: AbortSignal) {
+  const batch = await db.repo.collectDirty();
+  const { epoch } = await db.repo.getSyncState();
+  const { ticket } = await db.repo.writeSync(owner, signal, epoch, { type: 'reserve', batch });
+  return ticket!;
+}
+
 describe('WP-2-1 notes', () => {
   it('U-01 빈 DB에 기본 노트와 meta를 만들고 진행 중 init을 합친다', async () => {
     const { repo, read, transact } = memoryDb();
@@ -23,7 +41,7 @@ describe('WP-2-1 notes', () => {
     expect(read().meta.defaultBookId).toBe(defaultBookId);
     expect(defaultBookId).toBe(books[0].id);
     expect(transact).toHaveBeenCalledOnce();
-    expect(transact.mock.calls[0][0]).toEqual(['books', 'meta']);
+    expect(transact.mock.calls[0][0]).toEqual(['books', 'items', 'attachments', 'collageStates', 'meta']);
   });
 
   it('U-02 서로 다른 후보 ID의 동시 초기화에서 한 권만 채택된다', async () => {
@@ -57,7 +75,22 @@ describe('WP-2-1 notes', () => {
     const db = memoryDb({ books, meta: { defaultBookId: dead.id } });
     await db.repo.init();
     expect(db.repo.getSnapshot().defaultBookId).toBe(first.id);
-    expect(db.read()).toEqual({ books, meta: { defaultBookId: first.id }, items: [], attachments: [], collageStates: [] });
+    expect(db.read()).toEqual({
+      books,
+      meta: {
+        defaultBookId: first.id,
+        syncWriteV2: {
+          protocol: 2,
+          owner: null,
+          epoch: 0,
+          block: null,
+          entries: Object.fromEntries(books.map((b) => ['books:' + b.id, { base: 'unknown', generation: 0 }])),
+        },
+      },
+      items: [],
+      attachments: [],
+      collageStates: [],
+    });
   });
 
   it('U-05 정리한 본문과 D11 기본값을 UUID v7로 저장한다', async () => {
@@ -170,7 +203,20 @@ describe('WP-2-2 notes', () => {
       items: [deleted, other, ...moved],
       attachments: [],
       collageStates: [],
-      meta: { defaultBookId: a.id, syncDirty: { books: ['b'], items: ['b1', 'b2'], attachments: [], collageStates: [] }, syncLocalAt: 0 },
+      meta: {
+        defaultBookId: a.id,
+        syncWriteV2: expect.objectContaining({
+          protocol: 2,
+          block: 'review',
+          entries: expect.objectContaining({
+            'books:b': { base: 'unknown', held: true, original: b, generation: 1 },
+            'items:b1': { base: 'unknown', held: true, original: first, generation: 1 },
+            'items:b2': { base: 'unknown', held: true, original: second, generation: 1 },
+          }),
+        }),
+        syncDirty: { books: ['b'], items: ['b1', 'b2'], attachments: [], collageStates: [] },
+        syncLocalAt: 0,
+      },
     });
     expect(repo.getSnapshot().books).toEqual([a]);
     expect(repo.getSnapshot().items).toEqual([moved[1], moved[0], other]);
@@ -1337,6 +1383,7 @@ describe('WP-3-3 local sync', () => {
     const key = uuidv7(old, deps.random);
     const uri = 'idb-file:' + key;
     const db = memoryDb({
+      meta:{syncWriteV2:freshIds('books:default','books:deleted','items:m','attachments:a')},
       books: [book('default'), book('deleted', { deletedAt: old, isDefault: false, coverLocalUri: uri })],
       items: [memo('m', 'deleted', { deletedAt: old, thumbnailLocalUri: uri })],
       attachments: [attach('a', 'm', { deletedAt: old, localUri: uri })],
@@ -1346,10 +1393,24 @@ describe('WP-3-3 local sync', () => {
     expect(await db.repo.purgeExpired()).toEqual({ books: 0, items: 0, attachments: 0, files: 0 });
     expect(db.files().has(key)).toBe(true);
     const sent = await db.repo.collectDirty();
-    await db.repo.markSynced({ books: ['deleted'], items: ['m'], attachments: [], collageStates: [] }, NOW, sent, 'user', signal);
+    await db.repo.markSynced(
+      { books: ['deleted'], items: ['m'], attachments: [], collageStates: [] },
+      NOW,
+      sent,
+      'user',
+      signal,
+      await ticketFor(db, 'user', signal),
+    );
     expect(await db.repo.purgeExpired()).toEqual({ books: 1, items: 1, attachments: 0, files: 0 });
     expect(db.files().has(key)).toBe(true);
-    await db.repo.markSynced({ books: [], items: [], attachments: ['a'], collageStates: [] }, NOW, sent, 'user', signal);
+    await db.repo.markSynced(
+      { books: [], items: [], attachments: ['a'], collageStates: [] },
+      NOW,
+      sent,
+      'user',
+      signal,
+      await ticketFor(db, 'user', signal),
+    );
     expect(await db.repo.purgeExpired()).toEqual({ books: 0, items: 0, attachments: 1, files: 1 });
     expect(db.files().has(key)).toBe(false);
   });
@@ -1361,13 +1422,20 @@ describe('WP-3-3 local sync', () => {
       items: [memo('m', 'default')],
       attachments: [attach('a', 'm', { localUri: 'idb-file:' + key })],
       collageStates: [collage('default', [])],
-      meta: { defaultBookId: 'default', storageNoticeDismissed: true },
+      meta: { defaultBookId: 'default', storageNoticeDismissed: true,syncWriteV2:freshIds('books:default','books:gone','items:m','attachments:a','collageStates:default') },
     }, [{ key, blob: new Blob(['x']), mimeType: 'image/png', bytes: 1, createdAt: NOW }]);
     const none = { books: [], items: [], attachments: [], collageStates: [] };
     const signal = new AbortController().signal;
     await db.repo.connectSync('owner', signal);
     const sent = await db.repo.collectDirty();
-    await db.repo.markSynced({ books: ['default', 'gone'], items: ['m'], attachments: ['a'], collageStates: ['default'] }, NOW, sent, 'owner', signal);
+    await db.repo.markSynced(
+      { books: ['default', 'gone'], items: ['m'], attachments: ['a'], collageStates: ['default'] },
+      NOW,
+      sent,
+      'owner',
+      signal,
+      await ticketFor(db, 'owner', signal),
+    );
     expect((await db.repo.getSyncState()).pending).toBe(0);
     // 행은 보냈지만 파일은 이 기기에만 있다.
     expect(await db.repo.countUnsynced()).toBe(1);
@@ -1395,7 +1463,7 @@ describe('WP-3-3 local sync', () => {
   it('U-53 applies newer rows, keeps stale local rows and repairs the default pointer', async () => {
     const db = memoryDb({
       books: [book('local')], items: [memo('stale', 'local'), memo('new', 'local')],
-      meta: { defaultBookId: 'local' },
+      meta: { defaultBookId: 'local',syncUserId:'user',syncDirty:{items:['stale']} },
     });
     const signal = new AbortController().signal;
     await db.repo.connectSync('user', signal);
@@ -1467,7 +1535,7 @@ describe('WP-3-3 local sync', () => {
     expect(db.files().size).toBe(1);
   });
 
-  it('drops pending local cover URI when a newer remote removal has coverRemoteKey null', async () => {
+  it('holds pending local cover URI when a newer remote removal has coverRemoteKey null', async () => {
     const db = memoryDb({
       books: [book('default', { coverLocalUri: 'idb-file:pending', coverRemoteKey: null, updatedAt: NOW })],
     });
@@ -1478,8 +1546,11 @@ describe('WP-3-3 local sync', () => {
       items: [], attachments: [], collageStates: [],
     }, 15, NOW + 10, 'user', signal);
     expect(db.repo.getSnapshot().books[0]).toMatchObject({
-      id: 'default', coverLocalUri: null, coverRemoteKey: null,
+      id: 'default',
+      coverLocalUri: 'idb-file:pending',
+      coverRemoteKey: null,
     });
+    expect(await db.repo.getSyncState()).toMatchObject({ writeBlock: 'review', pending: 1 });
   });
 
   it('reloads snapshots written by another tab and drops stale reloads after a local write', async () => {
@@ -1600,14 +1671,28 @@ describe('WP-4-1 collage persistence', () => {
     const gone = NOW - RETENTION_MS;
     const tombstone = collage('gone', [], { deletedAt: gone, updatedAt: gone });
     const db = memoryDb({ books: [book('default'), book('gone', { isDefault: false, deletedAt: gone })],
-      collageStates: [tombstone] });
+      collageStates: [tombstone],meta:{syncWriteV2:freshIds('books:default','books:gone','collageStates:gone')} });
     const signal = new AbortController().signal;
     await db.repo.connectSync('owner', signal);
     const sent = await db.repo.collectDirty();
-    await db.repo.markSynced({ books: ['gone'], items: [], attachments: [], collageStates: [] }, NOW, sent, 'owner', signal);
+    await db.repo.markSynced(
+      { books: ['gone'], items: [], attachments: [], collageStates: [] },
+      NOW,
+      sent,
+      'owner',
+      signal,
+      await ticketFor(db, 'owner', signal),
+    );
     await db.repo.purgeExpired();
     expect(db.read().collageStates).toEqual([tombstone]);
-    await db.repo.markSynced({ books: [], items: [], attachments: [], collageStates: ['gone'] }, NOW, sent, 'owner', signal);
+    await db.repo.markSynced(
+      { books: [], items: [], attachments: [], collageStates: ['gone'] },
+      NOW,
+      sent,
+      'owner',
+      signal,
+      await ticketFor(db, 'owner', signal),
+    );
     await db.repo.purgeExpired();
     expect(db.read().collageStates).toEqual([]);
   });
@@ -1707,5 +1792,94 @@ describe('WP-5R-3', () => {
     expect(fx.read().items.find(row => row.id === 'd2')).toMatchObject({ bookId: target.id, content: 'd2 수정' });
     expect(fx.read().items.find(row => row.id === 'd-del')).toEqual(dDeleted);
     expect(fx.read().items.find(row => row.id === 'o1')).toEqual(otherItem);
+  });
+});
+
+describe('V5 V6 대기 쓰기 보호', () => {
+  const signal = new AbortController().signal;
+  const uri = 'idb-file:cover:x:' + uuidv7(NOW - RETENTION_MS, deps.random);
+  function pending() {
+    return memoryDb(
+      {
+        books: [book('default'), book('x', { isDefault: false, coverLocalUri: uri })],
+        meta: { syncUserId: 'A', syncDirty: { books: ['x'] }, syncCursor: 42, syncAt: 12 },
+      },
+      [{ key: uri.slice(9), blob: new Blob(['original']), bytes: 8, mimeType: 'image/png', createdAt: NOW - RETENTION_MS }],
+    );
+  }
+  it('교체·정리·용량 부족·ZIP·취소·타 계정에서 원본과 메타를 보호한다', async () => {
+    const fx = pending();
+    const { repo } = fx;
+    await repo.init();
+    const before = fx.read();
+    fx.failNextWrite();
+    await expect(repo.updateBook('x', { name: '교체', coverImage: null })).rejects.toMatchObject({ code: 'quota' });
+    expect(fx.read()).toEqual(before);
+    await repo.updateBook('x', { name: '교체', coverPreset: 'solid-2', coverImage: null });
+    await repo.purgeExpired();
+    expect(await (await repo.readFile(uri))?.text()).toBe('original');
+    const zip = await repo.exportAllData();
+    expect(zip.files).toEqual([]);
+    expect(zip).not.toHaveProperty('meta');
+    const remote = {
+      books: [book('x', { isDefault: false, coverPreset: 'zine-3' })],
+      items: [],
+      attachments: [],
+      collageStates: [],
+    };
+    const op = { type: 'compare' as const, rows: remote };
+    await expect(repo.writeSync('B', signal, 0, op)).rejects.toThrow();
+    await expect(repo.writeSync('A', signal, 1, op)).rejects.toThrow();
+    const review = (await repo.writeSync('A', signal, 0, op)).reviews![0];
+    expect(review.coverChosen).toBe(true);
+    const stale = fx.read();
+    await expect(repo.writeSync('A', { aborted: true }, 0, { ...op, choice: { review, fields: null } })).rejects.toThrow();
+    expect(fx.read()).toEqual(stale);
+    await repo.writeSync('A', signal, 0, { ...op, choice: { review, fields: ['coverPreset'] } });
+    expect((await repo.collectDirty()).books[0].coverPreset).toBe('solid-2');
+    expect(await repo.getSyncState()).toMatchObject({ pending: 1, writeBlock: null, cursor: 42, syncedAt: 12 });
+    const batch = await repo.collectDirty();
+    const ticket = await ticketFor(fx, 'A', signal);
+    expect(ticket.bookBases).toEqual([{ id: 'x', baseUpdatedAt: NOW }]);
+    await repo.markSynced({ books: ['x'], items: [], attachments: [], collageStates: [] }, NOW, batch, 'A', signal, ticket);
+    expect(await repo.readFile(uri)).toBeNull();
+    expect((await repo.getSyncState()).pending).toBe(0);
+  });
+  it('기준 불명의 대체 표지를 선택할 수 없고 삭제 충돌은 기존 ID를 부활시키지 않는다', async () => {
+    const { repo } = pending();
+    const rows = {
+      books: [book('x', { isDefault: false, coverPreset: 'future' })],
+      items: [],
+      attachments: [],
+      collageStates: [],
+    };
+    const compare = () => repo.writeSync('A', signal, 0, { type: 'compare', rows });
+    const review = (await compare()).reviews![0];
+    await expect(
+      repo.writeSync('A', signal, 0, { type: 'compare', rows, choice: { review, fields: ['coverPreset'] } }),
+    ).rejects.toThrow();
+    rows.books[0] = { ...rows.books[0], deletedAt: NOW, updatedAt: NOW + 1 };
+    const deletion = (await compare()).reviews![0];
+    await repo.writeSync('A', signal, 0, { type: 'compare', rows, choice: { review: deletion, fields: ['copy'] } });
+    const [copy] = (await repo.collectDirty()).books;
+    expect(copy.id).not.toBe('x');
+    expect(copy.coverLocalUri).toBe(uri);
+    expect(repo.getSnapshot().books.some((b) => b.id === 'x')).toBe(false);
+    expect(await (await repo.readFile(uri))?.text()).toBe('original');
+  });
+  it('V3 같은 시각에 다른 세대가 저장되면 이전 승인으로 해제하지 않는다', async () => {
+    const fx = memoryDb();
+    const { repo } = fx;
+    await repo.connectSync('A', signal);
+    const batch = await repo.collectDirty();
+    const ticket = await ticketFor(fx, 'A', signal);
+    const id = batch.books[0].id;
+    await repo.updateBook(id, { name: batch.books[0].name });
+    await fx.adapter.transact(['books'], {}, () => ({ write: { books: batch.books }, result: null }));
+    await repo.markSynced({ books: [id], items: [], attachments: [], collageStates: [] }, NOW, batch, 'A', signal, ticket);
+    expect((await repo.collectDirty()).books).toEqual(batch.books);
+    await expect(
+      repo.markSynced({ books: [id], items: [], attachments: [], collageStates: [] }, NOW, batch, 'A', signal, ticket),
+    ).rejects.toThrow();
   });
 });

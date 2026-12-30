@@ -9,11 +9,22 @@ import { createV1Client, type V1User, type WireRows } from './v1Client';
 const user = { id: 'owner', email: 'owner@example.com' };
 const token = (id: string, rev: string) => 'header.' + btoa(JSON.stringify({ sub: id })).replace(/=+$/, '') + '.' + rev;
 const emptyRows: WireRows = { books: [], items: [], attachments: [], collageStates: [] };
-const json = (body: unknown, status = 200) => Response.json(body, { status });
+const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'X-Sync-Write-Version': '2' } });
 
 /** 저장된 세션 하나를 가진 가짜 로그인. 실제 SDK 동작은 authCore.test.ts가 본다. */
 function setup(initialUser: V1User | null = null, onFirstCurrent?: () => Promise<AuthResult | null>) {
-  const db = memoryDb({ books: [book('default')] });
+  const entries: Record<string, unknown> = { 'books:default': { generation: 1, base: 'absent' } };
+  const db = memoryDb({
+    books: [book('default')],
+    meta: { syncWriteV2: { owner: null, protocol: 2, epoch: 0, entries, block: null } },
+  });
+  async function seedNew(kind: 'collageStates' | 'items', prefix: string, count: number) {
+    await db.adapter.transact(['meta'], { meta: ['syncWriteV2'] }, ({ meta }) => {
+      const j = meta.syncWriteV2 as { entries: Record<string, unknown> };
+      for (let i = 0; i < count; i++) j.entries[kind + ':' + prefix + i] = { generation: 1, base: 'absent' };
+      return { write: { meta }, result: null };
+    });
+  }
   let focus = () => {};
   let online = () => {};
   let stored: AuthResult | null = initialUser && { user: initialUser, accessToken: token(initialUser.id, 'old') };
@@ -87,7 +98,7 @@ function setup(initialUser: V1User | null = null, onFirstCurrent?: () => Promise
     readUser: () => stored?.user ?? null,
   });
   return {
-    ...db, engine, stop, pull, push, refresh, current, signIn, signUp, complete, revoke, put, preview, auth, fetcher,
+    ...db, seedNew,engine, stop, pull, push, refresh, current, signIn, signUp, complete, revoke, put, preview, auth, fetcher,
     focus: () => focus(), online: () => online(), stored: () => stored, store: (next: AuthResult | null) => { stored = next; },
     async login() {
       await engine.login(user.email, 'example-password');
@@ -108,13 +119,15 @@ describe('WP-3-3 sync engine', () => {
     const second = setup();
     const originals = ['zine-1','zine-2','zine-3','zine-4','future',null].map((coverPreset,i) =>
       book('issue-'+i, { isDefault: false, coverPreset, themeId: i%2 ? 'future' : null, period: '겨울', updatedAt: NOW-1 }));
-    first.pull.mockImplementationOnce(() => json({ ...emptyRows, books: originals, nextCursor: 1, hasMore: false }));
+    first.pull.mockImplementationOnce(()=>json({...emptyRows,nextCursor:0,hasMore:false})).mockImplementationOnce(() => json({ ...emptyRows, books: originals, nextCursor: 1, hasMore: false }));
     await first.login();
     for (const row of originals) await first.repo.updateBook(row.id,{name:row.id,period:row.period});
     await first.engine.syncNow();
     const sent = first.push.mock.calls.flatMap(([rows]) => rows.books).filter(b => !b.isDefault);
     expect(sent).toHaveLength(originals.length);
-    second.pull.mockImplementationOnce(() => json({ ...emptyRows, books: sent, nextCursor: 2, hasMore: false }));
+    second.pull
+      .mockImplementationOnce(() => json({ ...emptyRows, nextCursor: 0, hasMore: false }))
+      .mockImplementationOnce(() => json({ ...emptyRows, books: sent, nextCursor: 2, hasMore: false }));
     await second.login();
     for (const {id, period, themeId, coverPreset} of originals) {
       expect(second.repo.getSnapshot().books.find(b => b.id === id)).toMatchObject({ id, name:id, period, themeId, coverPreset });
@@ -131,6 +144,7 @@ describe('WP-3-3 sync engine', () => {
       write: { collageStates: Array.from({ length: 500 }, (_, index) => collage('other-' + index, [])) },
       result: undefined,
     }));
+    await fx.seedNew('collageStates','other-',500);
     const remote = collage('default', [placement(local.id, { x: 0.4 }),
       placement('remote-piece', { updatedAt: NOW + 2, removedAt: NOW + 2 })], { updatedAt: NOW + 2 });
     fx.push.mockImplementationOnce(async (rows) => {
@@ -145,16 +159,22 @@ describe('WP-3-3 sync engine', () => {
         conflicts: { ...emptyRows, collageStates: [remote] }, cursor: 700,
       });
     });
-    fx.pull.mockImplementationOnce(() => json({
-      ...emptyRows, nextCursor: 5, hasMore: false, collageStates: [{
+    await fx.login();
+    expect(fx.engine.getStatus().writeBlock).toBe('review');
+    expect(fx.push.mock.calls).toHaveLength(1);
+    expect(fx.push.mock.calls[0][0].collageStates).toContainEqual((({ openedAt: _, ...wire }) => wire)(state));
+    expect((await fx.repo.collectDirty()).collageStates.find(r=>r.bookId==='default')!.placements[0].x).toBe(0.35);
+    const serverPage=()=>json({
+      ...emptyRows, nextCursor: 5, hasMore: false,items:[{...local,id:'pulled'}], collageStates: [{
         ...remote, deletedAt: undefined, placements: [...remote.placements, { ...placement('pulled'), removedAt: undefined }],
       }],
-    }));
-    await fx.login();
-    const batches = fx.push.mock.calls.map(([rows]) => rows);
-    expect(batches.map((rows) => rows.books.length + rows.items.length + rows.attachments.length + rows.collageStates.length))
-      .toEqual([500, 3]);
-    expect(batches.flatMap((rows) => rows.collageStates)).toContainEqual((({ openedAt: _, ...wire }) => wire)(state));
+    });
+    fx.pull.mockImplementationOnce(serverPage).mockImplementationOnce(serverPage)
+      .mockImplementationOnce(()=>json({...emptyRows,nextCursor:5,hasMore:false}));
+    const [review]=await fx.engine.review();
+    await fx.engine.resolve(review,['local']);
+    const batches=fx.push.mock.calls.map(([rows])=>rows);
+    expect(batches.map(rows=>rows.books.length+rows.items.length+rows.collageStates.length)).toEqual([500,4]);
     const merged = fx.repo.getSnapshot().collageStates.find(({ bookId }) => bookId === 'default');
     expect(merged?.placements).toEqual([
       placement(local.id, { x: 0.35, updatedAt: NOW + 1 }),
@@ -162,10 +182,11 @@ describe('WP-3-3 sync engine', () => {
       placement('pulled'),
     ]);
     expect(merged?.deletedAt).toBeNull();
-    expect((await fx.repo.collectDirty()).collageStates).toEqual([merged]);
+    expect((await fx.repo.collectDirty()).collageStates).toEqual([]);
+    expect(batches[1].collageStates).toContainEqual((({ openedAt: _, ...wire }) => wire)(merged!));
     expect((await fx.repo.getSyncState()).cursor).toBe(5);
     await fx.engine.syncNow();
-    expect(fx.push.mock.calls.at(-1)?.[0].collageStates).toEqual([(({ openedAt: _, ...wire }) => wire)(merged!)]);
+    expect(fx.push).toHaveBeenCalledTimes(2);
     expect((await fx.repo.collectDirty()).collageStates).toEqual([]);
     const otherUser = new AbortController().signal;
     expect(await fx.repo.connectSync('other-user', otherUser)).toBe(false);
@@ -232,7 +253,7 @@ describe('WP-3-3 sync engine', () => {
   it('U-55 debounces changes for five seconds and pulls on focus and every 60 seconds', async () => {
     const fx = setup();
     await fx.login();
-    expect(fx.pull).toHaveBeenCalledTimes(1);
+    expect(fx.pull).toHaveBeenCalledTimes(2);
     fx.push.mockClear();
     const item = await fx.repo.addTextItem('first');
     await vi.advanceTimersByTimeAsync(0);
@@ -247,16 +268,16 @@ describe('WP-3-3 sync engine', () => {
     expect(fx.engine.getStatus().pending).toBe(0);
     fx.focus();
     await vi.advanceTimersByTimeAsync(0);
-    expect(fx.pull).toHaveBeenCalledTimes(3);
-    await vi.advanceTimersByTimeAsync(52_000);
     expect(fx.pull).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(52_000);
+    expect(fx.pull).toHaveBeenCalledTimes(5);
     fx.stop();
   });
 
   it('U-56 pushes the existing dataset exactly once and resumes at the last applied pull page', async () => {
     const fx = setup();
     const local = await fx.repo.addTextItem('offline note');
-    fx.pull.mockImplementationOnce(() => json({
+    fx.pull.mockImplementationOnce(()=>json({...emptyRows,nextCursor:0,hasMore:false})).mockImplementationOnce(() => json({
       ...emptyRows, items: [{ ...local, id: 'other-device', title: 'other device' }], nextCursor: 4, hasMore: true,
     })).mockImplementationOnce(() => json({ error: { code: 'internal', message: 'retry' } }, 500));
     await fx.login();
@@ -265,11 +286,11 @@ describe('WP-3-3 sync engine', () => {
     expect(sent.items.map(({ id }) => id)).toEqual([local.id]);
     expect(sent.items[0]).not.toHaveProperty('thumbnailLocalUri');
     expect(sent.books[0]).not.toHaveProperty('coverLocalUri');
-    expect(fx.pull.mock.calls.map(([cursor]) => cursor)).toEqual([0, 4]);
+    expect(fx.pull.mock.calls.map(([cursor]) => cursor)).toEqual([0, 0, 4]);
     expect((await fx.repo.getSyncState()).cursor).toBe(4);
     expect(fx.repo.getSnapshot().items.some(({ id }) => id === 'other-device')).toBe(true);
     await fx.engine.syncNow();
-    expect(fx.pull.mock.calls.map(([cursor]) => cursor)).toEqual([0, 4, 4]);
+    expect(fx.pull.mock.calls.map(([cursor]) => cursor)).toEqual([0, 0, 4, 4]);
     expect(fx.push).toHaveBeenCalledTimes(1);
     fx.stop();
   });
@@ -282,6 +303,7 @@ describe('WP-3-3 sync engine', () => {
       write: { items: Array.from({ length: 500 }, (_, index) => ({ ...local, id: 'seed-' + index })) },
       result: undefined,
     }));
+    await fx.seedNew('items', 'seed-', 500);
     const firstPush = fx.push.getMockImplementation()!;
     fx.push.mockImplementationOnce(async (rows, signal) => {
       await fx.repo.updateEditorItem(local.id, { base: {}, patch: { title: 'new while pending' } });
@@ -337,16 +359,16 @@ describe('WP-3-3 sync engine', () => {
     fx.pull.mockImplementationOnce(unauthorized);
     await fx.login();
     expect(fx.refresh).toHaveBeenCalledOnce();
-    expect(fx.pull).toHaveBeenCalledTimes(2);
+    expect(fx.pull).toHaveBeenCalledTimes(3);
     const requests = vi.mocked(fx.fetcher).mock.calls.filter(([url]) => String(url).includes('/v1/sync/pull'));
     expect(requests.map(([, init]) => new Headers(init?.headers).get('Authorization')))
-      .toEqual(['Bearer ' + token(user.id, 'old'), 'Bearer ' + token(user.id, 'new')]);
+      .toEqual(['Bearer ' + token(user.id, 'old'), 'Bearer ' + token(user.id, 'new'), 'Bearer ' + token(user.id, 'new')]);
     fx.pull.mockImplementationOnce(unauthorized);
     fx.refresh.mockRejectedValueOnce(new AuthFailure('signed_out'));
     await fx.engine.syncNow();
     expect(fx.engine.getStatus().user).toBeNull();
     expect(fx.refresh).toHaveBeenCalledTimes(2);
-    expect(fx.pull).toHaveBeenCalledTimes(3);
+    expect(fx.pull).toHaveBeenCalledTimes(4);
     fx.stop();
   });
 
@@ -403,7 +425,8 @@ describe('WP-3-3 sync engine', () => {
     // 바꿀지 답할 때까지 새 로그인도 노트도 건드리지 않는다. 창을 다시 봐도 그대로다.
     fx.focus();
     await vi.advanceTimersByTimeAsync(0);
-    expect(fx.stored()?.user.id).toBe('other');
+    if (path === 'push') expect(fx.stored()).toBeNull();
+    else expect(fx.stored()?.user.id).toBe('other');
     expect(fx.engine.getStatus().user).toBeNull();
     expect(fx.read()).toEqual(before);
     await fx.engine.cancelSwitch();
@@ -641,7 +664,7 @@ describe('WP-3-3 sync engine', () => {
     fx.focus();
     await vi.advanceTimersByTimeAsync(0);
     expect(fx.engine.getStatus().user).toEqual(user);
-    expect(fx.pull).toHaveBeenCalledTimes(1);
+    expect(fx.pull).toHaveBeenCalledTimes(2);
     fx.stop();
 
     const fx2 = setup(user, async () => { throw new AuthFailure('connection'); });
@@ -650,7 +673,184 @@ describe('WP-3-3 sync engine', () => {
     await fx2.engine.syncNow();
     await vi.advanceTimersByTimeAsync(0);
     expect(fx2.engine.getStatus().user).toEqual(user);
-    expect(fx2.pull).toHaveBeenCalledTimes(1);
+    expect(fx2.pull).toHaveBeenCalledTimes(2);
     fx2.stop();
+  });
+});
+
+describe('V3~6 write v2', () => {
+  beforeEach(() => vi.useFakeTimers({ now: NOW }));
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+  const remote = book('x', { isDefault: false, name: '서버', coverPreset: 'zine-3', themeId: 'future', updatedAt: NOW + 5 });
+  const page = (books: WireRows['books']) => json({ ...emptyRows, books, nextCursor: 8, hasMore: false });
+  it('V6 unknown 이름만 선택, 확인 직전 후보 교체·일반 pull 덮어쓰기 차단', async () => {
+    const fx = setup();
+    await fx.adapter.transact(['books', 'meta'], {}, () => ({
+      write: {
+        books: [book('x', { isDefault: false, name: '로컬' })],
+        meta: { syncWriteV2: null, syncUserId: 'owner', syncDirty: { books: ['x'] }, syncCursor: 3 },
+      },
+      result: null,
+    }));
+    fx.pull.mockImplementation(() => page([remote]));
+    await fx.login();
+    expect(fx.push).not.toHaveBeenCalled();
+    await fx.repo.applyRemoteChanges(
+      { books: [remote], items: [], attachments: [], collageStates: [] },
+      8,
+      NOW,
+      'owner',
+      new AbortController().signal,
+    );
+    expect((await fx.repo.collectDirty()).books[0].name).toBe('로컬');
+    const [review] = await fx.engine.review();
+    fx.pull.mockImplementationOnce(() => page([{ ...remote, name: '바뀜' }]));
+    await expect(fx.engine.resolve(review, ['name'])).rejects.toThrow();
+    expect(fx.push).not.toHaveBeenCalled();
+    await fx.engine.resolve((await fx.engine.review())[0], ['name']);
+    expect(fx.push.mock.calls[0][0]).toMatchObject({
+      books: [{ name: '로컬', coverPreset: 'zine-3', themeId: 'future', updatedAt: NOW + 6 }],
+      bookBases: [{ id: 'x', baseUpdatedAt: NOW + 5 }],
+    });
+    fx.stop();
+  });
+  it.each([
+    [412, 'upgrade'],
+    [403, 'paused'],
+    [409, 'review'],
+    [400, 'review'],
+  ] as const)('V5 %i 보존·재시도 차단', async (status, block) => {
+    const fx = setup();
+    fx.push.mockImplementation(() => json({ error: { code: 'validation_failed' } }, status));
+    await fx.login();
+    fx.online();
+    fx.focus();
+    await vi.advanceTimersByTimeAsync(61000);
+    await fx.engine.syncNow();
+    expect(fx.engine.getStatus()).toMatchObject({ writeBlock: block, pending: 1, syncedAt: null });
+    expect(fx.push).toHaveBeenCalledTimes(1);
+    expect(await fx.repo.switchAccount('B', 1, { books: [], items: [], attachments: [], collageStates: [] }, 0)).toBe(false);
+    await fx.engine.logout();
+    expect(fx.engine.getStatus()).toMatchObject({ pending: 0, writeBlock: null });
+    await expect(fx.engine.review()).rejects.toThrow();
+    fx.stop();
+  });
+  it('V3 유실된 응답 재조회, 정상 pull은 이전 cursor부터', async () => {
+    const fx = setup();
+    fx.push.mockImplementationOnce((rows) => {
+      fx.pull.mockImplementation(() => page([...rows.books, remote]));
+      throw new Error('lost');
+    });
+    await fx.login();
+    await fx.engine.syncNow();
+    expect(fx.push).toHaveBeenCalledTimes(1);
+    expect(fx.engine.getStatus()).toMatchObject({ pending: 0, writeBlock: null });
+    expect(fx.repo.getSnapshot().books).toContainEqual(remote);
+    fx.stop();
+  });
+  it('V4 확인 헤더 누락은 미지원, 지원 확인 후에만 재개', async () => {
+    const fx = setup();
+    fx.pull.mockImplementationOnce(() => Response.json({ ...emptyRows, nextCursor: 0, hasMore: false }));
+    await fx.login();
+    expect(fx.engine.getStatus().writeBlock).toBe('unsupported');
+    expect(fx.push).not.toHaveBeenCalled();
+    await fx.engine.syncNow();
+    expect(fx.push).toHaveBeenCalledTimes(1);
+    fx.stop();
+  });
+  it('V5 두 번째 배치 409 이후 501건 보존, 재접속·재인증 재전송 0', async () => {
+    const fx = setup();
+    const item = await fx.repo.addTextItem('대기');
+    await fx.adapter.transact(['items'], {}, () => ({
+      write: { items: Array.from({ length: 999 }, (_, i) => ({ ...item, id: 'm' + i })) },
+      result: null,
+    }));
+    await fx.seedNew('items', 'm', 999);
+    fx.push
+      .mockImplementationOnce(fx.push.getMockImplementation()!)
+      .mockImplementationOnce(() => json({ error: { code: 'validation_failed' } }, 409));
+    await fx.login();
+    expect(fx.push.mock.calls.map(([r]) => r.items.length + r.books.length)).toEqual([500, 500]);
+    const before = await fx.repo.collectDirty();
+    expect(before.items).toHaveLength(501);
+    await fx.engine.logout();
+    await fx.login();
+    fx.online();
+    await vi.advanceTimersByTimeAsync(65000);
+    expect(fx.push).toHaveBeenCalledTimes(2);
+    expect(await fx.repo.collectDirty()).toEqual(before);
+    expect(fx.engine.getStatus()).toMatchObject({ pending: 501, writeBlock: 'review', syncedAt: null });
+    fx.stop();
+  });
+  it('V5 Retry-After가 끝나기 전 재전송 금지', async () => {
+    const fx = setup();
+    fx.push.mockImplementationOnce(() =>
+      Response.json({ error: { code: 'rate_limited' } }, { status: 429, headers: { 'Retry-After': '90' } }),
+    );
+    await fx.login();
+    await vi.advanceTimersByTimeAsync(89999);
+    await fx.engine.syncNow();
+    expect(fx.push).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    await fx.engine.syncNow();
+    expect(fx.push).toHaveBeenCalledTimes(2);
+    expect(fx.engine.getStatus().pending).toBe(0);
+    fx.stop();
+  });
+  it.each(['5xx', 'missing', 'extra', 'duplicate'] as const)('V5 %s 미확정·재조회 실패 시 cursor와 원본 유지', async (mode) => {
+    const fx = setup();
+    const ids = mode === 'extra' ? ['default', 'other'] : mode === 'duplicate' ? ['default', 'default'] : [];
+    fx.push.mockImplementationOnce(() =>
+      mode === '5xx'
+        ? json({ error: { code: 'internal' } }, 503)
+        : json({ applied: { ...emptyRows, books: ids }, conflicts: emptyRows, cursor: 600 }),
+    );
+    await fx.login();
+    const before = fx.read();
+    fx.pull
+      .mockImplementationOnce(() => json({ ...emptyRows, books: [remote], hasMore: true, nextCursor: 3 }))
+      .mockImplementationOnce(() => json({ ...emptyRows, hasMore: true, nextCursor: 3 }));
+    await fx.engine.syncNow();
+    expect(fx.read()).toEqual(before);
+    expect(fx.engine.getStatus()).toMatchObject({ pending: 1, writeBlock: 'review', syncedAt: null });
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(fx.push).toHaveBeenCalledOnce();
+    fx.stop();
+  });
+  it('V6 A→B→A 검토 세션·이전 화면·동일 ID·ZIP·파일 격리', async () => {
+    const fx = setup();
+    const file = await fx.repo.addFileItem(new Blob(['A-only'], { type: 'image/png' }));
+    fx.push.mockImplementationOnce(() => json({ error: { code: 'validation_failed' } }, 400));
+    await fx.login();
+    const prior = (await fx.engine.review())[0];
+    await fx.engine.logout();
+    fx.signIn.mockResolvedValueOnce({ user: { id: 'B', email: 'b@example.test' }, accessToken: 'B' });
+    const before = fx.read();
+    await expect(fx.engine.login('b@example.test', 'test')).rejects.toMatchObject({ blocked: true, unsynced: 0 });
+    expect(fx.engine.getStatus()).toMatchObject({ user: null, pending: 0, writeBlock: null });
+    expect(fx.read()).toEqual(before);
+    expect(fx.put).not.toHaveBeenCalled();
+    await fx.login();
+    await expect(fx.engine.resolve(prior, null)).rejects.toThrow();
+    expect(await (await fx.repo.readFile(file.attachment.localUri!))?.text()).toBe('A-only');
+    expect(await fx.repo.exportAllData()).not.toHaveProperty('meta');
+    fx.stop();
+  });
+  it('V6 같은 updatedAt 재편집은 이전 검토로 해제되지 않는다', async () => {
+    const fx = setup();
+    fx.push.mockImplementationOnce(() => json({ error: { code: 'validation_failed' } }, 400));
+    await fx.login();
+    const prior = (await fx.engine.review())[0];
+    await fx.repo.updateBook('default', { name: '두 번째', period: null });
+    await fx.adapter.transact(['books'], { books: ['default'] }, ({ books }) => ({
+      write: { books: [{ ...books[0], updatedAt: prior.local.updatedAt }] },
+      result: null,
+    }));
+    await expect(fx.engine.resolve(prior, ['new'])).rejects.toThrow();
+    expect((await fx.repo.collectDirty()).books[0].name).toBe('두 번째');
+    fx.stop();
   });
 });

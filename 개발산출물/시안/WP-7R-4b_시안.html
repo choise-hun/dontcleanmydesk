@@ -1,0 +1,27 @@
+<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>설정 · 대기 변경 검토</title>
+<style>
+body{background:#e7e8e9;color:#141516;font:15px/1.6 system-ui;margin:4vw}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:24px}article,aside{background:#f8f9f9;padding:18px;border:1px solid #d4d6d8}button,select,label{display:inline-flex;align-items:center;min-height:44px;font:inherit;background:none;border:0;cursor:pointer;font-weight:600}button:hover,select{background:#e7e8e9}strong,button.apply{background:#141516;color:#f8f9f9;padding:6px 12px}main{min-height:380px;border-block:1px solid #d4d6d8;padding:12px 0}small{color:#63666a}aside{margin-top:24px}summary{cursor:pointer;min-height:44px}
+</style>
+<h1>동기화 · 변경 확인</h1><p>설정에서 어떤 순서로 두 기기의 값을 비교할까요? 예시 데이터로 눌러 보세요.</p>
+<nav id=except></nav><section class=element id=el-review data-chosen=A></section>
+<aside id=spec>확인 · A 채택 (사용자 결정) · 차선 없음 · B,C 탈락 <select data-for=el-review><option>모두 보기<option selected>A<option>B<option>C</select>
+<p>A 설정 펼침(iOS 설정) · B 순차 검토(iOS 사진) · C 목록 우선(iOS 메모). 검토 → 항목 선택 → 결과 → 1건 폐기 재확인. 나중에 결정하면 그대로 보관.</p>
+기본값(AI) · 잉크 #141516 / 종이 #F8F9F9 · 15px · 직각 · 터치 44px 이상 · 한 번에 한 건</aside>
+<script>
+const area=document.querySelector('section'),states=['검토','업데이트 필요','서버 확인 불가','쓰기 일시 중단','네트워크 오류','대기 없음','처리 중','로그아웃']
+function draw(n=0){
+area.innerHTML=''
+;['설정에서 펼치기','한 건씩 검토','목록에서 고르기'].forEach((title,i)=>{
+let card=document.createElement('article');card.className='cand'+(i?'':' recommended');card.dataset.id='ABC'[i]
+card.innerHTML='<h2>'+card.dataset.id+' · '+title+(i?'':' <strong>추천</strong>')+'</h2><main></main><p>'+['iOS 설정 기반 · 현재 위치에서 한 건을 펼쳐 비교합니다. 이동이 없고 보류 이유가 계속 보여 추천합니다. 여러 건이면 길어집니다.','iOS 사진 검토 기반 · 다음 변경을 한 건씩 보여 줍니다. 집중하기 쉽지만 전체 목록은 보이지 않습니다.','iOS 메모 목록 기반 · 두 제목 중 하나를 열어 검토합니다. 원하는 순서로 볼 수 있지만 한 번 더 눌러야 합니다.'][i]+'</p>누르면 이렇게 이어져요 · 이름 선택 → 결과 확인 → 폐기 확인 또는 나중에 결정'
+area.append(card)
+let m=card.querySelector('main'),header='<b>동기화</b><p>변경 확인 필요 · 대기 2건</p>'
+function start(){m.innerHTML=n?['','','','','','','','로그인'][n]||states[n]+(n===6?'<button disabled>확인 중…</button>':''):header+'<button>변경 확인</button>';if(!n)m.querySelector('button').onclick=()=>i===2?list():show('여름')}
+function list(){m.innerHTML=header+'<button>여름</button><br><button>겨울</button>';m.querySelectorAll('button').forEach(b=>b.onclick=()=>show(b.innerText))}
+function show(name){m.innerHTML=(i===0?header:'<b>변경 검토 · 1건</b>')+'<p>이 기기　'+name+' 기록 / 기본 1<br>서버　　 '+name+' / 슬레이트</p><label><input type=checkbox>이 기기 이름 반영</label><p>결과　'+name+'<span></span> / 슬레이트</p><button class=apply>서버 값 유지</button><button>나중에 결정</button>'
+let [ok,later]=m.querySelectorAll('button');later.onclick=start;m.querySelector('input').onchange=e=>{m.querySelector('span').innerText=e.target.checked?' 기록':'';ok.innerText=e.target.checked?'선택한 변경 반영':'서버 값 유지'}
+ok.onclick=()=>{m.innerHTML=name+' · 이 기기의 미선택 변경 1건을 버릴까요?<br><button>버리고 계속</button><button>나중에 결정</button>';m.firstElementChild.nextElementSibling.onclick=()=>m.innerText='검토 완료 · 대기 1건';m.lastElementChild.onclick=start}}
+start()});document.querySelector('select').onchange()}
+document.querySelector('select').onchange=function(){for(let a of area.children)a.hidden=!!this.selectedIndex&&this.value!==a.dataset.id}
+states.forEach((s,i)=>{let b=document.createElement('button');b.innerText=s;b.onclick=()=>draw(i);document.querySelector('nav').append(b)});draw()
+</script></html>

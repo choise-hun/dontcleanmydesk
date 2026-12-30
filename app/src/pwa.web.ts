@@ -55,10 +55,13 @@ export function setupPwa() {
     },
     subscribeSignOut(listener) {
       const onStorage = (event: StorageEvent) => {
-        if (event.key === AUTH_KEY && event.newValue === null && event.storageArea === localStorage) listener();
+        if (event.key === AUTH_KEY && event.storageArea === localStorage) listener();
       };
       window.addEventListener('storage', onStorage);
       return () => window.removeEventListener('storage', onStorage);
+    },
+    withSyncLock(signal, work) {
+      return navigator.locks ? navigator.locks.request('collage-sync-write', { signal }, work) : work();
     },
     withAuthLock(signal, work) {
       return navigator.locks ? navigator.locks.request(SYNC_AUTH_LOCK, { signal }, work) : work();

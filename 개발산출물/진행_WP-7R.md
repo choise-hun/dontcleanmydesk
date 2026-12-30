@@ -415,3 +415,43 @@ Git 처리: step/WP-7R-2-book-sheet에서 §6.1과 4단계 산출물만 커밋·
 - V3 :486 이하 PostgreSQL pg_blocking_pids로 잠금 대기 1→2 확인, 200/409 한 건씩. 기준 비교 제거 변이(base, V3* + T1, rc 1) 200/200으로 실패. 두 변이 원복. 네 종류 쓰기 후 커밋 전 취소 전파·행 rollback, S-12 중간 SQL 예외 rollback, 응답 본문을 버린 뒤 이전 커서 재조회·재전송 중복 없음, S-11·T5 타 기기 변경 수신 확인. 실제망 응답 단절은 모사. PostgreSQL nextval은 트랜잭션 취소 시 번호 공백이 가능하며 사전 거절은 할당 자체가 없음.
 - 최종 h2(17:32:22)·green(PostgreSQL 17:32:37) 각각 rc 0, 동기화 15 + 인증 T1 1, 실패·skip 0. 원격 runs/server/build/libs/messy-room-server-0.1.0.jar SHA256 1e621439c721d3ecb9dcf78dc01bea70b6060cf46dbef6c052c7a08f4d7acda6. 원격 셸 jar·unzip 미설치로 Python zipfile·tarfile로 신규 클래스·CRC·distributions ZIP/TAR 내부 JAR 바이트 일치 확인. git diff --check 통과.
 - **다음 행동** 주니어 4단계 최소 step 마감 완료(`step/WP-7R-4a`, [PR #58](https://github.com/choise-hun/dontcleanmydesk/pull/58), 코드 head `cb40ff0` CI 4/4 통과·자동 리뷰 지적 0건, [결과 §4a](결과/WP-7R-4_새표지쓰기.md)). 전체 회귀는 4c 끝 1회. 4b·4c, 실기·운영 프록시, V4~9, 12/14 이탈 수정 미실행. 신규 표지 쓰기 OFF·R-2 전체 수용 보류. 다음은 사용자 PR #58 머지 확인 및 `main` 안전 동기화 뒤 `WP-7R-4b` 시니어 §0 별도 세션.
+
+### 12.2 WP-7R-4b 대기 쓰기 보존·재조정 B · 시니어 §0 (2026-12-30)
+
+- gh pr view 58 → MERGED, step/WP-7R-4a → main. git fetch origin main, merge-base --is-ancestor b7e06cee origin/main, switch main, merge --ff-only origin/main (e449750 → b7e06ce), switch -c step/WP-7R-4b. 계획·상위 명세 2개·server/bin/·중앙 config 변경 보존.
+- 작성 전 열람 AGENTS.md, app/AGENTS.md, CLAUDE.md 프로젝트 불변식, DESIGN.md, .team_docs/문서_운영.md §2·4~6, 협업_시니어주니어.md §1.2·4.1, 프롬프트_템플릿_4단계.md §0·4, 프론트_정렬규격.md, rules/{frontend-state,frontend-design,frontend-layout,frontend-ux,ux-standards,ui-preview,testing-security}.md, 세부 명세 §1~7(A~D 승인 확인), 진행 §12, 결과 §4a, 인수인계_메모.md. 신규 선택 OFF.
+- [시안](시안/WP-7R-4b_시안.html) 사용자 A 확정. 배치 약속은 다음과 같다.
+
+|상태|390·768·1150·1280|맞춤|
+|---|---|---|
+|비로그인·정상·업데이트·서버 미지원·중단·검토·확인·처리 중·실패|모두 설정 1열, 로그인 동기화 카드 안 대기 수 아래 펼침. 두 값→선택→결과→대상 1건 폐기 재확인, 나중에 결정|settings-card:left,right 기존 버튼 유지, sync-review:left,right 검토 행동|
+
+#### 변경 경계와 근거
+
+- app/src/data/localDb.web.ts(v4, versionchange 닫기, blocked 시 기존 DB 보존), sqliteDb.ts(v1→2는 PRAGMA만, 신규 설치만 CREATE, 실패 연결 폐기). 구 DB의 메타 이관은 notes.ts init에서 기본 노트 확인과 같은 트랜잭션으로 재진입할 수 있다.
+- app/src/data/syncWrite.ts:87·98·171·199·242(신규) 및 notes.ts:911·982·1004·1070·1125. syncWriteV2에 소유자·계정 세대·기준·로컬 세대·원본 URI·후보·선택·전송 번호를 저장한다. 미확정 송신 전 기록, 확인과 dirty 해제를 함께 처리한다. 기존 clean/dirty의 미확인 기준은 unknown, 직접 생성 ID만 absent. 교체·정리 시 보류 참조 보호, ZIP은 현재 행의 파일만 포함한다. 동일 시각·다른 세대 취소, 보류 중 교체 거부, 확인한 개수·소유자·세대 재검사. 열람 전용 seenCount는 DEF-018대로 단독 전송하지 않는다.
+- app/src/data/v1Client.ts 및 syncEngine.ts:350·371. 인증 후 별도 no-store pull, 단일 버전 2 헤더·bookBases, 500행별 전송과 응답 집합 검사, push cursor 무시, 거절별 보류·Retry-After, 별도 cursor 0 전체 조회와 확인 직전 재조회. app/src/pwa.web.ts는 Web Locks 지원 브라우저에서 탭 간 복구와 송신을 직렬화하고 인증 계정 변경을 감지한다.
+- app/src/app/{settings,settings.web}.tsx, app/src/features/settings/{useWriteReview.ts(신규),settings.module.css,useLoginFlow.ts}. A안 동기화 카드, 기존 식별자 유지, 원격 기본 비교·필드 선택·결과·대상 1건 재확인·나중에 결정, 교체 전 기존 계정 검토 안내. 명세/WP-7R-4_구현명세.md에 A 선택 기록, 시안/WP-7R-4b_시안.html 후보 유지. 삭제 충돌의 별도 사본은 연결된 활성 항목이 없고 신규 저장 가능한 일반 노트만 허용한다. 연결 항목은 임의로 이동·복제하지 않고 관계를 정리할 때까지 보류한다.
+- app/src/data/{notes,sqliteDb,syncEngine,v1Client}.test.ts, app/test/e2e/layout/write-review.spec.js(신규). 기존 자동 덮어쓰기 기대를 보존 단언으로 교체, v2 생성 fixture와 unknown 분리, U-81 충돌은 후속 배치 중단 → 명시적 배치 병합 → 재전송으로 확인한다.
+
+#### 타깃 증거
+
+2026-12-30 17:45~18시대 KST, Mac Darwin 27.2.0 arm64, Node v24.16.0, main b7e06cee210b56dbd73edde583d8075e71477ac9 + 미커밋. 계정은 합성 A/B·owner/other. 선택 OFF, 운영 접속 없음. 아래 D=/tmp/wp74b, 빌드 도구 R=~/Documents/RemoteBuild/desk. D의 파일은 이 Mac의 일시 증거이며 Git에 넣지 않는다.
+
+|검사|명령·종료·관찰|
+|---|---|
+|Red|app에서 node_modules/.bin/vitest run src/data/{sqliteDb,syncEngine}.test.ts -t 'V[3456] ' → 1, 8 실패(D/red). 배치 약속 후 bash $D/e2e → 1(D/redUI), v3 기존 코드 설정에서 대기 0건·검토 버튼 없음.|
+|Green|app에서 bash $D/run green10 = node_modules/.bin/vitest run src/data/{sqliteDb,syncEngine,notes,localDb,v1Client,exportZip}.test.ts → 0, 6파일 167 통과. 누락된 로컬 의존성은 npm install --ignore-scripts --no-audit --no-fund --no-save로 복구, package와 lock 변경 없음. npm run typecheck / npm run lint 각각 0(typefinal·lintfinal).|
+|V3·V5·V6|응답 유실 후 재조회와 증분 pull, 지연 응답 무효화, 1001건 중 두 번째 409 뒤 미확인 501건 유지, 재접속·타이머·재로그인 추가 push 0, 400/403/412/429/503·확인 누락/초과/중복·페이지 오류·동일 시각 재편집·quota·표지 재선택·삭제 사본·A→B→A 확인. 별도 복사본에서 실제 ZIP 생성·해제와 같은 ID 계정 교체 후 A 파일·후보·이름 비노출 확인(vitest run src/data/exportZip.test.ts -t 'V6 owner' → 0, D/ziptest).|
+|실제 변이|D/mutation에 app/src 복사, python3 ../mut.py. 0 로컬 세대 비교 제거, 1 지원 헤더 무조건 true, 2 dirty 격리 우회 → 일반 mergeRows로 원본 소실, 3 계정 교체 차단 제거, 4 후보 재확인 제거, 5 기존 Book 기준 null. 각 타깃 종료 1(D/mutation0~5), 매번 finally 원복. bash ../run restored → 0, 167 통과, diff -qr app/src $D/mutation/src 일치 확인 후 별도 ZIP 시험만 사본에 추가.|
+|V4 웹|Chromium 161.0.8219.4. 기존 로컬 export SW 2294cd4b8d4e · IndexedDB v3. node $D/old.js → 0, 캐시 셸 오프라인 재시작→이름 편집→재연결, 헤더 미표시 push에 합성 412·dirty 유지, v4 승격 뒤 실제 구 탭 저장 거부(oldlog). node $D/round.js → 0, 같은 origin에서 구 셸→4b export 교체, 합성 서버의 zine-3에 이름만 전송 1회, 재시작 후 대기 0. A.zip CRC 및 data.json의 새 이름·zine-3 확인. 구 앱용 인증·서버 응답은 로컬 대역.|
+|웹 표준 빌드·A안|$R web → 0, 274개 소스 검증 SHA-256 07427df4133139646489003dc928a6873ce6533115182524f7256e6b78b37a76, SW 7bc26b15c696 precache 67, runs/check/dist를 D/dist에 복사. index.html SHA-256 7b0e4bbfce4dc53ee0b96f0449a01bfff79489e16c4f4eeec73a70f8cd76605e. bash $D/e2eprod → 0, Playwright v3 연결 유지·blocked·닫기·재시도·파일 abc 유지·검토 취소/재시도·결과·재확인·v3 VersionError. D/screens-prod/.../review-{390,768,1150,1280}.png에서 한 열·카드 좌우·한 개 주 행동·대기 1건·양쪽 값 확인. 개발 Metro의 기존 SettingsScreen.web.tsx:24 이벤트 핸들러 경고는 배포본 캡처에 없음. 사용자 조작용 격리 Chromium에서 A안 열어 둠(D/demo.js).|
+|V4·5 iOS|/tmp 별칭으로 위젯 모듈 경로 불일치 후 ~/Library/Caches/desk4b.ChB42Y/iosapp 격리 사본에서 npm ci 의존성, expo prebuild -p ios --no-install, pod install, bash $D/ios → 0. xcodebuild Debug iphonesimulator arm64 CODE_SIGNING_ALLOWED=NO, dd/Build/Products/Debug-iphonesimulator/DONTCLEANMYDESK.app 및 debug.dylib·위젯·공유 확장 설치본 cmp 일치. xcode2.log CoreModule internal 경고. 기본 simctl device set 초기화 오류로 별도 --set $D/sim, iPhone Duo 27.2 사용. 초기 bootstatus Data Migration Failed 기록이 있어 이후 실행·화면·실제 DB를 별도 확인. 동일 Debug 네이티브 셸에 4a HEAD JS로 구동해 v1 생성(old1.png), 종료 뒤 합성 dirty와 파일 주입, 4b 재빌드·설치 후 새 JS 구동. D/before·after에서 v1→2, issue·cursor 42·SHA-256 239a491255aee4a6fa0dd2359376023b1893026a53180a798b842b2c1c8666f0 유지, unknown·held·review 확인. 실제 배포 구 앱의 인증 왕복과 구분한다.|
+|추가 경합·오류|격리 복사본에서 vitest run src/data/syncEngine.test.ts -t '4b supplemental' → 0, 5 통과(D/extra). 양쪽 다른 필드 자동 합성·같은 필드 명시 선택, 합성 기준 R.updatedAt에 +1, 일반 403 forbidden과 413, 거절 상태 기록 실패 후 재조회·원문 자동 재전송 0. D/new.png에서 업데이트 후 합성 노트가 보이는 것까지 확인하고 격리 iOS 시뮬레이터 종료.|
+|Android 표준 빌드·설치|$R android → 0, 웹과 동일한 274파일 SHA, assembleDebug x86_64 BUILD SUCCESSFUL 376 tasks. $R apk → 0, ~/Documents/RemoteBuild/artifacts/20261230-181443/desk-debug.apk, evidence/20261230-181433/apk.sha256, emulator-5564 설치 base.apk의 adb shell sha256sum 모두 2564d3ca328d7cb59cd70f5a7eee4ce8491feb4c752f6843fbfb0dcddb24f1c0 일치(D/installsha). 같은 실행 ui.log·PNG·XML에서 홈→더 보기→설정(비로그인)→홈 PASS, pid 1639. uuid·eslint 폐기 예정, Gradle 10 비호환 예정 경고. D/android.|
+
+#### 판정·인계
+
+- 4b 클라이언트 V3~6 타깃 및 웹·앱 표준 빌드 통과. 4a 서버 결과를 이번 실행으로 계산하지 않았다. 운영 프록시, 배포 구 앱과 실제 서버·독립 두 기기 왕복, 로그인된 네이티브 검토 화면 직접 조작, 실기기, R-2 전체 수용은 미검증이다. 사용자 A안 선택 확인, 적용 후 사용자 조작 판정은 별도다. 4c·새 표지 선택 개방·12/14 사진 가로 이탈 수정·전체 회귀·결과 파일·커밋·push·PR·CI·머지·배포 미실행.
+- git diff --check 통과. step/WP-7R-4b HEAD b7e06ce 미커밋, staged 0. 이번 대상은 위 app 17개와 이 진행 파일·세부 명세·시안 3개. 기존 사용자 변경(계획/상용_서비스_계획.md, 상위 명세/영향목록, server/bin/, 중앙 config) 제외.
+- **주니어 4단계 대조·추가 검증 (2026-12-30):** `~/Documents/RemoteBuild/evidence/20261230-181433/inputs.json` 기준 `app/` 274개 파일 SHA-256 0건 불일치, 대상 20개 파일 UTF-8/LF·비밀값 부재·`git diff --check` 통과, `cd app && node --test test/design_rules.test.js test/guardrail_checklist.test.js` 15/15 통과 확인. 결과 §4b·인수인계 메모 작성 후 PR 게시 및 CI·리뷰 대기 진행. 전체 회귀 미실행 — 중간 step 끝(`WP-7R-4c` 4단계)에서 1회 일괄. 머지는 사용자.

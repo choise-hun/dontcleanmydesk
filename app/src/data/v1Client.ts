@@ -18,7 +18,7 @@ export interface WireRows {
   collageStates: CollageState[];
 }
 interface PushResponse { applied: Required<RowDeletes>; conflicts: WireRows; cursor: number }
-interface PullResponse extends WireRows { nextCursor: number; hasMore: boolean }
+interface PullResponse extends WireRows { writeSupported: boolean; nextCursor: number; hasMore: boolean }
 
 export function encodeRows({ books, items, attachments, collageStates }: NoteRows): WireRows {
   return {
@@ -72,15 +72,20 @@ export function createV1Client(base = API_URL, request: typeof fetch = (...args)
   const origin = new URL(base).origin;
   const json = async <T>(path: string, options: { body?: object; token?: string; method?: string; signal: AbortSignal }): Promise<T> => {
     const headers = new Headers();
+    const pull = path.startsWith('/v1/sync/pull?');
+    if (path === '/v1/sync/push') headers.set('X-Sync-Write-Version', '2');
     if (options.token) headers.set('Authorization', 'Bearer ' + options.token);
     if (options.body !== undefined) headers.set('Content-Type', 'application/json');
     const response = await checkResponse(await request(origin + path, {
       signal: AbortSignal.any([options.signal, AbortSignal.timeout(30_000)]),
+      ...(pull ? { cache: 'no-store' as const } : {}),
       headers, method: options.method ?? (options.body ? 'POST' : 'GET'), redirect: 'error',
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       credentials: 'omit',
     }));
-    return response.json() as Promise<T>;
+    const data = await response.json();
+    if (pull) data.writeSupported = response.headers.get('X-Sync-Write-Version') === '2';
+    return data as T;
   };
 
   const signedUrl = (url: string | null, prefix: string, error: string) => {
@@ -108,8 +113,8 @@ export function createV1Client(base = API_URL, request: typeof fetch = (...args)
       const blob = await response.blob();
       return blob.type.startsWith('image/') && blob.size > 0 && blob.size <= 5 * 1024 * 1024 ? blob : null;
     },
-    syncPush: (rows: NoteRows, token: string, signal: AbortSignal) =>
-      json<PushResponse>('/v1/sync/push', { body: encodeRows(rows), token, signal }),
+    syncPush: (rows: NoteRows, token: string, signal: AbortSignal, bookBases: { id: string; baseUpdatedAt: number | null }[]) =>
+      json<PushResponse>('/v1/sync/push', { body: { ...encodeRows(rows), bookBases }, token, signal }),
     syncPull: (cursor: number, token: string, signal: AbortSignal) =>
       json<PullResponse>('/v1/sync/pull?cursor=' + cursor, { token, signal }),
     presignUpload: (purpose: SyncAsset['purpose'], blob: Blob, token: string, signal: AbortSignal) =>

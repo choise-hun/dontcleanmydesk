@@ -21,7 +21,7 @@ export interface SqliteBackend { sql: SqlDriver; files: FileStore }
 interface JsonRow { json: string }
 interface FileRow { key: string; name: string; mimeType: string; bytes: number; createdAt: number }
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const ROW_TABLES = { books: 'id', items: 'id', attachments: 'id', collageStates: 'bookId' } as const;
 const ROW_NAMES = ['books', 'items', 'attachments', 'collageStates'] as const;
 const ALL_ROWS: TxRead = { books: 'all', items: 'all', attachments: 'all', collageStates: 'all' };
@@ -53,7 +53,7 @@ async function migrate(sql: SqlDriver) {
   if (version === SCHEMA_VERSION) return;
   await sql.exec('BEGIN');
   // 실패하면 호출자가 연결을 닫고, 닫힌 연결의 트랜잭션은 취소된다.
-  await sql.exec(SCHEMA);
+  await sql.exec(version === 0 ? SCHEMA : `PRAGMA user_version = ${SCHEMA_VERSION};`);
   await sql.exec('COMMIT');
 }
 
