@@ -4,7 +4,7 @@
 
 ## §4a WP-7R-4a 서버 최소 쓰기 버전 강제
 
-- **대상:** 브랜치 `step/WP-7R-4a`, 기준 `main` `e449750`, PR 생성 예정 (최소 step 마감)
+- **대상:** 브랜치 `step/WP-7R-4a`, 기준 `main` `e449750`, 코드 커밋 `cb40ff0`, [PR #58](https://github.com/choise-hun/dontcleanmydesk/pull/58) (최소 step 마감)
 - **환경:** macOS(기준 소스) → 원격 빌드 서버 Linux `6.8.0-155-generic`, 전용 loopback PostgreSQL `17.12` 컨테이너 및 별도 H2 메모리 DB, Ktor `testApplication` (브라우저·SW `BUILD_ID` 해당 없음), `ZINE_WRITE_ENABLED` 기본 OFF(시험 store에서만 ON), 합성 UUID 계정 별칭 `A`/`B`
 - **수행:** 시니어 §0 구현·타깃 검증(2026-12-30) + 주니어 4단계 검토·문서·PR/CI 마무리(2026-12-30)
 - **원본 증거:** `~/Documents/RemoteBuild/evidence/20261230-173237-WP-7R-4a/` (`sources.sha256`, `artifacts.txt`, `red.{log,xml}`, `first.{log,xml}`, `full.{log,xml}`, `version.{log,xml}`, `base.{log,xml}`, `h2.{log,xml}`, `h2-auth.xml`, `green.{log,xml}`, `green-auth.xml`)
@@ -73,9 +73,9 @@ BUILD SUCCESSFUL in 18s
 
 | 지적(링크) | 판단(반영/미반영/이미 해소/범위 밖) | 근거·검증 |
 | --- | --- | --- |
-| 대기 중 | — | PR 생성 후 `pr-wait.sh` 확인 예정 |
+| [`chatgpt-codex-connector[bot]`](https://github.com/choise-hun/dontcleanmydesk/pull/58#issuecomment-8215233557) (`cb40ff0`) | 지적 없음 | `status: completed`, `has_any_findings: false`, `has_unresolved_findings: false`, 미해결 리뷰 스레드 0건 |
 
-- 최신 head CI: PR 생성 후 갱신 예정
+- 코드 head(`cb40ff0`) CI: [Actions run #52713489306](https://github.com/choise-hun/dontcleanmydesk/actions/runs/52713489306) — 4/4 통과 (`CI ok`, `Detect code changes`, `app`, `server`)
 - 주니어 체크리스트 점검: `.team_docs/주니어_체크리스트.md` 및 `.team_docs/주니어_체크리스트_kotlin-ktor.md` 대조 완료(기존 에러 envelope·401→412→400→409/403 순서·안전 정수 파싱·`FOR UPDATE` 잠금 후 조회·취소 전파 및 롤백·사전 거절 DB/시퀀스 무변경 단언·비밀값/원격 DB URL 부재·UTF-8/LF 확인).
 
 ### 5. 명세와 달라진 점
