@@ -693,6 +693,59 @@ for (const width of [...new Set([...WIDTHS, 320])]) {
   }
 }
 
+test('DEF-042 검색 전·중·해제 후에도 같은 펼침 조각의 쪽수를 유지한다', async ({ page }) => {
+  await seedNotebook(page, {
+    books: [{ id: 'fruit', name: '과일' }],
+    items: ['사과', '바나나', '수박'].map((content, i) => ({
+      id: `fruit-${i}`, bookId: 'fruit', content, createdAt: i + 1,
+    })),
+  });
+  await page.goto(`${HOME}/book/fruit`);
+  const melon = page.locator('#nbSpread button[data-item-id="fruit-2"]');
+  await expect(pieces(page)).toHaveCount(3);
+  await expect(melon).toContainText('p.003');
+  await nbToggle(page).click();
+  await nbSearch(page).fill('수박');
+  await expect.poll(() => idsOf(page)).toEqual(['fruit-2']);
+  await expect(melon).toContainText('p.003');
+  await nbSearch(page).clear();
+  await expect(pieces(page)).toHaveCount(3);
+  await expect(melon).toContainText('p.003');
+});
+
+test('DEF-043 사진을 네 모서리로 끌어도 조각 전체가 판 안에 남는다', async ({ page }) => {
+  // 날짜별로 달라지는 초기 회전과 위치를 재현한다.
+  await page.clock.setFixedTime(new Date('2026-12-30T09:00:00Z'));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await seedNotebook(page, {
+    books: [{ id: 'issue', name: '사진' }], includePhoto: true, photoItem: 'pic',
+    items: [{ id: 'pic', bookId: 'issue', type: 'image', content: '바다\n![[original]]', thumbnailLocalUri: 'idb-file:seed-photo' }],
+  });
+  await page.goto(`${HOME}/book/issue`);
+  const photo = page.locator('#nbSpread button[data-item-id="pic"]');
+  await expect(photo.locator('img')).toBeVisible();
+  const board = await photo.locator('..').boundingBox();
+  for (const [x, y] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
+    const start = await photo.boundingBox();
+    await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(board.x + x * board.width, board.y + y * board.height, { steps: 5 });
+    await expect(photo).toHaveAttribute('data-dragging', 'true');
+    await page.mouse.up();
+    await expect(photo).toHaveAttribute('data-dragging', 'false');
+
+    // 회전까지 포함한 외곽을 재고, 이동하지 않은 조각도 통과하지 않도록 도착 위치를 확인한다.
+    const box = await photo.boundingBox();
+    const left = box.x - board.x;
+    const top = box.y - board.y;
+    const right = board.width - left - box.width;
+    const bottom = board.height - top - box.height;
+    expect(Math.min(left, top, right, bottom), `모서리 (${x}, ${y}) 최소 여백`).toBeGreaterThanOrEqual(0);
+    expect(x ? right : left).toBeLessThan(box.width / 2);
+    expect(y ? bottom : top).toBeLessThan(box.height / 2);
+  }
+});
+
 test('R3 두 면과 한 면에서 같은 사진을 원색으로 편집한다', async ({ page }) => {
   await seedNotebook(page, { books: [{ id: 'issue', name: '여름' }], includePhoto: true, photoItem: 'pic',
     items: [{ id: 'pic', bookId: 'issue', type: 'image', content: '바다\n![[original]]', thumbnailLocalUri: 'idb-file:seed-photo' }] });
