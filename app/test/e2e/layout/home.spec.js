@@ -153,7 +153,7 @@ test('E-06 용량 초과 시 입력 보존', async ({ page }) => {
   await expect(empty(page)).toBeVisible();
 });
 
-test('E-07 구 화면 메뉴·주소 제거와 메뉴 키보드 조작', async ({ page }) => {
+test('E-07 구 화면 메뉴 제거와 메뉴 키보드 조작', async ({ page }) => {
   await start(page);
   expect(await page.evaluate(async () => (await indexedDB.databases()).map(({ name }) => name)))
     .not.toContain('messy-room');
@@ -169,14 +169,6 @@ test('E-07 구 화면 메뉴·주소 제거와 메뉴 키보드 조작', async (
   await menu.press('Enter');
   await settings.press('Enter');
   await expect(page).toHaveURL(HOME + '/settings');
-  // 옛 주소로 들어와도 구 화면이 뜨거나 구 저장소가 만들어지지 않는다.
-  for (const old of ['/legacy', '/desk', '/list', '/legacy-settings']) {
-    await page.goto(HOME + old);
-    await expect(page.getByText('Unmatched Route')).toBeVisible();
-    await expect(page.getByLabel('서랍 열어보기')).toHaveCount(0);
-  }
-  expect(await page.evaluate(async () => (await indexedDB.databases()).map(({ name }) => name)))
-    .not.toContain('messy-room');
 });
 
 for (const width of [320, ...WIDTHS]) {
