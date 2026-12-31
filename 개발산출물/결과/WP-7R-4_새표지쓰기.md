@@ -363,7 +363,7 @@ BUILD SUCCESSFUL in 18s
 
 - **DEF-048 반영:** `계획/요구사항_정의서.md`·`docs/requirements.md` 7장 표(`POST /v1/sync/push`, `GET /v1/sync/pull`) 및 동작 규칙에 `X-Sync-Write-Version: 2`·`bookBases`·`412/409/403`(`validation_failed`)·`collageStates` 동일 시각 서버 우선 규칙 반영.
 - **전체 회귀 1회 실행 결과 (2026-12-31):**
-  - **앱 (`app/`):** `npm run typecheck`(rc 0), `npm run lint`(rc 0), `npx vitest run`(28파일 **391/391** 통과), `node --test test/design_rules.test.js test/guardrail_checklist.test.js test/build_sw.test.js test/quick_memo.test.js test/api_url_guard.test.js`(**19/19** 통과).
+  - **앱 (`app/`):** `npm run typecheck`(rc 0), `npm run lint`(rc 0), `npx vitest run`(28파일 **393/393** 통과 — PR #61 P1 반영 후 재검증 포함), `node --test test/design_rules.test.js test/guardrail_checklist.test.js test/build_sw.test.js test/quick_memo.test.js test/api_url_guard.test.js`(**19/19** 통과).
   - **서버 (`server/`):** `~/Documents/RemoteBuild/desk backend`(46파일 `be48e776...`, `BUILD SUCCESSFUL in 29s`, rc 0).
   - **웹 빌드:** `~/Documents/RemoteBuild/desk web`(276파일 `ec8ebd44...`, rc 0) 및 로컬 표준 OFF `cd app && npm run export:web`(`BUILD_ID=9b440e0aaa0d`, precache 67, rc 0).
   - **웹 E2E (`app/test/e2e/layout/`, 로컬 표준 OFF `9b440e0aaa0d`):** 오프라인/비로그인 대상 11개 spec(`book-sheet`, `capture`, `collage-book`, `home`, `memo-editor`, `memo-filter`, `notebook-view`, `pwa`, `write-review`, `zine-write` 226/226 + `wp5r-2` 비로그인 2/2) **228/228** 통과.
@@ -379,4 +379,8 @@ BUILD SUCCESSFUL in 18s
 
 ### 6. 리뷰·CI
 
-- PR 생성 후 `bash ~/config/bin/pr-wait.sh <PR 번호>`로 최신 head CI 및 리뷰 판정을 아래에 기록한다.
+| 지적(링크) | 판단(반영/미반영/이미 해소/범위 밖) | 근거·검증 |
+| --- | --- | --- |
+| [`chatgpt-codex-connector[bot]`](https://github.com/choise-hun/dontcleanmydesk/pull/61#discussion_r5106651258) (`9248595`, P1) | 반영 | `WP-7R-4_구현명세.md` §4.2-4(DEF-046)의 `unknown` 기준 콜라주 검토 예외 누락 확인. `autoMergeCollage(local, remote, base)`에 `base === 'unknown'` 가드를 추가하고 `compare`·`markSynced`·`applyRemoteChanges` 3곳에 전달, `syncEngine.test.ts`에 `review`·`pull` 회귀 테스트 2건 추가 후 `typecheck`·`lint`·`vitest run`(28파일 393/393)·`node --test`(19/19) 통과. |
+
+- 이전 head(`9248595`) CI: 4/4 통과 (`pr-wait.sh 61` 확인). P1 수정 반영 후 최신 head CI·리뷰는 `pr-wait.sh 61` 재실행으로 확인한다.
