@@ -228,7 +228,6 @@ export default function HomeScreen() {
         }}>
           <button type="button" role="menuitem" disabled={status !== 'ready'}
             onClick={() => openSheet(null,menuButton.current!)}>새 노트 만들기</button>
-          <Link id="homeMenuLegacy"  role="menuitem" href="/legacy" onPress={() => setMenuOpen(false)}>기존 자료</Link>
           <Link id="homeMenuSettings" role="menuitem" href="/settings" onPress={() => setMenuOpen(false)}>설정</Link>
         </div>
       )}
