@@ -1,5 +1,5 @@
 import { mergeCollageState } from '@/features/collage/collageAlgo';
-import type { Book, NoteRows, RowDeletes, TxGot, TxWrite } from './notes';
+import type { Book, CollageState, NoteRows, RowDeletes, TxGot, TxWrite } from './notes';
 
 export const kinds = ['books', 'items', 'attachments', 'collageStates'] as const;
 type Kind = (typeof kinds)[number];
@@ -25,6 +25,8 @@ export interface Journal {
   flight?: number;
   retryAt?: number;
   uncertain?: boolean;
+  /** 응답을 받지 못했거나 5xx였다. 서버가 거절했거나 응답이 모순된 것은 아니다. */
+  lost?: boolean;
   reason?: number;
 }
 export interface Review {
@@ -47,7 +49,7 @@ export interface Ticket {
 }
 export type Operation =
   | { type: 'reserve'; batch: NoteRows }
-  | { type: 'fail'; ticket: Ticket; block: WriteBlock; reason?: number; retryAt?: number; uncertain?: boolean }
+  | { type: 'fail'; ticket: Ticket; block: WriteBlock; reason?: number; retryAt?: number; uncertain?: boolean; lost?: boolean }
   | { type: 'support'; supported: boolean }
   | { type: 'compare'; rows: NoteRows; choice?: { review: Review; fields: string[] | null } };
 
@@ -203,6 +205,19 @@ export function proposal(review: Review, fields: string[] | null): Row | null {
   return local;
 }
 
+/**
+ * 콜라주는 조각마다 나중 것을 쓴다(FR-SYN-04). 서버도 같은 시각이면 저장된 조각을 남기므로 서버 값에 맞춰야 반복 전송이 없다.
+ * 기준 불명(unknown)이거나 한쪽만 삭제됐으면 null이다. 확인이나 되살릴지는 사용자가 정한다.
+ */
+export function autoMergeCollage(local: Row, remote: Row, base: Base): CollageState | null {
+  if (base === 'unknown') return null;
+  if (!('placements' in local) || !('placements' in remote)) return null;
+  if ((local.deletedAt === null) !== (remote.deletedAt === null)) return null;
+  return mergeCollageState(local, remote);
+}
+const byItem = (row: CollageState) => ({ ...row, placements: [...row.placements].sort((a, b) => a.itemId.localeCompare(b.itemId)) });
+export const sameCollageWire = (a: CollageState, b: Row) => 'placements' in b && sameWire(byItem(a), byItem(b));
+
 export function reserve(j: Journal, got: TxGot, batch: NoteRows): Ticket {
   if (j.block || j.flight) throw Error('sync_blocked');
   const current = index(got);
@@ -233,6 +248,7 @@ export function checkTicket(j: Journal, t: Ticket) {
 export function finish(j: Journal) {
   delete j.flight;
   delete j.uncertain;
+  delete j.lost;
   delete j.reason;
   delete j.retryAt;
   updateBlock(j);
@@ -240,7 +256,7 @@ export function finish(j: Journal) {
 export function fail(j: Journal, op: Extract<Operation, { type: 'fail' }>, got: TxGot, dirty: Required<RowDeletes>) {
   checkTicket(j, op.ticket);
   delete j.flight;
-  Object.assign(j, { block: op.block, reason: op.reason, retryAt: op.retryAt, uncertain: op.uncertain });
+  Object.assign(j, { block: op.block, reason: op.reason, retryAt: op.retryAt, uncertain: op.uncertain, lost: op.lost });
   if (op.block)
     each(got, (k, r) => {
       if (dirty[k].includes(idOf(r))) hold(j.entries[keyOf(k, r)], r);
@@ -299,8 +315,10 @@ export function compare(
     const current = remote && sameWire(local, remote) && !uploading(local) && safe(local);
     const unchanged = e.base === 'absent' ? !remote : sameWire(e.base, remote);
     const autoFields = mergeFields(e.base, local, remote);
+    const collage = remote && autoMergeCollage(local, remote, e.base);
+    // 응답을 받지 못한 전송(실패 기록 전에 끝난 flight 포함)은 방금 읽은 서버 행과 기준이 맞으면 이어서 보낸다.
     const blocked =
-      !!j.uncertain || !!j.flight || j.block === 'paused' || (j.reason !== undefined && [400, 403, 413].includes(j.reason));
+      (!!j.uncertain && !j.lost) || j.block === 'paused' || (j.reason !== undefined && [400, 403, 413].includes(j.reason));
     let result: Row | null = local;
     let accepted = false;
     if (selected) {
@@ -330,6 +348,9 @@ export function compare(
     } else if (!blocked && autoFields && remote && 'name' in local && 'name' in remote) {
       result = combine(local, remote, autoFields);
       accepted = !autoFields.length;
+    } else if (!blocked && collage && remote) {
+      result = collage;
+      accepted = sameCollageWire(collage, remote);
     } else {
       hold(e, local);
       reviews.push(review);
@@ -376,6 +397,7 @@ export function compare(
   else j.block ??= 'review';
   delete j.flight;
   delete j.uncertain;
+  delete j.lost;
   if (!j.block) finish(j);
   return reviews.sort((a, b) => Number(a.dependents.length > 0 && !a.remote) - Number(b.dependents.length > 0 && !b.remote));
 }

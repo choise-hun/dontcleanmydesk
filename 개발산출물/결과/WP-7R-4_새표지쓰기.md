@@ -316,3 +316,71 @@ BUILD SUCCESSFUL in 18s
 
 - 사용자가 `WP-7R-4c` PR을 머지하고 `main`을 안전 동기화한 뒤, `WP-7R-4`(4a~4c) 전체에 대한 독립 적대적 관문 리뷰(또는 R-2 수용·운영 개방 순서 결정) 및 이후 `WP-8` 착수 여부를 결정한다.
 - 일반 신규 표지 쓰기·선택 OFF와 R-2 전체 수용 보류, 12/14 사진 가로 이탈(`−0.159px`) 미수정은 사용자 결정 전까지 유지한다.
+
+## §5 WP-7R-4 독립 적대적 관문 (2026-12-31)
+
+**조건부 통과** — S1 0건, S2 4건(모두 수정, 그중 DEF-046·047은 사용자 결정 후), S3 1건. 결함 원본은 [진행 §12.4](../진행_WP-7R.md)다. 리뷰 모델은 Claude Opus 5.6(새 세션), 구현 모델은 Claude(시니어)다. 대상은 `main` `e0b7eac`(PR #58~#60)이고 수정분은 미커밋이다.
+
+### 1. 7항목 결과
+
+| 항목 | 직접 확인한 것 | 결과 |
+| --- | --- | --- |
+| 1 계약 대조 | 명세 §3~5와 서버·클라이언트 코드 전체, 커밋 파일 목록 | 헤더·상태 코드·기준값·표지 스위치 일치. DEF-046·047은 명세와 요구사항이 서로 달라 사용자 결정으로 맞췄다 |
+| 2 동시성·원자성 | PostgreSQL 17에서 잠금 경합·취소·부분 실패, 클라이언트 공격 A1~A6 | 서버 통과. 클라이언트 DEF-044·046·047(모두 수정) |
+| 3 인증·격리 | 위조·만료 토큰, 타 계정 동일 ID와 그 기준값 사용, 타 계정 파일 키 | 401·409, 상대 행 불변. 파일 키 가드는 시험이 없었다(DEF-045) |
+| 4 스키마 왕복 | 새 테이블·열 없음. IndexedDB v3→v4는 E2E, SQLite v1→v2는 단위 시험으로 재실행 | 통과. 실제 iOS 이관은 구현자 증거만 있다 |
+| 5 테스트 무결성 | 변이 22개(아래) | 처음에 3개 미검출 → 시험 추가 후 모두 검출 |
+| 6 문서 정합 | 요구사항 7장, 진행·결과·커밋 대조 | DEF-048. 보관된 빌드 입력 276개는 이후 고친 E2E 2개만 다르고, ZIP 4개의 이미지 해시가 서로 같다 |
+| 7 불변식 | 프로젝트 불변식 1~10, I1~I5 | 위반 없음. FR-SYN-03은 DEF-044로 어긋났다가 수정 |
+
+### 2. 명령과 결과
+
+| 명령(수정 후) | 결과 |
+| --- | --- |
+| `cd app && npx vitest run` | 28파일 391/391 (수정 전 기준선 379/379). DEF-046·047의 사용자 결정에 따라 `U-81`과 V5의 5xx 기대값을 바꿨다 |
+| `npm run typecheck` · `npm run lint` | 0 · 0 |
+| `node --test test/design_rules.test.js test/guardrail_checklist.test.js` | 15/15 (최종 코드에서 재실행) |
+| `gradlew test` 전체, 격리 사본 + 전용 PostgreSQL 17 | 45/45, 건너뜀 0 |
+| 웹 빌드 OFF `a46ea7e7f511` · ON `f0790755dd74`(DEF-044·045 수정 뒤), OFF `ad56425e303b`(최종 코드) | 성공 |
+| Playwright `write-review` 1 · `zine-write` OFF 10 · ON 10 | 21/21 (DEF-044·045 수정 뒤). 최종 코드에서는 `write-review` 1/1만 재실행 |
+| 실제 Chromium 오프라인 메모 → 온라인 복귀(`offline.spec.js`, HTTP 대역) | 1/1, 자동 전송·대기 0건 (최종 코드에서 재실행) |
+| 실제 Chromium 두 기기 콜라주 충돌 · 503 뒤 복구(`two.spec.js`, HTTP 대역) | 최종 코드 2/2(충돌 1건 발생, 검토 없음, 대기 0건). `e0b7eac`의 동기화 코드로 만든 빌드에서는 2/2 실패 |
+
+### 3. 변이 (격리 사본, 복원 후 통과 확인)
+
+| 변이 | 검출 |
+| --- | --- |
+| 서버: 버전 검사 · 기준값 비교 · 표지 중단 스위치 · 조회의 소유자 조건 · 계정 잠금 · 기준 배열 1:1 | 6/6 기존 시험이 검출 |
+| 서버: 새 표지 노트의 기본 책상 승격 허용 | 기존 시험 미검출 → DEF-045 시험이 검출 |
+| 클라이언트: 세대 비교 · 보류 계정 교체 차단 · 중단 중 저장 · 확인 직전 재검사 | 4/4 기존 시험이 검출 |
+| 클라이언트: pull 충돌 검토 전환 · 타 계정 파일 경로 거절 | 기존 시험 미검출 → DEF-045 시험이 검출 |
+| 클라이언트(DEF-044 수정분): 서버 기준 확인 · 모순된 응답 구분 | 2/2 검출 |
+| 클라이언트(DEF-046·047 수정분): 한쪽 삭제 구분 · 같은 시각은 서버 값 · 병합 세 경로 · 5xx 재개 · 병합 뒤 남은 편집 유지 | 7/7 검출 |
+
+서버 변이의 첫 실행은 시험 DB 연결 고갈로 대조군까지 실패해 무효로 처리했다. 연결 한도를 늘려 다시 실행했고 대조군 26/26을 확인했다.
+
+### 4. 주니어 4단계 전체 회귀·문서 반영 (2026-12-31, 브랜치 `step/WP-7R-4-gate`)
+
+- **DEF-048 반영:** `계획/요구사항_정의서.md`·`docs/requirements.md` 7장 표(`POST /v1/sync/push`, `GET /v1/sync/pull`) 및 동작 규칙에 `X-Sync-Write-Version: 2`·`bookBases`·`412/409/403`(`validation_failed`)·`collageStates` 동일 시각 서버 우선 규칙 반영.
+- **전체 회귀 1회 실행 결과 (2026-12-31):**
+  - **앱 (`app/`):** `npm run typecheck`(rc 0), `npm run lint`(rc 0), `npx vitest run`(28파일 **393/393** 통과 — PR #61 P1 반영 후 재검증 포함), `node --test test/design_rules.test.js test/guardrail_checklist.test.js test/build_sw.test.js test/quick_memo.test.js test/api_url_guard.test.js`(**19/19** 통과).
+  - **서버 (`server/`):** `~/Documents/RemoteBuild/desk backend`(46파일 `be48e776...`, `BUILD SUCCESSFUL in 29s`, rc 0).
+  - **웹 빌드:** `~/Documents/RemoteBuild/desk web`(276파일 `ec8ebd44...`, rc 0) 및 로컬 표준 OFF `cd app && npm run export:web`(`BUILD_ID=9b440e0aaa0d`, precache 67, rc 0).
+  - **웹 E2E (`app/test/e2e/layout/`, 로컬 표준 OFF `9b440e0aaa0d`):** 오프라인/비로그인 대상 11개 spec(`book-sheet`, `capture`, `collage-book`, `home`, `memo-editor`, `memo-filter`, `notebook-view`, `pwa`, `write-review`, `zine-write` 226/226 + `wp5r-2` 비로그인 2/2) **228/228** 통과.
+  - **Android (`~/Documents/RemoteBuild/desk verify` → `desk android` → `desk smoke`):** 276파일 `ec8ebd44...` 검증, `tests.log` 통과, `assembleDebug` x86_64 `BUILD SUCCESSFUL`(`apk.sha256` `7073cbc307e5ffec903d9889d9a26d7c47b9373139a9cb2cb46d89b520637622`), `evidence/20261231-150520`·`151212`에서 에뮬레이터 부팅 직후 `System UI isn't responding` ANR 팝업이 홈을 가린 것을 `failure.png`·`home.xml`로 확인하고 팝업 닫은 뒤 `desk smoke` 실행 → `evidence/20261231-151446/` `ui.log` `PASS: home > menu > settings > home, pid 2776`, `home.png`·`settings.png` 정상 확인.
+
+### 5. 미검증·보류
+
+- DEF-044·046·047 수정본의 iOS 실실행 및 Android 로그인·동기화 UI 직접 조작(`desk verify`/`smoke`는 비로그인 기본 동선만 확인).
+- 구 앱·구 서비스 워커와 실제 서버 왕복(V4), 두 기기 복원(V8)은 다시 실행하지 않고 보관된 구현자 증거만 대조했다.
+- VoiceOver/TalkBack 음성 낭독, iOS 손 조작, 물리 기기, 운영 로그인·배포.
+- 웹 E2E 환경 분리 대상: `wp5r-2.spec.js` 로그인 구간 8건(표준 OFF 빌드에 `EXPO_PUBLIC_SUPABASE_URL` 미주입), `sync-settings.spec.js`(9998 가짜 인증·8787 서버·Supabase env 별도 빌드 필요), `collage-preview.spec.js`(레거시 W1-04), `example.spec.js`(양식).
+- 유지: 일반 신규 표지 OFF, R-2 전체 수용 보류, 12/14 사진 가로 이탈(−0.159px) 미수정, WP-8 미착수, 배포 금지.
+
+### 6. 리뷰·CI
+
+| 지적(링크) | 판단(반영/미반영/이미 해소/범위 밖) | 근거·검증 |
+| --- | --- | --- |
+| [`chatgpt-codex-connector[bot]`](https://github.com/choise-hun/dontcleanmydesk/pull/61#discussion_r5106651258) (`9248595`, P1) | 반영 | `WP-7R-4_구현명세.md` §4.2-4(DEF-046)의 `unknown` 기준 콜라주 검토 예외 누락 확인. `autoMergeCollage(local, remote, base)`에 `base === 'unknown'` 가드를 추가하고 `compare`·`markSynced`·`applyRemoteChanges` 3곳에 전달, `syncEngine.test.ts`에 `review`·`pull` 회귀 테스트 2건 추가 후 `typecheck`·`lint`·`vitest run`(28파일 393/393)·`node --test`(19/19) 통과. |
+
+- 이전 head(`9248595`) CI: 4/4 통과 (`pr-wait.sh 61` 확인). P1 수정 반영 후 최신 head CI·리뷰는 `pr-wait.sh 61` 재실행으로 확인한다.

@@ -159,22 +159,20 @@ describe('WP-3-3 sync engine', () => {
         conflicts: { ...emptyRows, collageStates: [remote] }, cursor: 700,
       });
     });
-    await fx.login();
-    expect(fx.engine.getStatus().writeBlock).toBe('review');
-    expect(fx.push.mock.calls).toHaveLength(1);
-    expect(fx.push.mock.calls[0][0].collageStates).toContainEqual((({ openedAt: _, ...wire }) => wire)(state));
-    expect((await fx.repo.collectDirty()).collageStates.find(r=>r.bookId==='default')!.placements[0].x).toBe(0.35);
-    const serverPage=()=>json({
-      ...emptyRows, nextCursor: 5, hasMore: false,items:[{...local,id:'pulled'}], collageStates: [{
+    const serverPage = () => json({
+      ...emptyRows, nextCursor: 5, hasMore: false, items: [{ ...local, id: 'pulled' }], collageStates: [{
         ...remote, deletedAt: undefined, placements: [...remote.placements, { ...placement('pulled'), removedAt: undefined }],
       }],
     });
-    fx.pull.mockImplementationOnce(serverPage).mockImplementationOnce(serverPage)
-      .mockImplementationOnce(()=>json({...emptyRows,nextCursor:5,hasMore:false}));
-    const [review]=await fx.engine.review();
-    await fx.engine.resolve(review,['local']);
-    const batches=fx.push.mock.calls.map(([rows])=>rows);
-    expect(batches.map(rows=>rows.books.length+rows.items.length+rows.collageStates.length)).toEqual([500,4]);
+    fx.pull.mockImplementationOnce(() => json({ ...emptyRows, nextCursor: 0, hasMore: false })).mockImplementationOnce(serverPage);
+    await fx.login();
+    expect(fx.engine.getStatus().writeBlock).toBeNull();
+    expect(fx.push.mock.calls[0][0].collageStates).toContainEqual((({ openedAt: _, ...wire }) => wire)(state));
+    expect((await fx.repo.collectDirty()).collageStates.find((row) => row.bookId === 'default')!.placements[0].x).toBe(0.35);
+    fx.pull.mockImplementation((cursor) => json({ ...emptyRows, nextCursor: Math.max(cursor, 5), hasMore: false }));
+    await fx.engine.syncNow();
+    const batches = fx.push.mock.calls.map(([rows]) => rows);
+    expect(batches.map((rows) => rows.books.length + rows.items.length + rows.collageStates.length)).toEqual([500, 3, 1]);
     const merged = fx.repo.getSnapshot().collageStates.find(({ bookId }) => bookId === 'default');
     expect(merged?.placements).toEqual([
       placement(local.id, { x: 0.35, updatedAt: NOW + 1 }),
@@ -183,10 +181,10 @@ describe('WP-3-3 sync engine', () => {
     ]);
     expect(merged?.deletedAt).toBeNull();
     expect((await fx.repo.collectDirty()).collageStates).toEqual([]);
-    expect(batches[1].collageStates).toContainEqual((({ openedAt: _, ...wire }) => wire)(merged!));
+    expect(batches[2].collageStates).toContainEqual((({ openedAt: _, ...wire }) => wire)(merged!));
     expect((await fx.repo.getSyncState()).cursor).toBe(5);
     await fx.engine.syncNow();
-    expect(fx.push).toHaveBeenCalledTimes(2);
+    expect(fx.push).toHaveBeenCalledTimes(3);
     expect((await fx.repo.collectDirty()).collageStates).toEqual([]);
     const otherUser = new AbortController().signal;
     expect(await fx.repo.connectSync('other-user', otherUser)).toBe(false);
@@ -923,7 +921,280 @@ describe('V3~6 write v2', () => {
     expect(fx.read()).toEqual(before);
     expect(fx.engine.getStatus()).toMatchObject({ pending: 1, writeBlock: 'review', syncedAt: null });
     await vi.advanceTimersByTimeAsync(120000);
+    // DEF-047: 5xx만 서버 기준을 확인한 뒤 이어서 보낸다. 모순된 응답은 검토로 남는다.
+    expect(fx.push).toHaveBeenCalledTimes(mode === '5xx' ? 2 : 1);
+    expect(fx.engine.getStatus()).toMatchObject(mode === '5xx'
+      ? { pending: 0, writeBlock: null } : { pending: 1, writeBlock: 'review' });
+    fx.stop();
+  });
+  describe('DEF-044 응답을 받지 못한 전송', () => {
+    async function connected() {
+      const fx = setup();
+      const books = new Map<string, WireRows['books'][number]>();
+      const items = new Map<string, WireRows['items'][number]>();
+      const accept = fx.push.getMockImplementation()!;
+      fx.push.mockImplementation((rows, signal) => {
+        for (const row of rows.books) books.set(row.id, row);
+        for (const row of rows.items) items.set(row.id, row);
+        return accept(rows, signal);
+      });
+      fx.pull.mockImplementation(() => json({
+        ...emptyRows, books: [...books.values()], items: [...items.values()], nextCursor: 9, hasMore: false,
+      }));
+      await fx.login();
+      const note = await fx.repo.createBook({ name: '처음' });
+      await fx.engine.syncNow();
+      expect(fx.engine.getStatus()).toMatchObject({ pending: 0, writeBlock: null });
+      return { fx, books, items, note };
+    }
+    const offline = () => { throw new TypeError('Failed to fetch'); };
+
+    it('오프라인 편집은 온라인이 되면 검토 없이 전송한다', async () => {
+      const { fx, items } = await connected();
+      const send = fx.push.getMockImplementation()!, receive = fx.pull.getMockImplementation()!;
+      fx.push.mockImplementation(offline);
+      fx.pull.mockImplementation(offline);
+      const item = await fx.repo.addTextItem('오프라인');
+      await vi.advanceTimersByTimeAsync(65_000);
+      expect((await fx.repo.collectDirty()).items).toHaveLength(1);
+      fx.push.mockImplementation(send);
+      fx.pull.mockImplementation(receive);
+      fx.online();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(items.has(item.id)).toBe(true);
+      expect(fx.engine.getStatus()).toMatchObject({ pending: 0, writeBlock: null });
+      fx.stop();
+    });
+    it('전송 중 끝난 세션은 다시 로그인하면 이어서 보낸다', async () => {
+      const { fx, items } = await connected();
+      const item = await fx.repo.addTextItem('종료');
+      fx.push.mockImplementationOnce((_rows, signal) => new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason));
+      }));
+      void fx.engine.syncNow();
+      await vi.advanceTimersByTimeAsync(0);
+      await fx.engine.logout();
+      expect(items.has(item.id)).toBe(false);
+      await fx.login();
+      expect(items.has(item.id)).toBe(true);
+      expect(fx.engine.getStatus()).toMatchObject({ pending: 0, writeBlock: null });
+      fx.stop();
+    });
+    it.each([
+      ['다른 필드는 합치고', { themeId: 'ruled' as const }, { name: '이 기기', themeId: 'ruled' }, null],
+      ['같은 필드는 검토로 남긴다', { name: '다른 기기' }, { name: '다른 기기' }, 'review'],
+    ])('그사이 서버가 바뀌면 %s', async (_name, change, expected, writeBlock) => {
+      const { fx, books, note } = await connected();
+      fx.push.mockImplementationOnce(offline);
+      await fx.repo.updateBook(note.id, { name: '이 기기' });
+      await fx.engine.syncNow();
+      books.set(note.id, { ...books.get(note.id)!, ...change, updatedAt: NOW + 500 });
+      await fx.engine.syncNow();
+      expect(books.get(note.id)).toMatchObject(expected);
+      expect(fx.engine.getStatus()).toMatchObject({ writeBlock, pending: writeBlock ? 1 : 0 });
+      fx.stop();
+    });
+  });
+  it('DEF-047 5xx가 이어지면 60초마다 한 번만 다시 보내고 복구되면 끝낸다', async () => {
+    const fx = setup();
+    await fx.login();
+    const item = await fx.repo.addTextItem('장애 중');
+    fx.push.mockClear();
+    const accept = fx.push.getMockImplementation()!;
+    fx.push.mockImplementation(() => json({ error: { code: 'internal' } }, 503));
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(fx.push.mock.calls.length).toBeLessThanOrEqual(6);
+    expect((await fx.repo.collectDirty()).items.map(({ id }) => id)).toEqual([item.id]);
+    fx.push.mockImplementation(accept);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fx.engine.getStatus()).toMatchObject({ pending: 0, writeBlock: null });
+    fx.stop();
+  });
+  describe('DEF-046 콜라주 조각 단위 자동 병합', () => {
+    async function shared() {
+      const fx = setup();
+      await fx.login();
+      const mine = await fx.repo.addTextItem('이 기기');
+      const theirs = { ...mine, id: 'theirs' };
+      await fx.adapter.transact(['items'], {}, () => ({ write: { items: [theirs] }, result: null }));
+      await fx.repo.saveCollageState('default', { placements: [placement(mine.id), placement('theirs')], lastCycleAt: NOW });
+      await fx.engine.syncNow();
+      expect(fx.engine.getStatus()).toMatchObject({ pending: 0, writeBlock: null });
+      const base = fx.push.mock.calls.at(-1)![0].collageStates[0];
+      // 다른 기기는 theirs 조각만 열람했다.
+      const server = { ...base, updatedAt: base.updatedAt + 50, placements: base.placements.map((p) =>
+        p.itemId === 'theirs' ? { ...p, touchedAt: NOW + 50, updatedAt: p.updatedAt + 50 } : p) };
+      fx.push.mockClear();
+      return { fx, mine, server };
+    }
+    const clean = { pending: 0, writeBlock: null };
+
+    it('다른 조각을 열람한 두 기기는 검토 없이 합쳐지고 다시 보내지 않는다', async () => {
+      const { fx, mine, server } = await shared();
+      await fx.repo.recordItemSeen([mine.id], { touchBookId: 'default' });
+      let merged = server;
+      fx.push.mockImplementationOnce((rows) => {
+        const [sent] = rows.collageStates;
+        merged = { ...server, updatedAt: Math.max(server.updatedAt, sent.updatedAt), placements: server.placements.map((p) =>
+          p.itemId === mine.id ? sent.placements.find((q) => q.itemId === mine.id)! : p) };
+        return json({ applied: { ...emptyRows, collageStates: ['default'] }, conflicts: { ...emptyRows, collageStates: [merged] }, cursor: 9 });
+      });
+      await fx.engine.syncNow();
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(fx.engine.getStatus()).toMatchObject(clean);
+      expect(fx.push).toHaveBeenCalledOnce();
+      expect(fx.repo.getSnapshot().collageStates[0].placements).toEqual(merged.placements);
+      fx.stop();
+    });
+    it.each(['pull', 'lost'] as const)('%s로 만난 변경도 합쳐서 한 번 보낸다', async (mode) => {
+      const { fx, mine, server } = await shared();
+      const accept = fx.push.getMockImplementation()!;
+      const touch = () => fx.repo.recordItemSeen([mine.id], { touchBookId: 'default' });
+      if (mode === 'lost') {
+        await touch();
+        fx.push.mockImplementationOnce(() => { throw new TypeError('Failed to fetch'); });
+        await fx.engine.syncNow();
+      } else {
+        await fx.repo.addTextItem('전송을 일으키는 메모');
+        fx.push.mockImplementationOnce(async (rows, signal) => { await touch(); return accept(rows, signal); });
+      }
+      const items = fx.read().items;
+      fx.pull.mockImplementation(() => json({ ...emptyRows, books: fx.read().books, items, collageStates: [server], nextCursor: 9, hasMore: false }));
+      await fx.engine.syncNow();
+      fx.pull.mockImplementation((cursor) => json({ ...emptyRows, nextCursor: cursor, hasMore: false }));
+      await vi.advanceTimersByTimeAsync(61_000);
+      const sent = fx.push.mock.calls.at(-1)![0].collageStates[0];
+      expect(sent.placements.find((p) => p.itemId === 'theirs')!.touchedAt).toBe(NOW + 50);
+      expect(sent.placements.find((p) => p.itemId === mine.id)!.updatedAt).toBeGreaterThan(NOW);
+      expect(fx.push).toHaveBeenCalledTimes(2);
+      expect(fx.engine.getStatus()).toMatchObject(clean);
+      fx.stop();
+    });
+    it('같은 시각의 같은 조각은 서버 값으로 끝나고 반복 전송하지 않는다', async () => {
+      const { fx, mine, server } = await shared();
+      await fx.repo.recordItemSeen([mine.id], { touchBookId: 'default' });
+      fx.push.mockImplementation((rows) => {
+        const placements = rows.collageStates[0].placements.map((p) => (p.itemId === mine.id ? { ...p, x: 0.9 } : p));
+        return json({ applied: emptyRows, conflicts: { ...emptyRows, collageStates: [{ ...server, placements }] }, cursor: 9 });
+      });
+      await fx.engine.syncNow();
+      await vi.advanceTimersByTimeAsync(121_000);
+      expect(fx.push).toHaveBeenCalledOnce();
+      expect(fx.engine.getStatus()).toMatchObject(clean);
+      expect(fx.repo.getSnapshot().collageStates[0].placements.find((p) => p.itemId === mine.id)!.x).toBe(0.9);
+      fx.stop();
+    });
+    it('한쪽만 삭제됐으면 되살리지 않고 검토로 남긴다', async () => {
+      const { fx, mine, server } = await shared();
+      await fx.repo.recordItemSeen([mine.id], { touchBookId: 'default' });
+      fx.push.mockImplementationOnce(() => json({
+        applied: emptyRows, conflicts: { ...emptyRows, collageStates: [{ ...server, deletedAt: NOW + 50 }] }, cursor: 9,
+      }));
+      await fx.engine.syncNow();
+      expect(fx.engine.getStatus()).toMatchObject({ pending: 1, writeBlock: 'review' });
+      expect(fx.read().collageStates[0].deletedAt).toBeNull();
+      fx.stop();
+    });
+    it.each(['review', 'pull'] as const)('기준 불명(unknown) 콜라주는 %s 경로에서도 자동 병합하지 않고 검토로 남긴다', async (mode) => {
+      const fx = setup();
+      const mine = await fx.repo.addTextItem('이 기기');
+      const localState = await fx.repo.saveCollageState('default', { placements: [placement(mine.id)], lastCycleAt: NOW });
+      const serverState = {
+        ...localState,
+        updatedAt: localState.updatedAt + 50,
+        placements: [placement(mine.id, { x: 0.4, updatedAt: localState.updatedAt + 50 })],
+      };
+      if (mode === 'review') {
+        await fx.adapter.transact(['meta'], { meta: ['syncWriteV2'] }, ({ meta }) => {
+          const j = meta.syncWriteV2 as { entries: Record<string, { base: unknown; generation: number; held?: boolean }> };
+          return {
+            write: {
+              meta: {
+                syncWriteV2: {
+                  ...j,
+                  block: 'review',
+                  entries: {
+                    ...j.entries,
+                    'collageStates:default': { ...j.entries['collageStates:default'], base: 'unknown', held: true },
+                  },
+                },
+              },
+            },
+            result: null,
+          };
+        });
+        fx.pull.mockImplementation(() => json({ ...emptyRows, books: fx.read().books, items: fx.read().items, collageStates: [serverState], nextCursor: 9, hasMore: false }));
+        await fx.login();
+        expect(fx.engine.getStatus()).toMatchObject({ writeBlock: 'review' });
+        const reviews = await fx.engine.review();
+        expect(reviews.some((r) => r.kind === 'collageStates' && r.base === 'unknown')).toBe(true);
+        expect(fx.engine.getStatus()).toMatchObject({ writeBlock: 'review' });
+        expect(fx.read().collageStates[0].placements[0].x).toBe(localState.placements[0].x);
+      } else {
+        await fx.adapter.transact(['meta'], { meta: ['syncUserId', 'syncWriteV2'] }, ({ meta }) => {
+          const j = meta.syncWriteV2 as { entries: Record<string, { base: unknown; generation: number; held?: boolean }> };
+          return {
+            write: {
+              meta: {
+                syncUserId: 'A',
+                syncWriteV2: {
+                  ...j,
+                  owner: 'A',
+                  block: null,
+                  entries: { ...j.entries, 'collageStates:default': { ...j.entries['collageStates:default'], base: 'unknown' } },
+                },
+              },
+            },
+            result: null,
+          };
+        });
+        await fx.repo.applyRemoteChanges(
+          { books: [], items: [], attachments: [], collageStates: [serverState] },
+          9,
+          NOW + 60,
+          'A',
+          new AbortController().signal,
+        );
+        const meta = (await fx.adapter.transact(['meta'], { meta: ['syncWriteV2'] }, ({ meta }) => ({ write: {}, result: meta.syncWriteV2 }))) as {
+          block: string | null;
+          entries: Record<string, { held?: boolean; base: unknown }>;
+        };
+        expect(meta.block).toBe('review');
+        expect(meta.entries['collageStates:default']).toMatchObject({ held: true, base: 'unknown' });
+        expect(fx.read().collageStates[0].placements[0].x).toBe(localState.placements[0].x);
+      }
+      fx.stop();
+    });
+  });
+  it('DEF-045 전송 중 다시 고친 메모에 다른 기기 변경이 겹치면 덮지도 보내지도 않는다', async () => {
+    const fx = setup();
+    await fx.login();
+    const item = await fx.repo.addTextItem('처음');
+    const theirs = { ...item, title: '다른 기기', updatedAt: NOW + 900 };
+    fx.push.mockClear();
+    const accept = fx.push.getMockImplementation()!;
+    fx.push.mockImplementationOnce(async (rows, signal) => {
+      await fx.repo.updateEditorItem(item.id, { base: {}, patch: { title: '이 기기' } });
+      return accept(rows, signal);
+    });
+    fx.pull.mockImplementation(() => json({ ...emptyRows, items: [theirs], nextCursor: 8, hasMore: false }));
+    await fx.engine.syncNow();
+    await vi.advanceTimersByTimeAsync(61_000);
     expect(fx.push).toHaveBeenCalledOnce();
+    expect(fx.engine.getStatus()).toMatchObject({ pending: 1, writeBlock: 'review' });
+    expect((await fx.repo.collectDirty()).items[0].title).toBe('이 기기');
+    expect((await fx.engine.review())[0].remote).toMatchObject({ title: '다른 기기' });
+    fx.stop();
+  });
+  it('DEF-045 다른 계정 경로의 파일은 요청하지 않는다', async () => {
+    const fx = setup();
+    const foreign = { ...remote, coverRemoteKey: 'users/other/cover/foreign.png' };
+    fx.pull.mockImplementation(() => page([foreign]));
+    await fx.login();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fx.repo.getSnapshot().books.some((row) => row.id === foreign.id)).toBe(true);
+    expect(vi.mocked(fx.fetcher).mock.calls.filter(([url]) => String(url).includes('foreign'))).toEqual([]);
+    expect(fx.engine.getStatus().error).toMatchObject({ message: 'invalid_file_owner' });
     fx.stop();
   });
   it('V6 A→B→A 검토 세션·이전 화면·동일 ID·ZIP·파일 격리', async () => {

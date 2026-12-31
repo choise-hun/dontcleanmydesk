@@ -457,6 +457,28 @@ class V1SyncTest {
     }
 
     @Test
+    fun `V2 DEF-045 existing zine cannot become the default desk`() = app {
+        val user = account()
+        pull(user).decode<SyncPullResponse>()
+        val enabled = V1SyncStore(deps.store.ds, clock::read, zineWriteEnabled = true)
+        val z = book("z").copy(coverPreset = "zine-3")
+        enabled.push(user, batch(listOf(z)))
+        val before = snapshot(user)
+        val seq = sequence()
+        requestPush(user, Json.encodeToString(batch(listOf(z.copy(isDefault = true, updatedAt = 5)), bases = listOf(BookBase("z", 2)))))
+            .assertError(HttpStatusCode.BadRequest, "validation_failed")
+        assertFailsWith<IllegalArgumentException> {
+            enabled.push(user, batch(listOf(z.copy(isDefault = true, updatedAt = 5)), bases = listOf(BookBase("z", 2))))
+        }
+        assertEquals(before, snapshot(user))
+        assertEquals(seq, sequence())
+        push(user, batch(listOf(z.copy(name = "n", updatedAt = 5)), bases = listOf(BookBase("z", 2))))
+        push(user, batch(listOf(z.copy(coverPreset = null, updatedAt = 6)), bases = listOf(BookBase("z", 5))))
+        requestPush(user, Json.encodeToString(batch(listOf(z.copy(updatedAt = 7)), bases = listOf(BookBase("z", 6)))))
+            .assertError(HttpStatusCode.Forbidden, "validation_failed")
+    }
+
+    @Test
     fun `V2 preserve unknown originals and hold unrepresentable legacy rows`() = app {
         val user = account()
         push(user, batch(listOf(book("legacy"), book("unsafe"))))

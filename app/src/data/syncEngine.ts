@@ -410,8 +410,10 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
           for (const batch of pushBatches(dirty)) {
             const { ticket } = await repo.writeSync(userId, signal, epoch, { type: 'reserve', batch });
             if (!ticket) throw Error('missing_ticket');
+            let answered = false;
             try {
               const result = await authorized(current, (token, s) => client.syncPush(batch, token, s, ticket.bookBases));
+              answered = true;
               signal.throwIfAborted();
               const unconfirmed = validateAck(batch, result);
               const conflicts = decodeRows(result.conflicts);
@@ -457,6 +459,7 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
                 block,
                 reason,
                 uncertain,
+                lost: !answered && (!api || api.status >= 500),
                 retryAt: reason === 429 ? now() + 1000 * Math.max(1, api?.retryAfter || 60) : undefined,
               });
               throw error;
