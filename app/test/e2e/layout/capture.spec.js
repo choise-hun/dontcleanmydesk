@@ -91,7 +91,7 @@ async function makeMediaBuffers(page) {
 }
 
 for (const version of [1, 2]) {
-  test(`E-16 v${version} 저장소를 데이터 손실 없이 v3으로 업그레이드한다`, async ({ page }) => {
+  test(`E-16 v${version} 저장소를 데이터 손실 없이 v4로 업그레이드한다`, async ({ page }) => {
     await page.goto(HOME);
     await page.evaluate(async (version) => {
       await new Promise((resolve, reject) => {
@@ -161,7 +161,7 @@ for (const version of [1, 2]) {
       return info;
     });
     expect(dbInfo).toEqual({
-      version: 3,
+      version: 4,
       stores: ['attachments', 'books', 'collageStates', 'files', 'items', 'meta'],
       keyPath: 'bookId',
       fileText: version === 2 ? 'old-file' : null,

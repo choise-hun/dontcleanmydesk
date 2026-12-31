@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 
-import { type Book, type BookUndo, LIMITS, notes, type PaperStyle, pickCoverPreset } from '@/data/notes';
+import { type Book, type BookUndo, LIMITS, notes, type PaperStyle } from '@/data/notes';
 import { cropCover } from '@/platform/media';
 import { discardTemp, pickMedia } from '@/platform/pickFiles';
 import { inputInk, themed, usePalette, coverTint } from '@/styles/usePalette';
@@ -9,7 +9,8 @@ import BottomSheet from '@/ui/BottomSheet';
 import PressBox from '@/ui/PressBox';
 import { useLateFocus } from '@/ui/useLateFocus';
 
-import { type CoverKind, IDS, KINDS, papers, printProof, writeMessage } from './cover';
+import { type CoverKind, coverLabel, KINDS, papers, printProof, writeMessage } from './cover';
+import { useCoverSelection } from './useCoverSelection';
 import CoverFace from './CoverFace';
 
 interface SegmentProps<T extends string> {
@@ -29,22 +30,18 @@ function Segment<T extends string>({ label, options, value, disabled, onChange }
 const kindOptions = KINDS.map(({ kind, label }) => [kind, label] as const);
 
 /** 웹 BookSheet의 네이티브 짝. 새로 만들 때는 book이 null이다. */
-export default function BookSheet({ book, books, showDelete = true, onClose }: {
+export default function BookSheet({ book: initialBook, books, showDelete = true, onClose }: {
   book: Book | null; books: readonly Book[]; showDelete?: boolean; onClose: (undo?: BookUndo) => void;
 }) {
+  const [book] = useState(initialBook);
+  const { fallbackId, savedImage, kind, base, ids, coverId, changeCover,
+    preset, switchKind, setSelected } = useCoverSelection(book, books);
   const styles = useStyles();
   const tokens = usePalette();
-  const savedImage = Boolean(book?.coverLocalUri || book?.coverRemoteKey);
-  const [fallbackId] = useState(() => book?.coverPreset ?? pickCoverPreset(books));
-  const firstBase = fallbackId.startsWith('solid-') ? 'solid' : 'preset';
-  const firstKind: CoverKind = savedImage ? 'image' : firstBase;
   const firstPaper: PaperStyle = book?.themeId === 'plain' || book?.themeId === 'ruled' ? book.themeId : 'grid';
   const [name, setName] = useState(book?.name ?? '');
   const [period, setPeriod] = useState(book?.period ?? '');
   const [periodOpen, setPeriodOpen] = useState(Boolean(book?.period));
-  const [base, setBase] = useState<'solid' | 'preset'>(firstBase);
-  const [kind, setKind] = useState<CoverKind>(firstKind);
-  const [selected, selectIndex] = useState(() => Math.max(0, [...IDS[firstBase]].findIndex((id) => id === fallbackId)));
   const [paper, selectPaper] = useState<PaperStyle>(firstPaper);
   const [picked, setPicked] = useState<(Blob & { uri?: string }) | null>(null);
   const [cropping, setCropping] = useState(false);
@@ -57,26 +54,21 @@ export default function BookSheet({ book, books, showDelete = true, onClose }: {
   const { width, fontScale } = useWindowDimensions();
   const wide = width >= 960 && fontScale <= 1.3;
   const nameInput = useLateFocus(!book);
-  const coverId = IDS[base][selected];
   const hasImage = Boolean(picked || savedImage);
 
   useEffect(() => () => { cropToken.current++; }, []);
   // 표지는 저장할 때 복사되므로 바꾸거나 닫으면 임시 파일을 지운다.
   useEffect(() => () => { if (picked) discardTemp(picked); }, [picked]);
 
-  const [coverChosen, markCover] = useState(false);
   const [paperChosen, markPaper] = useState(false);
-  function setSelected(index: number) { markCover(true); selectIndex(index); }
   function setPaper(value: PaperStyle) { markPaper(true); selectPaper(value); }
-  const changeCover = !book || (coverChosen && coverId !== book.coverPreset);
   const changePaper = !book || (paperChosen && paper !== book.themeId);
   const [date] = useState(() => new Date(book?.createdAt ?? Date.now()));
-  const preset = changeCover ? coverId : book?.coverPreset ?? null;
   const proof = printProof(books, book, date, preset, kind === 'image', paper);
   function attemptClose() {
     if (busyRef.current) return;
     if (name !== (book?.name ?? '') || period !== (book?.period ?? '') || (book ? changePaper : paper !== 'grid') || (book ? changeCover : coverId !== fallbackId)
-      || (kind === 'image') !== (firstKind === 'image') || (kind === 'image' && (picked || cropping))) setWarn(true);
+      || (kind === 'image') !== savedImage || (kind === 'image' && (picked || cropping))) setWarn(true);
     else onClose();
   }
 
@@ -95,7 +87,7 @@ export default function BookSheet({ book, books, showDelete = true, onClose }: {
           // 이미지 종류가 아니면 있던 표지 이미지는 제거(null), 새로 고른 이미지는 교체, 그대로면 유지(생략).
           coverImage: kind === 'image' ? picked ?? undefined : savedImage ? null : undefined,
         };
-        if (book) await notes.updateBook(book.id, values);
+        if (book) await notes.updateBook(book.id, { ...values, original: book });
         else await notes.createBook(values);
       }
       onClose(undo);
@@ -119,8 +111,7 @@ export default function BookSheet({ book, books, showDelete = true, onClose }: {
       cropToken.current++;
       setCropping(false);
     }
-    setKind(next);
-    if (next !== 'image') { if (base !== next) markCover(true); setBase(next); }
+    switchKind(next);
   }
 
   async function pickImage() {
@@ -192,10 +183,10 @@ export default function BookSheet({ book, books, showDelete = true, onClose }: {
         {kind === 'image' ? <PressBox testID="coverPick" disabled={pending || cropping} style={styles.textButton} onPress={() => void pickImage()}>
           <Text style={styles.textButtonText}>{cropping ? '이미지 준비 중…' : hasImage ? '다른 이미지' : '이미지 고르기'}</Text>
         </PressBox> : <View accessibilityRole="radiogroup" accessibilityLabel="표지 색" style={styles.swatches}>
-          {IDS[base].map((id, index) => <PressBox key={id} accessibilityRole="radio" accessibilityState={{ checked: index === selected && (changeCover || book?.coverPreset === id) }}
-            accessibilityLabel={`${base === 'solid' ? '단색' : '기본'} 표지 ${index + 1}`} disabled={pending} style={styles.swatch}
+          {ids.map((id, index) => <PressBox key={id} accessibilityRole="radio" accessibilityState={{ checked: preset === id }}
+            accessibilityLabel={coverLabel(id, base, index)} disabled={pending} style={styles.swatch}
             onPress={() => setSelected(index)}>
-            <View style={[styles.dot, { backgroundColor: coverTint(tokens, id) }, index === selected && (changeCover || book?.coverPreset === id) && styles.dotOn]} />
+            <View style={[styles.dot, { backgroundColor: coverTint(tokens, id) }, preset === id && styles.dotOn]} />
           </PressBox>)}
         </View>}
         <Text style={styles.label}>속지</Text>

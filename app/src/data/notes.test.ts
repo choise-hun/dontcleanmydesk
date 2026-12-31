@@ -1883,3 +1883,39 @@ describe('V5 V6 대기 쓰기 보호', () => {
     ).rejects.toThrow();
   });
 });
+
+describe('V7 표지 쓰기', () => {
+  it('명시적 true만 일반 노트에 허용하고 중단 후 기존 원본을 보존한다', async () => {
+    try {
+      const { repo } = memoryDb();
+      for (const flag of ['1', 'TRUE', 'false']) {
+        vi.stubEnv('EXPO_PUBLIC_ZINE_WRITE_ENABLED', flag);
+        await expect(repo.createBook({ name: 'x', coverPreset: 'zine-1' })).rejects.toThrow('cover_invalid');
+      }
+      vi.stubEnv('EXPO_PUBLIC_ZINE_WRITE_ENABLED', 'true');
+      const desk = repo.getSnapshot().books[0];
+      await expect(repo.updateBook(desk.id, { name: 'x', coverPreset: 'zine-1' })).rejects.toThrow('cover_invalid');
+      expect((await repo.createBook({ name: '자동' })).coverPreset).toMatch(/^cover-/);
+      for (const coverPreset of ['zine-1', 'zine-2', 'zine-3', 'zine-4']) {
+        const row = await repo.createBook({ name: 'x', coverPreset, themeId: 'ruled' });
+        vi.stubEnv('EXPO_PUBLIC_ZINE_WRITE_ENABLED', 'false');
+        expect(await repo.updateBook(row.id, { name: 'y', coverPreset: null })).toMatchObject({ coverPreset, themeId: 'ruled' });
+        vi.stubEnv('EXPO_PUBLIC_ZINE_WRITE_ENABLED', 'true');
+      }
+      const paused = memoryDb({ meta: { syncWriteV2: { ...freshIds(), block: 'paused' } } });
+      await paused.repo.init();
+      expect(paused.repo.getSnapshot().zinePaused).toBe(true);
+      await expect(paused.repo.createBook({ name: 'x', coverPreset: 'zine-2' })).rejects.toThrow('cover_invalid');
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it('열린 뒤 바뀐 필드는 합성하고 겹친 편집은 동일 시각에도 거부한다', async () => {
+    const { repo } = memoryDb();
+    const original = await repo.createBook({ name: 'A', period: 'a' });
+    await repo.updateBook(original.id, { name: 'B', period: 'a', coverPreset: 'solid-5' });
+    const edited = await repo.updateBook(original.id, { original, name: 'A', period: 'b' });
+    expect(edited).toMatchObject({ name: 'B', period: 'b', coverPreset: 'solid-5' });
+    await expect(repo.updateBook(original.id, { original, name: 'C' })).rejects.toThrow('book_changed');
+    await expect(repo.updateBook(original.id, { original, name: 'A', coverPreset: 'cover-8' })).rejects.toThrow('book_changed');
+  });
+});

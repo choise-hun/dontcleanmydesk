@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { syncEngine, useSyncStatus } from '@/data/syncEngine';
-import { canCopy, bookFields, idOf, proposal, type Review, sameWire } from '@/data/syncWrite';
+import { canReplayCover, canCopy, bookFields, idOf, proposal, type Review, sameWire } from '@/data/syncWrite';
 
 const labels = { name: '이름', period: '기간', themeId: '속지', lastView: '보기 방식', coverPreset: '표지' };
 const covers: Record<string, string> = { 'zine-1': '백지', 'zine-2': '콘크리트', 'zine-3': '슬레이트', 'zine-4': '먹' };
@@ -24,7 +24,7 @@ function describe(row: Review['remote']) {
 function options(review: Review) {
   const { local, remote, base, coverChosen } = review;
   if (canCopy(review)) return [['copy', '별도 노트로 사본 만들기']];
-  if (!remote && 'coverPreset' in local && local.coverPreset && !/^(cover|solid)-[1-8]$/.test(local.coverPreset)) return [];
+  if (!remote && 'coverPreset' in local && local.coverPreset && !canReplayCover(review)) return [];
   if (!remote) return local.deletedAt === null ? [['new', '새 행으로 확인']] : [];
   if (local.deletedAt !== null || remote.deletedAt !== null) return [];
   if ('name' in local && 'name' in remote) {
@@ -33,7 +33,7 @@ function options(review: Review) {
       .filter((f) =>
         f === 'coverPreset'
           ? (base !== 'unknown' || coverChosen) &&
-            (!!local.coverRemoteKey || !!local.coverLocalUri || /^(cover|solid)-[1-8]$/.test(local.coverPreset ?? '')) &&
+            (!!local.coverRemoteKey || !!local.coverLocalUri || canReplayCover(review)) &&
             (local.coverPreset !== remote.coverPreset || local.coverRemoteKey !== remote.coverRemoteKey || !!local.coverLocalUri)
           : !sameWire(local[f], remote[f]),
       )

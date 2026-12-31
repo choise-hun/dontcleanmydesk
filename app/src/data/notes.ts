@@ -122,7 +122,7 @@ export type CoverPresetId = typeof COVER_PRESET_IDS[number];
 /** coverImage: Blob이면 교체, null이면 제거, 생략이면 유지(D-B5). coverPreset은 이미지가 없을 때·읽기 실패 때의 대체 표지다. */
 export type PaperStyle = 'plain' | 'grid' | 'ruled';
 export type BookUndo = () => Promise<void>;
-export interface BookInput { themeId?: PaperStyle | null; name: string; period?: string | null; coverPreset?: string | null; coverImage?: Blob | null }
+export interface BookInput { original?: Readonly<Book>; themeId?: PaperStyle | null; name: string; period?: string | null; coverPreset?: string | null; coverImage?: Blob | null }
 export interface QuickItemInput { content: string; files: readonly (Blob & { name?: string })[]; bookId?: string }
 export const QUICK_FILE_LIMIT = 10;
 export const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -203,6 +203,7 @@ export interface LocalDb {
   readFile(key: string): Promise<StoredFile | null>;
 }
 export interface NotesSnapshot {
+  zinePaused?: boolean;
   status: 'idle' | 'loading' | 'ready' | 'error';
   error: NotesError | null;
   books: Book[];
@@ -615,11 +616,23 @@ function resetAutoThumbnail(item: Item): Item {
   return { ...item, thumbnailLocalUri: null, thumbnailRemoteKey: null, thumbnailSource: 'procedural' };
 }
 
+export const ZINE_IDS = ['zine-1', 'zine-2', 'zine-3', 'zine-4'] as const;
+
+export function zineEnabled() {
+  return process.env.EXPO_PUBLIC_ZINE_WRITE_ENABLED === 'true';
+}
+
+function checkZineWrite(id: string | null | undefined, meta: TxGot['meta'], isDefault: boolean) {
+  if (ZINE_IDS.some(value => value === id) && (isDefault || !zineEnabled() || journal(meta).block === 'paused')) {
+    throw new NotesError('invalid', 'cover_invalid');
+  }
+}
+
 export function normalizeBookInput(input: BookInput, fallbackPreset: CoverPresetId) {
   const name = input.name.trim();
   const period = input.period?.trim() || null;
   const wanted = input.coverPreset ?? fallbackPreset;
-  const coverPreset = [...COVER_PRESET_IDS, ...SOLID_COVER_IDS].find((id) => id === wanted);
+  const coverPreset = [...COVER_PRESET_IDS, ...SOLID_COVER_IDS, ...(zineEnabled() ? ZINE_IDS : [])].find((id) => id === wanted);
   if (!name) throw new NotesError('invalid', 'name_required');
   if (name.length > LIMITS.bookName) throw new NotesError('invalid', 'name_too_long');
   if (period && period.length > LIMITS.bookPeriod) throw new NotesError('invalid', 'period_too_long');
@@ -770,6 +783,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
     snapshot = {
       ...snapshot,
       books,
+      zinePaused: journal(all.meta).block === 'paused',
       items: all.items.filter(active).sort(newestItem),
       attachments: all.attachments.filter(active),
       collageStates: all.collageStates.filter((row) => active(row) && liveBooks.has(row.bookId)),
@@ -970,6 +984,10 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
           return { write, result };
         },
       );
+      if (op.type === 'fail' && op.block === 'paused' && !signal.aborted) {
+        snapshot = { ...snapshot, zinePaused: true };
+        emit();
+      }
       if (op.type === 'compare') await refreshSnapshot(signal);
       return result;
     },
@@ -1852,9 +1870,10 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         updatedAt: now,
         deletedAt: null,
       };
-      await transactLocal(['books', 'files'], {}, () => ({
-        write: { books: [book], files: cover ? [cover] : undefined }, result: book,
-      }));
+      await transactLocal(['books', 'files'], {}, ({ meta }) => {
+        checkZineWrite(book.coverPreset, meta, false);
+        return { write: { books: [book], files: cover ? [cover] : undefined }, result: book };
+      });
       snapshot = { ...snapshot, books: [book, ...snapshot.books].sort(newestBook) };
       emit();
       return book;
@@ -1865,11 +1884,26 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       const keepCoverPreset = input.coverPreset == null;
       const now = deps.now();
       const cover = input.coverImage ? coverFile(id, input.coverImage, uuidv7(now, deps.random), now) : null;
-      const updated = await transactLocal(['books', 'files'], { books: [id] }, ({ books }) => {
+      const updated = await transactLocal(['books', 'files'], { books: [id] }, ({ books, meta }) => {
         const book = books[0];
         if (!book || book.deletedAt != null) throw new NotesError('book_unavailable');
+        checkZineWrite(input.coverPreset, meta, book.isDefault);
+        // 시트가 열린 동안의 동기화와 편집을 같은 읽기 트랜잭션에서 비교한다.
+        const before = input.original;
+        const nameEdited = !before || input.name !== before.name;
+        const periodEdited = !before || (input.period !== undefined && (input.period ?? '') !== (before.period ?? ''));
+        const coverEdited = !keepCoverPreset || input.coverImage !== undefined;
+        if (before && (before.id !== id ||
+          (nameEdited && before.name !== book.name && values.name !== book.name) ||
+          (periodEdited && before.period !== book.period && values.period !== book.period) ||
+          (input.themeId !== undefined && before.themeId !== book.themeId && input.themeId !== book.themeId) ||
+          (coverEdited && (before.coverPreset !== book.coverPreset ||
+            before.coverLocalUri !== book.coverLocalUri || before.coverRemoteKey !== book.coverRemoteKey)))) {
+          throw new NotesError('invalid', 'book_changed');
+        }
         const row = {
-          ...book, ...values, themeId: input.themeId === undefined ? book.themeId : input.themeId,
+          ...book, name: nameEdited ? values.name : book.name, period: periodEdited ? values.period : book.period,
+          themeId: input.themeId === undefined ? book.themeId : input.themeId,
           coverPreset: keepCoverPreset ? book.coverPreset : values.coverPreset, updatedAt: now,
         };
         // 새 blob 쓰기·행 갱신·이전 blob 삭제를 한 트랜잭션에 둔다(D-B5).
