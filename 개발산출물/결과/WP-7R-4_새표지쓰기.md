@@ -199,7 +199,7 @@ BUILD SUCCESSFUL in 18s
 
 ## §4c WP-7R-4c 선택·저장·복원안 C 및 V1~V9 통합 실증 (중간 step 끝)
 
-- **대상:** 브랜치 `step/WP-7R-4c`, 기준 `main` `39270e0` (PR #59 MERGED 확인), 마감 종류 `중간 step 끝`
+- **대상:** 브랜치 `step/WP-7R-4c`, 기준 `main` `39270e0` (PR #59 MERGED 확인), 코드 커밋 `b603eee`, [PR #60](https://github.com/choise-hun/dontcleanmydesk/pull/60) (마감 종류: 중간 step 끝)
 - **환경:** macOS Darwin `27.2.1` arm64, Node `v24.16.0`, Chromium `161.0.8219.4` / Playwright `1.66.1`, 원격 빌드 서버(`~/Documents/RemoteBuild/desk`, Linux PostgreSQL `17` 격리 컨테이너·Android API 35 x86_64 에뮬레이터·웹 export), iOS `27.2` Duo 시뮬레이터, 일반 빌드 `EXPO_PUBLIC_ZINE_WRITE_ENABLED` 기본 OFF(격리 검증용 빌드에서만 ON), 합성 계정만 사용
 - **수행:** 시니어 §0 구현·V1~V9 통합 타깃 검증(2026-12-31) + 주니어 4단계 검토·전체 회귀 1회·문서·PR/CI 마무리(2026-12-31)
 - **원본 증거:**
@@ -300,7 +300,11 @@ BUILD SUCCESSFUL in 18s
 
 ### 6. 리뷰·CI
 
-- PR 생성 후 `bash ~/config/bin/pr-wait.sh <PR 번호>`로 최신 head CI 및 자동 리뷰 결과를 확인해 기록한다.
+| 지적(링크) | 판단(반영/미반영/이미 해소/범위 밖) | 근거·검증 |
+| --- | --- | --- |
+| [`chatgpt-codex-connector[bot]`](https://github.com/choise-hun/dontcleanmydesk/pull/60#issuecomment-8243566494) (`b603eee`) | 지적 없음 | `status: completed`, `has_any_findings: false`, `has_unresolved_findings: false`, 미해결 리뷰 스레드 0건 |
+
+- 코드 head(`b603eee`) CI: [Actions run #52897479154](https://github.com/choise-hun/dontcleanmydesk/actions/runs/52897479154) — 통과 (`CI ok`·`Detect code changes`·`app` SUCCESS, `server` SKIPPED; 서버 전체 회귀는 `~/Documents/RemoteBuild/desk backend`로 별도 통과 확인)
 - 주니어 체크리스트 점검: `.team_docs/주니어_체크리스트.md` 및 `.team_docs/주니어_체크리스트_react.md` 대조 완료(렌더 타임 유효 범위 보장·`switchKind` 원자 갱신·`book_changed` 경합 거부·`original` 고정·단언 완화 없음·`waitForTimeout` 미사용·비밀값 부재·UTF-8/LF 확인).
 
 ### 7. 명세와 달라진 점

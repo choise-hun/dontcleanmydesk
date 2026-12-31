@@ -11,7 +11,7 @@
 | WP-7R-1 홈·빠른 작성·공통 토큰 | 시니어 · 네이티브 외관 전파와 초안 유지 | 홈·실제 저장·키보드·셸·다크·미지 표지 무손실 편집 | PR #48 머지 ([결과](결과/WP-7R-1_홈_빠른작성.md)) |
 | WP-7R-2 노트 생성·표지 편집 | 시니어 · 영속 값과 구버전 호환 | 새 표지·기존 이미지·동기화·복원 왕복 | PR #49 머지 ([결과](결과/WP-7R-2_노트_생성_표지_편집.md)). §3.1 미충족, 전체 수용 보류 |
 | WP-7R-3 펼침·상세·나머지 디자인 통일 | 시니어 · 좌표·노출·미디어·필터 | 흑백→원색·이동·목록·전 화면 대조 | PR #50 머지(`0122306`), 독립 관문 조건부 통과(§10) ([결과](결과/WP-7R-3_펼침_상세_디자인통일.md)) |
-| WP-7R-4 새 표지 쓰기 | 시니어 · §12의 4a~4c | [계약·증거 V1~9](명세/WP-7R-4_구현명세.md) | A~D 승인 완료. 4a(PR #58)·4b(PR #59) 머지 완료. 4c 리뷰 대기 — PR 게시 진행 중(전체 회귀 1회 완료, [결과 §4c](결과/WP-7R-4_새표지쓰기.md)) |
+| WP-7R-4 새 표지 쓰기 | 시니어 · §12의 4a~4c | [계약·증거 V1~9](명세/WP-7R-4_구현명세.md) | A~D 승인 완료. 4a(PR #58)·4b(PR #59) 머지 완료. 4c 리뷰 대기 — [PR #60](https://github.com/choise-hun/dontcleanmydesk/pull/60)(코드 `b603eee` CI 통과, 자동 리뷰 지적 0건, 전체 회귀 1회 완료; 머지 시 4c 완료) ([결과 §4c](결과/WP-7R-4_새표지쓰기.md)) |
 | WP-7R 관문 | 독립 적대적 리뷰 | 회귀·실기·시각 차이·미확인·결함 판정 | R-3 범위 조건부 통과(§10). R-2 전체 수용은 `WP-7R-4` 실증 전까지 보류 |
 
 각 중간 Step마다 시니어 타깃 검증 후 주니어 4단계에서 전체 회귀와 승인된 Git 게시·CI·리뷰를 맡는다. 1단계에서는 구현·게시·배포를 제외했다. R-4의 전체 회귀는 4c 마감에서만 실행한다.
@@ -507,4 +507,4 @@ Git 처리: step/WP-7R-2-book-sheet에서 §6.1과 4단계 산출물만 커밋·
 - **주니어 4단계 대조·전체 회귀·마감 (2026-12-31, 중간 step 끝):**
   - `~/Documents/RemoteBuild/evidence/20261231-123512/inputs.json` 기준 `app/` 276개 파일 SHA-256 0건 불일치, `desk-debug.apk`·`apk.sha256` 일치(`8be4bebd...`), `ui.log` PASS(`pid 1656`), `/tmp/wp74c/` 로그·스크린샷 대조 완료. 실제 VoiceOver/TalkBack 음성 낭독·iOS 직접 손 조작(`idb` 미설치)·물리 기기는 환경 제약으로 미검증 유지.
   - 전체 회귀 1회: `app/` `typecheck`·`lint`·`vitest run`(28파일 379/379)·`node --test`(18/18) 통과, `server/` `~/Documents/RemoteBuild/desk backend` BUILD SUCCESSFUL(46파일). 웹 E2E(표준 OFF `/tmp/wp74c/off`, SW `9e18fc6bb402`) 11개 spec 236건 중 발견한 `capture.spec.js` E-16(IDB v3→v4 기대값, 2건)과 `book-sheet.spec.js` R1(`reload` 전 `/` URL 복귀 대기, 1건)을 수정해 오프라인/비로그인 대상 228/228 통과. `wp5r-2.spec.js` 로그인 구간 8건(Supabase env 미주입)·`sync-settings.spec.js`·`collage-preview.spec.js`·`example.spec.js`는 환경/대상 분리로 미실행 기록.
-  - 결과 §4c·인수인계 메모 갱신 후 `step/WP-7R-4c` 커밋·push·main 대상 PR 생성 및 `pr-wait.sh` 확인 진행. 일반 신규 표지 OFF·R-2 전체 수용 보류·12/14 사진 가로 이탈 미수정 유지. 머지는 사용자.
+  - 결과 §4c·인수인계 메모 갱신 후 `step/WP-7R-4c` [PR #60](https://github.com/choise-hun/dontcleanmydesk/pull/60) 생성 및 `pr-wait.sh 60` 완료(코드 head `b603eee` CI 통과·자동 리뷰 지적 0건). 일반 신규 표지 OFF·R-2 전체 수용 보류·12/14 사진 가로 이탈 미수정 유지. 머지는 사용자.
