@@ -232,3 +232,25 @@ describe('SQLite 실패 처리', () => {
 
   it('파일 이름은 폴더를 벗어나지 않는다', () => { expect(fileNameOf(KEY)).toMatch(/^[A-Za-z0-9_-]+$/); });
 });
+
+it('V5 v1 dirty·파일 유지, 실패 rollback 뒤 v2 재시작', async () => {
+  const fx = device();
+  const db = fx.launch();
+  await write(db, {
+    books: [book('a', { coverLocalUri: 'idb-file:' + KEY })],
+    files: [stored()],
+    meta: { syncUserId: 'owner', syncDirty: { books: ['a'] }, syncCursor: 17 },
+  });
+  const raw = opened.at(-1)!;
+  raw.exec('PRAGMA user_version=1');
+  fx.failures.sql = /PRAGMA user_version = 2/;
+  await expect(fx.launch().open()).rejects.toThrow();
+  expect(raw.prepare('PRAGMA user_version').get()?.user_version).toBe(1);
+  fx.failures.sql = undefined;
+  const migrated = fx.launch();
+  const repo = createNotesRepo(migrated, deps);
+  await repo.init();
+  expect(raw.prepare('PRAGMA user_version').get()?.user_version).toBe(2);
+  expect(await repo.getSyncState()).toMatchObject({ pending: 1, cursor: 17, writeBlock: 'review' });
+  expect(await (await migrated.readFile(KEY))?.blob.text()).toBe('abc');
+});

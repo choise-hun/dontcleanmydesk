@@ -57,3 +57,21 @@ test('앱 올리기는 파일 전송에 맡기고 서버 오류를 같은 형식
   await expect(fx.client.uploadBinary('https://evil.example/v1/uploads/direct/x', blob, signal)).rejects.toThrow('invalid_upload_url');
   expect(fx.request).not.toHaveBeenCalled();
 });
+
+test('V4 버전 2 단일 헤더·bookBases와 캐시 없는 확인, 로컬 필드 제외', async () => {
+  const fx = setup(() => Response.json({}, { headers: { 'X-Sync-Write-Version': '2' } }));
+  expect((await fx.web.syncPull(0, 'a1', signal)).writeSupported).toBe(true);
+  expect(fx.init().cache).toBe('no-store');
+  expect(new Headers(fx.init().headers).has('X-Sync-Write-Version')).toBe(false);
+  const { book } = await import('./notes.testSupport');
+  const bases = [{ id: 'b', baseUpdatedAt: null }];
+  await fx.client.syncPush(
+    { books: [book('b', { coverLocalUri: 'private' })], items: [], attachments: [], collageStates: [] },
+    'a1',
+    signal,
+    bases,
+  );
+  expect(new Headers(fx.init(1).headers).get('X-Sync-Write-Version')).toBe('2');
+  expect(JSON.parse(String(fx.init(1).body)).bookBases).toEqual(bases);
+  expect(String(fx.init(1).body)).not.toContain('private');
+});

@@ -53,6 +53,7 @@ export function useLoginFlow(place: '브라우저' | '기기') {
 
   const fail = useCallback((cause: unknown, google = false) => {
     if (cause instanceof AccountMismatch) {
+      if (cause.blocked) { setMode("login"); setError("기존 계정으로 로그인해 설정에서 대기 중인 변경을 먼저 확인해 주세요."); return; }
       if (!focused.current) {
         syncEngine.cancelSwitch().catch(() => undefined);
         return;

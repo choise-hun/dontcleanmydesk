@@ -87,3 +87,110 @@ BUILD SUCCESSFUL in 18s
 - 다음 단계는 `WP-7R-4b`(대기 쓰기 보존·재조정안 B, 시니어 §0).
 - **선행 조건:** 사용자가 4a PR을 머지하고 로컬 `main`을 안전하게 동기화한 뒤 착수한다.
 - 신규 표지 쓰기(`ZINE_WRITE_ENABLED`)는 기본 OFF, R-2 전체 수용은 V1~V9 실증 완료 전까지 보류를 유지한다.
+
+---
+
+## §4b WP-7R-4b 대기 쓰기 보존·재조정안 B
+
+- **대상:** 브랜치 `step/WP-7R-4b`, 기준 `main` `b7e06ce` (PR #58 머지 확인), [PR #59](https://github.com/choise-hun/dontcleanmydesk/pull/59) (최소 step 마감, 초기 head `ec61636` + 시니어 3-P P2 4건 보완)
+- **환경:** macOS Darwin `27.2.0` arm64, Node `v24.16.0`, Chromium `161.0.8219.4`, 원격 빌드 서버(`~/Documents/RemoteBuild/desk`, Android x86_64 에뮬레이터 `emulator-5564` 및 웹 export), 격리 iOS 시뮬레이터(iPhone Duo `27.2`), `EXPO_PUBLIC_ZINE_WRITE_ENABLED` 기본 OFF, 합성 계정 별칭 `A`/`B`·`owner`/`other`, 운영 접속 없음
+- **수행:** 시니어 §0 구현·타깃 검증(2026-12-30) → 주니어 4단계 PR #59 게시(2026-12-30) → 시니어 3-P P2 4건 핀포인트 수정·타깃 검증(2026-12-31) → 주니어 4단계 검토·문서·PR/CI 마무리(2026-12-31)
+- **원본 증거:**
+  - 원격 빌드·Android 증거: `~/Documents/RemoteBuild/evidence/20261230-181433/` (1차), `~/Documents/RemoteBuild/evidence/20261231-091939/` (3-P: `inputs.json`, `android.log`, `apk.sha256`, `ui.log`, `home/more/menu/settings/back/return.{png,xml}`), APK `~/Documents/RemoteBuild/artifacts/20261231-091944/desk-debug.apk`
+  - Mac 일시 증거(Git 미포함): `/tmp/wp74b/` (1차), `/tmp/desk59.V9rU1y/` (3-P: `red`, `redNewer`, `redDeleted`, `finalP2`, `finalSuites`, `typesFinal`, `lintFinal`, `web`, `android`)
+
+### 1. 바꾼 파일
+
+| 경로 | 변경 | 줄 수 |
+| --- | --- | --- |
+| `app/src/data/localDb.web.ts` | IndexedDB `collage-notes` v3→4, `onblocked` 시 기존 DB 삭제 없이 다른 탭 종료 안내 | +2 / -2 |
+| `app/src/data/sqliteDb.ts` | SQLite `SCHEMA_VERSION` 1→2, 기존 DB(v1)는 테이블 재생성 없이 `PRAGMA user_version = 2`만 이관 | +2 / -2 |
+| `app/src/data/syncWrite.ts` | `syncWriteV2` 메타·소유자/계정 세대·로컬 변경 세대·기준(`base`/`absent`/`unknown`)·보류 후보/제안·복사 가능 판정(`canCopy`, `proposal` 등) 신규 | 신규(374줄) |
+| `app/src/data/notes.ts` | `init` 내 구 DB 메타 이관, 쓰기 트랜잭션 세대 갱신, 보류 파일 참조 보호, `markSynced`(3-P: `noOps` 검증·DEF-018 열람값 비교 제외)·`applyRemoteChanges`·`compare` 내 `nextDefaultBookId` 원자 갱신·`switchAccount` 세대/소유자 검사 | +277 / -36 |
+| `app/src/data/v1Client.ts` | `/v1/sync/push`에 `X-Sync-Write-Version: 2`·`bookBases` 전송, `/v1/sync/pull`에 `cache: 'no-store'` 및 응답 `writeSupported` 헤더 판독 | +10 / -3 |
+| `app/src/data/syncEngine.ts` | 지원 확인·미해결 보류 검사·500행 분할 및 응답 집합 검증(3-P: 누락 collage `pullAll` no-op 재확인)·push cursor 무시·`writeBlock` 상태·계정 전환 차단 시 `countUnsynced` 포함 검사·확인 직전 재조회 | +381 / -139 |
+| `app/src/pwa.web.ts` | `withSyncLock`(Web Locks) 추가 및 `AUTH_KEY` 변경 감지로 탭 간 계정 전환·송신 직렬화 | +4 / -1 |
+| `app/src/features/settings/useWriteReview.ts` | 설정 검토 상태 훅(`useWriteReview`): 원격 기본 비교·선택·결과·대상 1건 폐기 재확인·요청 순번(`seq`) 취소 처리 | 신규(161줄) |
+| `app/src/features/settings/useLoginFlow.ts` | `AccountMismatch`의 `cause.blocked` 시 기존 계정 검토 안내 후 로그인 화면 유지 | +1 |
+| `app/src/features/settings/settings.module.css` | `.review`·`.review label` 스타일(15px 본문, 44px 이상 터치 영역) 추가 | +3 |
+| `app/src/app/settings.web.tsx` | A안 동기화 카드 내 `WriteReview` 펼침(`key={sync.user.id}`), 기존 `syncHeading`·`settingsSyncNow`·`settingsSyncError` 유지 | +53 / -4 |
+| `app/src/app/settings.tsx` | 네이티브 설정 동기화 카드 내 `WriteReview` 펼침(`key={sync.user.id}`), 기존 `settingsSyncNow`·`settingsSyncError` 유지 | +33 / -4 |
+| `app/src/data/notes.test.ts` | 보류·세대·소유자·계정 교체 차단 단위 테스트 추가 및 기존 자동 덮어쓰기 기대를 보존 단언으로 갱신 | +172 / -28 |
+| `app/src/data/sqliteDb.test.ts` | SQLite v1→v2 무파괴 이관 및 데이터 보존 테스트 추가 | +22 |
+| `app/src/data/syncEngine.test.ts` | V3·V5·V6 경합·거절·재시도 억제·재조정·계정 격리 단위 테스트 + 3-P P2 4건 회귀 테스트(8케이스) 추가 | +309 / -27 |
+| `app/src/data/v1Client.test.ts` | `X-Sync-Write-Version: 2` 요청/응답 헤더 및 `bookBases` 전송 테스트 추가 | +18 |
+| `app/test/e2e/layout/write-review.spec.js` | V4·V6 v3→v4 업그레이드·blocked·파일 보존·A안 4폭 레이아웃 검사·검토/반영 E2E 신규 | 신규(133줄) |
+| `개발산출물/시안/WP-7R-4b_시안.html` | §4.2.5 A/B/C 시안 후보 보존(사용자 A안 확정) | 신규(27줄) |
+| `개발산출물/명세/WP-7R-4_구현명세.md` | §4.2.5 시안 A 확정 기록 추가 | +2 |
+| `개발산출물/진행_WP-7R.md` | §12.2 4b 시니어 구현·검증 및 4단계 마감 기록 | 갱신 |
+| `개발산출물/결과/WP-7R-4_새표지쓰기.md` | §4b 검증·증거·CI/리뷰 기록 추가 | 갱신 |
+| `개발산출물/인수인계_메모.md` | 4b PR 마감 상태 및 4c 선행 조건 현행화 | 갱신 |
+
+- **주니어 대조 (2026-12-30 / 2026-12-31 3-P):**
+  - 1차(2026-12-30): `evidence/20261230-181433/inputs.json` 기준 `app/` 274개 파일 SHA-256 0건 불일치 확인.
+  - 3-P(2026-12-31): `evidence/20261231-091939/inputs.json` 기준 `app/` 274개 파일 SHA-256 현재 작업 트리와 **0건 불일치** 확인. `desk-debug.apk`·`apk.sha256` 일치(`2564d3ca...`), `ui.log` PASS(`pid 1654`), `/tmp/desk59.V9rU1y/` Red→Green(`red`, `redNewer`, `redDeleted` rc 1 → `finalP2` 8/8, `finalSuites` 134/134, `typesFinal`, `lintFinal`, `web` `BUILD_ID=0c2a163178fa` rc 0) 대조 완료.
+  - 3-P 변경 파일 UTF-8(BOM 없음)·LF·비밀값 부재·`git diff --check` 통과 및 디자인·가드레일 규칙 검사(15/15) 재통과 확인.
+
+### 2. 확인 명령과 출력
+
+```text
+# 1차 시니어 타깃 단위 테스트 (/tmp/wp74b/green10, 2026-12-30 18:03:08 KST, rc 0)
+# cd app && node_modules/.bin/vitest run src/data/{sqliteDb,syncEngine,notes,localDb,v1Client,exportZip}.test.ts
+ Test Files  6 passed (6)
+      Tests  167 passed (167)
+   Duration  652ms
+
+# 3-P 시니어 타깃 단위 테스트 (/tmp/desk59.V9rU1y/{finalP2,finalSuites}, 2026-12-31 09:18:24 KST, rc 0)
+# cd app && node_modules/.bin/vitest run src/data/syncEngine.test.ts -t P2
+ Test Files  1 passed (1)
+      Tests  8 passed | 43 skipped (51)
+# cd app && node_modules/.bin/vitest run src/data/{syncEngine,notes}.test.ts
+ Test Files  2 passed (2)
+      Tests  134 passed (134)
+
+# 3-P typecheck / lint (/tmp/desk59.V9rU1y/{typesFinal,lintFinal}, rc 0)
+> messy-room@1.0.0 typecheck -> tsc --noEmit (rc 0)
+> node_modules/.bin/eslint src/data/{syncEngine,syncEngine.test,notes}.ts (rc 0)
+```
+
+```text
+# 주니어 추가 타깃 가드레일 검사 (2026-12-31, rc 0)
+# cd app && node --test test/design_rules.test.js test/guardrail_checklist.test.js
+ℹ tests 15
+ℹ pass 15
+ℹ fail 0
+```
+
+- **웹 표준 빌드 (`~/Documents/RemoteBuild/desk web`, 2026-12-31 3-P, rc 0):** 274파일 입력 검증 SHA-256 `0ab1a7b8775788132c268d32b731846f85b00e1dd60dad5993cd79fea4c3c16c`, SW `0c2a163178fa` (precache 67).
+- **Android 표준 빌드·설치 (`~/Documents/RemoteBuild/desk android` & `apk`, 2026-12-31 3-P, rc 0):** `assembleDebug` x86_64 `BUILD SUCCESSFUL` (376 tasks), `desk-debug.apk`·`apk.sha256` 일치(`2564d3ca328d7cb59cd70f5a7eee4ce8491feb4c752f6843fbfb0dcddb24f1c0`), `ui.log`: `PASS: home > menu > settings > home, pid 1654` (비로그인 기본 동선).
+- **웹 A안 4폭 스크린샷 확인 (`prod-review-{390,768,1150,1280}.png`, `write-review.spec.js` `checkLayout` fails=0):** 390/768/1150/1280 폭 모두 1열 설정 카드 안 동기화 대기 수 아래 펼침, 이 기기/서버 값 비교·체크박스·결과·단일 주 행동(`서버 값 유지`)·보조 행동(`나중에 결정`)·`지금 동기화` 비활성, 가로 넘침·겹침·44px 미만 버튼 0건.
+
+### 3. V3~V6 검증 판정표 (4b 클라이언트 범위)
+
+| ID | 대상·조건 | 빌드/환경·시각 | 명령·종료 코드 | 기대 / 실제 (Red→Green·변이 포함) | 판정·증거 |
+| --- | --- | --- | --- | --- | --- |
+| V3 (클라이언트) | 응답 유실 재조회·증분 pull·지연 응답 무효화·양쪽 필드 합성(+1 단조 증가) | `b7e06ce`+4b, macOS Node 24, 합성 계정, OFF, 2026-12-30 17:46~18:07 KST | `vitest` 6파일(167건)·`4b supplemental`(5건) · Red rc 1 / 변이 0·4 rc 1 / Green rc 0 | Red: V3~6 8건 실패. 변이 0(로컬 세대 비교 제거)·4(후보 재확인 제거) 각 rc 1 검출 후 복원 167/167 통과 | **통과(클라이언트 단위)** · `/tmp/wp74b/{red,green10,mutation0,mutation4,extra}` |
+| V4 (웹·iOS 이관) | 웹 구 캐시 셸(SW `2294cd4b8d4e`, IDB v3) 오프라인→412→v4 업그레이드·blocked·구 탭 저장 거부·4b 교체, iOS v1→v2 무파괴 이관 | Chromium 161 / 격리 iOS Duo 27.2 Debug, 2026-12-30 17:55~18:05 KST | `old.js`·`round.js`·`e2eprod`·`ios` · 모두 rc 0 (Red `redUI` rc 1) | 구 탭 blocked 뒤 닫고 재시도 시 `files` `abc` 유지·v3 재개방 `VersionError`, 4b 교체 후 `zine-3` 유지·이름만 1회 전송·`A.zip` 확인. iOS v1→2에서 `issue`·cursor 42·파일 SHA-256 유지 및 `unknown`/`review` 확인 | **부분 통과(로컬 대역·Debug 이관)** · `/tmp/wp74b/{oldlog,roundlog,e2eprod,before,after}` (배포 구 앱·실제 서버 왕복은 4c 미실행) |
+| V5 | 거절 표시 없는 dirty·파일 이관, 1001건 2배치 409 시 미확인 501건 보존, 400/403/412/413/429/503·quota·재시도 폭주 방지 | `b7e06ce`+4b, macOS Node 24, OFF, 2026-12-30 18:03~18:07 KST | `vitest` 167건·`mut.py` 변이 1·2·5 · 변이 rc 1 / Green rc 0 | 변이 1(지원 헤더 무조건 true)·2(dirty 격리 우회→`mergeRows` 원본 소실)·5(기존 Book 기준 null) 모두 rc 1 검출, 복원 후 재접속·타이머·재로그인 추가 push 0 및 거절 기록 실패 후 재조회 확인 | **통과(단위·변이)** · `/tmp/wp74b/{green10,mutation1,mutation2,mutation5,extra}` |
+| V6 | 원격 기본 비교·이름만 반영·표지 재선택·삭제 사본·연결 항목 보류·계정 A→B→A 교체 차단·타 계정 ZIP/파일 비노출 | `b7e06ce`+4b, Node 24 / 웹 표준 빌드 Chromium 161, 2026-12-30 18:03~18:06 KST | `vitest` 167건·`V6 owner`·`e2eprod`·변이 3 · 변이 rc 1 / Green rc 0 | 변이 3(계정 교체 차단 제거) rc 1 검출, `V6 owner` 실제 ZIP 생성/해제에서 타 계정 파일·후보 비노출 확인, 웹 A안 4폭 레이아웃 실패 0 및 검토 취소/반영 통과 | **통과(웹 E2E·단위·변이)** · `/tmp/wp74b/{green10,mutation3,ziptest,e2eprod,prod-review-*.png}` (로그인 네이티브 UI 직접 조작은 미실행) |
+| V7~V9 | S-05 신규 선택·저장·중단(V7), 독립 기기 복원(V8), 웹/앱 ZIP 내보내기 통합(V9) | — | 미실행 | 4c 범위 | **미실행 (4c 예정)** |
+
+- **미실행 범위:**
+  - **전체 회귀 미실행 — 중간 step 끝(`WP-7R-4c` 4단계)에서 1회 일괄 실행 예정.**
+  - 실제 배포된 구 앱과 운영/실제 서버 간 왕복, 운영 프록시 헤더 전달, 독립 두 기기(웹↔앱) 왕복(V8), 로그인된 네이티브(Android/iOS) 설정 검토 화면 직접 조작, 실기기 검증, 사용자 A안 적용본 직접 조작 판정.
+  - `WP-7R-4c` 구현, 신규 표지 선택 개방(`EXPO_PUBLIC_ZINE_WRITE_ENABLED=true`), 12/14 사진 가로 이탈(`−0.159px`) 수정, 머지·배포.
+
+### 4. 리뷰·CI
+
+- [PR #59](https://github.com/choise-hun/dontcleanmydesk/pull/59) 자동 리뷰(`chatgpt-codex-connector[bot]`, 초기 head `ec61636`) P2 4건(`5097680649`·`5097680662`·`5097680664`·`5097680667`) 전원 반영 완료(시니어 3-P 수정 및 8케이스 Red→Green·134/134 통과). 각 지적의 상세 근거·검증·해결 판정은 PR #59 개별 스레드 답글에 기록.
+- 초기 head(`ec61636`) CI: [Actions run #52742758172](https://github.com/choise-hun/dontcleanmydesk/actions/runs/52742758172) 통과(이전 head 기록이며 3-P 수정 커밋의 최신 CI·신규 리뷰는 `pr-wait.sh 59`로 별도 확인).
+
+### 5. 명세와 달라진 점
+
+- 없음. 세부 명세 §3~4(4b 대기 쓰기 보존·재조정안 B)과 §4.2.5 확정 시안(A 설정에서 펼침), I1~I5·V3~V6 클라이언트 범위를 그대로 충족했다.
+
+### 6. 다음 step에 넘길 것
+
+- 다음 단계는 `WP-7R-4c`(선택·저장·복원안 C, V1~V9 통합 실증, 시니어 §0).
+- **선행 조건:** 사용자가 4b PR을 머지하고 로컬 `main`을 안전하게 동기화한 뒤 착수한다.
+- 신규 표지 선택(`EXPO_PUBLIC_ZINE_WRITE_ENABLED`)·서버 쓰기(`ZINE_WRITE_ENABLED`)는 기본 OFF, R-2 전체 수용은 4c V1~V9 통합 실증 완료 전까지 보류를 유지한다.

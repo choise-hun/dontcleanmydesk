@@ -15,7 +15,7 @@ function toNotesError(cause: unknown, fallback: NotesErrorCode = 'write_failed')
 function openDb(): Promise<IDBDatabase> {
   if (connection) return connection;
   connection = new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('collage-notes', 3);
+    const request = indexedDB.open('collage-notes', 4);
     request.onupgradeneeded = (event) => {
       const db = request.result;
       if (event.oldVersion < 1) {
@@ -33,7 +33,7 @@ function openDb(): Promise<IDBDatabase> {
     request.onerror = () => reject(request.error);
     request.onblocked = () => {
       request.onsuccess = () => request.result.close();
-      reject(new NotesError('unavailable'));
+      reject(new NotesError('unavailable', '다른 탭을 닫고 다시 시도해 주세요.'));
     };
     request.onsuccess = () => {
       const db = request.result;

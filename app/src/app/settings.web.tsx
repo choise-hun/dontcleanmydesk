@@ -2,6 +2,7 @@ import { Link } from 'expo-router';
 import { useState } from 'react';
 
 import { shareBackup } from '@/data/exportFile.web';
+import { useWriteReview } from '@/features/settings/useWriteReview';
 import { syncEngine, useSyncStatus } from '@/data/syncEngine';
 import { saveMotionPreference, useReduceMotion } from '@/features/settings/reduceMotion.web';
 import { SettingsScreen, styles } from '@/features/settings/SettingsScreen.web';
@@ -13,6 +14,57 @@ function setBookmarklet(link: HTMLAnchorElement | null) {
   const target = JSON.stringify(window.location.origin + '/capture?url=');
   // React sanitizes javascript: URLs. This fixed script uses the app origin only.
   link.setAttribute('href', `javascript:(()=>{window.open(${target}+encodeURIComponent(location.href)+'&title='+encodeURIComponent(document.title),'_blank','width=420,height=320,noopener')})()`);
+}
+
+function WriteReview() {
+  const r = useWriteReview();
+  return (
+    <>
+      <p role="status">{r.status}</p>
+      {r.canReview && (
+        <div className={styles.review} id="syncReview">
+          {r.lines.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+          {r.choices.map((c) => (
+            <label key={c.key}>
+              <input type="checkbox" checked={c.checked} disabled={r.busy} onChange={c.toggle} />
+              {c.label}
+            </label>
+          ))}
+          {r.result && <p className={styles.text}>{r.result}</p>}
+          {r.warning && <p role="alert">{r.warning}</p>}
+          {r.error && (
+            <p role="alert" className={styles.error}>
+              {r.error}
+            </p>
+          )}
+          <button
+            id="settingsReview"
+            className={styles.action + ' ' + (r.review ? styles.primary : styles.textAction)}
+            type="button"
+            data-primary-cta={!!r.review}
+            data-align-group="sync-review:left,right"
+            disabled={r.busy}
+            onClick={r.run}
+          >
+            {r.action}
+          </button>
+          {r.review && (
+            <button
+              type="button"
+              className={styles.action + ' ' + styles.textAction}
+              data-align-group="sync-review:left,right"
+              disabled={r.busy}
+              onClick={r.close}
+            >
+              나중에 결정
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
 }
 
 export default function Settings() {
@@ -87,12 +139,13 @@ export default function Settings() {
               <time dateTime={new Date(sync.syncedAt).toISOString()}>{new Date(sync.syncedAt).toLocaleString('ko-KR')}</time>}</dd></div>
             <div><dt>대기 중인 변경: </dt><dd>{sync.pending}건</dd></div>
           </dl>
+          {(sync.writeBlock||sync.reason)&&<WriteReview key={sync.user.id}/> }
           <button id="settingsSyncNow" className={styles.action} data-align-group={CARD} type="button"
-            disabled={sync.syncing} aria-busy={sync.syncing}
+            disabled={sync.syncing||sync.writeBlock==='upgrade'||sync.writeBlock==='review'||sync.writeBlock==='paused'} aria-busy={sync.syncing}
             onClick={() => { void syncEngine.syncNow(); }}>{sync.syncing ? '동기화하는 중…' : '지금 동기화'}</button>
         </section>
       )}
-      {Boolean(sync.error) && (
+      {Boolean(sync.error)&&!sync.writeBlock&&!sync.reason && (
         <p id="settingsSyncError" role="alert" className={styles.error}>동기화하지 못했어요. 잠시 후 다시 시도해 주세요.</p>
       )}
       <section className={styles.card} aria-labelledby="displayHeading">
