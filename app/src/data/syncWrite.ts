@@ -156,6 +156,13 @@ function mergeFields(base: Base, local: Row, remote: Row | null): string[] | nul
   }
   return fields;
 }
+// 이미 선택해 보관한 표지의 재전송만 허용한다. 구 DB의 불명 기준은 재선택이 필요하다.
+export function canReplayCover({ local, base, coverChosen }: Review) {
+  if (!('coverPreset' in local)) return false;
+  return /^(cover|solid)-[1-8]$/.test(local.coverPreset ?? '') ||
+    (!local.isDefault && (base !== 'unknown' || !!coverChosen) && /^zine-[1-4]$/.test(local.coverPreset ?? ''));
+}
+
 export function canCopy({ local, remote, base, dependents }: Review) {
   return (
     !!remote &&
@@ -177,7 +184,7 @@ export function proposal(review: Review, fields: string[] | null): Row | null {
   }
   if (!remote) {
     if (!fields.includes('new') || local.deletedAt !== null) throw Error('sync_confirm_new');
-    if ('coverPreset' in local && local.coverPreset && !/^(cover|solid)-[1-8]$/.test(local.coverPreset))
+    if ('coverPreset' in local && local.coverPreset && !canReplayCover(review))
       throw Error('sync_reselect_cover');
     return local;
   }
@@ -187,7 +194,7 @@ export function proposal(review: Review, fields: string[] | null): Row | null {
     if (
       fields.includes('coverPreset') &&
       ((base === 'unknown' && !review.coverChosen) ||
-        (!local.coverRemoteKey && !local.coverLocalUri && !/^(cover|solid)-[1-8]$/.test(local.coverPreset ?? '')))
+        (!local.coverRemoteKey && !local.coverLocalUri && !canReplayCover(review)))
     )
       throw Error('sync_reselect_cover');
     return combine(local, remote, fields);

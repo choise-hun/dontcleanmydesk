@@ -355,7 +355,9 @@ test('R1 표지 읽기와 이름만 수정, 최근 한 권과 새로고침', asy
   await expect(covers(page)).toHaveCount(6);
   await expect(page.getByText('최근에 열었음')).toHaveCount(0);
   await cover(page,'겨울0호').click();
+  await expect(page.locator('#nbSpread')).toBeVisible();
   await page.getByRole('button',{name:'노트 목록으로'}).click();
+  await expect(page).toHaveURL(/\/$/);
   await expect(page.getByText('최근에 열었음')).toHaveCount(1);
   await page.reload();
   await expect(covers(page)).toHaveCount(6);

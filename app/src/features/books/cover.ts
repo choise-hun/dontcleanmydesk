@@ -1,6 +1,6 @@
 // 노트 표지·속지의 선택지와 문구. 웹과 앱이 함께 쓴다.
 import { issueNumbers } from '../home/zine';
-import { type Book, COVER_PRESET_IDS, NotesError, type PaperStyle, SOLID_COVER_IDS } from '@/data/notes';
+import { type Book, ZINE_IDS, COVER_PRESET_IDS, NotesError, type PaperStyle, SOLID_COVER_IDS } from '@/data/notes';
 
 export type CoverKind = 'solid' | 'preset' | 'image';
 export const KINDS: readonly { kind: CoverKind; label: string }[] = [
@@ -15,8 +15,13 @@ export function coverIndex(id: string | null) {
 }
 
 export function zineIndex(id: string | null) {
-  return ['zine-1','zine-2','zine-3','zine-4'].indexOf(id ?? '');
+  return ZINE_IDS.findIndex(value => value === id);
 }
+const zineNames = ['백지', '콘크리트', '슬레이트', '먹'];
+export function coverLabel(id: string, base: 'solid' | 'preset', index: number) {
+  return zineNames[zineIndex(id)] ?? `${base === 'solid' ? '단색' : '기본'} 표지 ${index + 1}`;
+}
+
 export function coverColor(id: string | null) {
   if (id === 'solid-4') return 'var(--cover-navy)';
   if (zineIndex(id) >= 0) return `var(--zine${zineIndex(id)+1})`;
@@ -28,6 +33,7 @@ export function writeMessage(error: unknown, deleting: boolean) {
     if (error.code === 'quota') return '저장 공간이 부족해 노트를 저장하지 못했어요.';
     if (error.code === 'book_unavailable') return '노트를 찾지 못했어요. 새로고침해 주세요.';
     if (error.code === 'invalid') {
+      if (error.message === 'book_changed') return '다른 변경이 있어요. 노트를 다시 열어 확인해 주세요.';
       if (error.message === 'cover_invalid') return '표지 이미지를 쓸 수 없어요. 다른 사진을 골라 주세요.';
       if (error.message === 'name_too_long') return '노트 이름은 40자까지 쓸 수 있어요.';
       if (error.message === 'period_too_long') return '시기 설명은 80자까지 쓸 수 있어요.';
@@ -42,7 +48,7 @@ export function printProof(books: readonly Book[], book: Book | null, date: Date
   preset: string | null, image: boolean, paper: PaperStyle) {
   const numbers = issueNumbers(books);
   const issue = book ? numbers.get(book.id) ?? '—' : String(numbers.size + 1).padStart(2, '0');
-  const zine = ['백지', '콘크리트', '슬레이트', '먹'][zineIndex(preset)];
+  const zine = zineNames[zineIndex(preset)];
   const kind = KINDS.find(k => k.kind !== 'image' && IDS[k.kind].some(id => id === preset));
   const cover = image ? '이미지' : zine ?? (kind ? `${kind.label} ${coverIndex(preset)+1}` : '대체 표시');
   const page = papers.find(([id]) => id === paper)?.[1];

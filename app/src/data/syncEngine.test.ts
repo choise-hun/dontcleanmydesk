@@ -820,6 +820,30 @@ describe('V3~6 write v2', () => {
     await expect(fx.engine.review()).rejects.toThrow();
     fx.stop();
   });
+  it('V7 403 뒤 새 표지 대기를 명시 확인해 한 번 재전송하고 재거절 시 다시 보류한다', async () => {
+    vi.stubEnv('EXPO_PUBLIC_ZINE_WRITE_ENABLED', 'true');
+    const fx = setup();
+    try {
+      const row = await fx.repo.createBook({ name: '보존', coverPreset: 'zine-4' });
+      fx.push.mockImplementation(() => json({ error: { code: 'validation_failed' } }, 403));
+      await fx.login();
+      expect(fx.engine.getStatus().writeBlock).toBe('paused');
+      expect(fx.repo.getSnapshot().zinePaused).toBe(true);
+      await expect(fx.repo.updateBook(row.id, { name: '변경', coverPreset: 'zine-1' })).rejects.toThrow('cover_invalid');
+      const pending = await fx.engine.review();
+      expect(pending.some(r => r.key === 'books:' + row.id)).toBe(true);
+      let reviews = pending;
+      for (let i = 0; i < pending.length; i++) reviews = await fx.engine.resolve(reviews[0], ['new']);
+      expect(fx.push).toHaveBeenCalledTimes(2);
+      expect(fx.engine.getStatus().writeBlock).toBe('paused');
+      await fx.engine.syncNow();
+      expect(fx.push).toHaveBeenCalledTimes(2);
+      expect((await fx.repo.collectDirty()).books).toContainEqual(expect.objectContaining({ id: row.id, coverPreset: 'zine-4' }));
+    } finally {
+      fx.stop();
+      vi.unstubAllEnvs();
+    }
+  });
   it('V3 유실된 응답 재조회, 정상 pull은 이전 cursor부터', async () => {
     const fx = setup();
     fx.push.mockImplementationOnce((rows) => {

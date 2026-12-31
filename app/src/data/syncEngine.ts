@@ -359,13 +359,14 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
       throw Error('sync_stale');
     current.reviewing = true;
     try {
+      const paused = status.writeBlock === 'paused';
       const reviews = await serialized(current.abort.signal, () => reconcile(current, choice));
       const state = await repo.getSyncState();
       current.abort.signal.throwIfAborted();
       publish({ pending: state.pending, writeBlock: state.writeBlock, reason: state.reason, error: null });
       if (!reviews.length) {
         current.reviewing = false;
-        await syncOnce(current);
+        await syncOnce(current, paused);
       }
       current.abort.signal.throwIfAborted();
       return reviews;
@@ -374,7 +375,7 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
     }
   }
 
-  function syncOnce(current = session): Promise<void> {
+  function syncOnce(current = session, oneBatch = false): Promise<void> {
     if (!current || !active(current) || current.reviewing) return Promise.resolve();
     if (current.inFlight) {
       current.rerun = true;
@@ -461,6 +462,7 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
               throw error;
             }
             if ((await repo.getSyncState()).writeBlock) return;
+            if (oneBatch) break;
           }
           // A push cursor is account-wide and can include other devices' unseen changes.
           let { cursor } = await repo.getSyncState();
