@@ -686,6 +686,88 @@ describe('V3~6 write v2', () => {
   });
   const remote = book('x', { isDefault: false, name: '서버', coverPreset: 'zine-3', themeId: 'future', updatedAt: NOW + 5 });
   const page = (books: WireRows['books']) => json({ ...emptyRows, books, nextCursor: 8, hasMore: false });
+  it.each(['equal', 'newer', 'different', 'deleted', 'missing'] as const)('P2 collage no-op 재조회 %s', async (mode) => {
+    const matches = mode === 'equal' || mode === 'newer';
+    const fx = setup();
+    await fx.login();
+    const item = await fx.repo.addTextItem('배치');
+    await fx.engine.syncNow();
+    const state = await fx.repo.saveCollageState('default', { placements: [placement(item.id)], lastCycleAt: NOW });
+    fx.push.mockClear();
+    fx.push.mockImplementationOnce(() => json({ applied: emptyRows, conflicts: emptyRows, cursor: 99 }));
+    const saved = {
+      ...state, updatedAt: state.updatedAt + Number(mode === 'newer'),
+      lastCycleAt: mode === 'newer' ? NOW + 1 : NOW,
+      deletedAt: mode === 'deleted' ? NOW : null,
+      placements: mode === 'different' ? [] : state.placements,
+    };
+    fx.pull.mockImplementationOnce(() => json({
+      ...emptyRows, collageStates: mode === 'missing' ? [] : [saved], nextCursor: 8, hasMore: false,
+    }));
+    await fx.engine.syncNow();
+    expect(fx.push).toHaveBeenCalledOnce();
+    expect(fx.engine.getStatus()).toMatchObject(matches
+      ? { pending: 0, writeBlock: null, error: null }
+      : { pending: 1, writeBlock: 'review' });
+    expect((await fx.repo.getSyncState()).cursor).toBe(0);
+    expect(fx.read().collageStates[0]).toEqual(matches ? saved : state);
+    fx.stop();
+  });
+
+  it('P2 서버 기본 책상 강등을 수락한 트랜잭션에서 기본 ID 교체', async () => {
+    const fx = setup();
+    await fx.adapter.transact(['books', 'meta'], {}, () => ({
+      write: {
+        books: [book('other')],
+        meta: { defaultBookId: 'default', syncUserId: 'owner', syncWriteV2: null, syncDirty: { books: ['default'] } },
+      }, result: null,
+    }));
+    await fx.login();
+    const rows = { books: [book('default', { isDefault: false, updatedAt: NOW + 1 })], items: [], attachments: [], collageStates: [] };
+    const { epoch } = await fx.repo.getSyncState();
+    const signal = new AbortController().signal;
+    const { reviews } = await fx.repo.writeSync('owner', signal, epoch, { type: 'compare', rows });
+    await fx.repo.writeSync('owner', signal, epoch, { type: 'compare', rows, choice: { review: reviews![0], fields: null } });
+    expect(fx.read().books.find(b => b.id === 'default')?.isDefault).toBe(false);
+    expect(fx.read().meta.defaultBookId).toBe('other');
+    fx.stop();
+  });
+
+  it('P2 미업로드 파일만 남은 차단 계정은 전환 확인 없이 로그아웃', async () => {
+    const fx = setup();
+    await fx.login();
+    await fx.engine.logout();
+    await fx.adapter.transact(['books', 'meta'], {}, () => ({
+      write: { books: [book('default', { coverLocalUri: 'idb-file:cover' })] }, result: null,
+    }));
+    const { epoch } = await fx.repo.getSyncState();
+    await fx.repo.writeSync('owner', new AbortController().signal, epoch, { type: 'support', supported: false });
+    expect(await fx.repo.getSyncState()).toMatchObject({ pending: 0, writeBlock: 'unsupported' });
+    expect(await fx.repo.countUnsynced()).toBe(1);
+    fx.signIn.mockResolvedValueOnce({ user: { id: 'other', email: 'other@example.com' }, accessToken: token('other', 'login') });
+    await expect(fx.engine.login('other@example.com', 'password')).rejects.toMatchObject({ blocked: true, unsynced: 0 });
+    expect(fx.stored()).toBeNull();
+    expect(await fx.repo.countUnsynced()).toBe(1);
+    fx.stop();
+  });
+
+  it('P2 전송 중 DEF-018 열람값은 유지하고 승인된 항목은 재전송하지 않는다', async () => {
+    const fx = setup();
+    await fx.login();
+    const item = await fx.repo.addTextItem('열람');
+    fx.push.mockClear();
+    fx.push.mockImplementationOnce(async () => {
+      await fx.repo.recordItemSeen([item.id]);
+      return json({ applied: { ...emptyRows, items: [item.id] }, conflicts: emptyRows, cursor: 99 });
+    });
+    await fx.engine.syncNow();
+    expect(fx.read().items[0]).toMatchObject({ seenCount: item.seenCount + 1, lastSeenAt: NOW });
+    expect((await fx.repo.collectDirty()).items).toEqual([]);
+    await fx.engine.syncNow();
+    expect(fx.push).toHaveBeenCalledOnce();
+    fx.stop();
+  });
+
   it('V6 unknown 이름만 선택, 확인 직전 후보 교체·일반 pull 덮어쓰기 차단', async () => {
     const fx = setup();
     await fx.adapter.transact(['books', 'meta'], {}, () => ({

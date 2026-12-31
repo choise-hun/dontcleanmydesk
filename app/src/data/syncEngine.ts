@@ -87,6 +87,7 @@ function* pushBatches(rows: NoteRows) {
 }
 
 function validateAck(batch: NoteRows, result: Awaited<ReturnType<V1Client['syncPush']>>) {
+  const unconfirmed: string[] = [];
   for (const kind of kinds) {
     const sent = new Set(batch[kind].map(idOf));
     const ids = result.applied[kind];
@@ -107,8 +108,13 @@ function validateAck(batch: NoteRows, result: Awaited<ReturnType<V1Client['syncP
         throw Error('invalid_conflict');
       conflicts.add(id);
     }
-    for (const id of sent) if (!applied.has(id) && !conflicts.has(id)) throw Error('missing_ack');
+    for (const id of sent) {
+      if (applied.has(id) || conflicts.has(id)) continue;
+      if (kind !== 'collageStates') throw Error('missing_ack');
+      unconfirmed.push(id);
+    }
   }
+  return unconfirmed;
 }
 
 function checkCursor({ nextCursor, hasMore }: { nextCursor: number; hasMore: boolean }, cursor: number) {
@@ -406,7 +412,7 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
             try {
               const result = await authorized(current, (token, s) => client.syncPush(batch, token, s, ticket.bookBases));
               signal.throwIfAborted();
-              validateAck(batch, result);
+              const unconfirmed = validateAck(batch, result);
               const conflicts = decodeRows(result.conflicts);
               // A merged conflict must survive even if persisting its candidate fails.
               const applied = { ...result.applied };
@@ -415,7 +421,21 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
                 const disputed = new Set(conflicts[kind].map(idOf));
                 applied[kind] = applied[kind].filter((id) => !disputed.has(id));
               }
-              await repo.markSynced(applied, now(), batch, userId, signal, ticket, conflicts);
+              // mergeCollage may report neither applied nor conflict for a no-op.
+              // Confirm against the server without moving the incremental pull cursor.
+              const noOps = new Map<string, NoteRows['collageStates'][number]>();
+              if (unconfirmed.length) {
+                const { rows } = await authorized(current, (token, s) => pullAll(token, s));
+                signal.throwIfAborted();
+                const remote = new Map(rows.collageStates.map(row => [row.bookId, row]));
+                for (const id of unconfirmed) {
+                  const saved = remote.get(id);
+                  if (!saved) throw Error('missing_ack');
+                  noOps.set(id, saved);
+                }
+                applied.collageStates.push(...unconfirmed);
+              }
+              await repo.markSynced(applied, now(), batch, userId, signal, ticket, conflicts, noOps);
             } catch (error) {
               signal.throwIfAborted();
               const api = error instanceof V1ApiError ? error : null;
@@ -568,8 +588,9 @@ export function createSyncEngine(repo: NotesRepo, client: V1Client, auth: AuthPo
     if (signal.aborted || !(await repo.connectSync(user.id, signal))) {
       signal.throwIfAborted();
       const previous = await repo.getSyncState();
-      const unsynced = previous.writeBlock ? 0 : await repo.countUnsynced();
-      if (previous.writeBlock && previous.pending) {
+      const unsynced = await repo.countUnsynced();
+      signal.throwIfAborted();
+      if (previous.writeBlock && (previous.pending || unsynced > 0)) {
         await auth.signOut(() => publish(SIGNED_OUT));
         throw new AccountMismatch(0, true);
       }

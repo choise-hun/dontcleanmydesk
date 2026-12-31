@@ -380,7 +380,7 @@ export interface NotesRepo {
     expected?: { userId: string | null; epoch: number; signal: SyncGuard },
   ): Promise<boolean>;
   collectDirty(all?: boolean): Promise<NoteRows>;
-  markSynced(applied: Required<RowDeletes>, syncedAt: number, sent: NoteRows, userId: string, signal: SyncGuard, ticket:Ticket,conflicts?:NoteRows): Promise<void>;
+  markSynced(applied: Required<RowDeletes>, syncedAt: number, sent: NoteRows, userId: string, signal: SyncGuard, ticket: Ticket, conflicts?: NoteRows, noOps?: ReadonlyMap<string, CollageState>): Promise<void>;
   applyRemoteChanges(changes: NoteRows, cursor: number | null, syncedAt: number,
     userId?: string, signal?: SyncGuard, sent?: NoteRows, epoch?:number): Promise<void>;
   markAttachmentUpload(attachmentId: string, state: Attachment['uploadState'], remoteKey?: string | null): Promise<void>;
@@ -441,6 +441,14 @@ export function formatMemoDate(ts: number, now: number): string {
 
 function byId(a: { id: string }, b: { id: string }): number {
   return a.id < b.id ? -1 : Number(a.id > b.id);
+}
+
+function nextDefaultBookId(got: TxGot, changes: Book[], removed: string[] = []) {
+  const books = new Map([...got.books, ...changes].map(book => [book.id, book]));
+  for (const id of removed) books.delete(id);
+  const defaults = [...books.values()].filter(book => active(book) && book.isDefault);
+  return defaults.find(book => book.id === got.meta.defaultBookId)?.id
+    ?? defaults.sort((a, b) => a.createdAt - b.createdAt || byId(a, b))[0]?.id ?? null;
 }
 
 function newestItem(a: Item, b: Item): number {
@@ -943,6 +951,9 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
                 if (key) oldFiles.add(key);
               }
               result.reviews = compare(j, got, dirty, op, now, write, copyId);
+              if (write.books?.length || write.deleteRows?.books?.length) {
+                write.meta!.defaultBookId = nextDefaultBookId(got, write.books ?? [], write.deleteRows?.books);
+              }
               const live = new Set<string | null>();
               each(got, (k, r) => {
                 if (!write.deleteRows?.[k]?.includes(rowId(r)) && !write[k]?.some((next) => rowId(next) === rowId(r)))
@@ -1067,13 +1078,14 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
       }
       return { books: select('books'), items: select('items'), attachments: select('attachments'), collageStates: select('collageStates') };
     },
-    async markSynced(applied, _syncedAt, sent, userId, signal, ticket, conflicts) {
+    async markSynced(applied, _syncedAt, sent, userId, signal, ticket, conflicts, noOps) {
       await db.transact([...SYNC_STORES, 'files'], { ...ALL_ROWS, meta: SYNC_META }, (got) => {
         if (!isCurrent(got.meta, userId, signal)) return { write: {}, result: undefined };
         const j = journal(got.meta),
           syncDirty = readDirty(got.meta);
         checkTicket(j, ticket);
         const released: string[] = [];
+        const write: TxWrite = { meta: { syncDirty, syncWriteV2: j } };
         each(sent, (kind, row) => {
           const key = keyOf(kind, row),
             id = rowId(row);
@@ -1082,14 +1094,27 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
           const current = got[kind].find((r) => rowId(r) === id);
           if (!current || !e) return;
 
-          e.base = row;
-          if (ticket.generations[key] !== e.generation || !sameWire(current, row)) return;
+          const saved = kind === 'collageStates' ? noOps?.get(id) : undefined;
+          // Only the two clocks may advance independently of the submitted collage.
+          if (saved && (!('placements' in row) || saved.updatedAt < row.updatedAt ||
+              saved.lastCycleAt < row.lastCycleAt ||
+              !sameCollage(saved, { ...row, updatedAt: saved.updatedAt, lastCycleAt: saved.lastCycleAt }))) throw Error('missing_ack');
+          const base = saved ?? row;
+          e.base = base;
+          if (ticket.generations[key] !== e.generation) return;
+          // DEF-018 updates only local viewing counters without creating an edit.
+          const comparable = 'seenCount' in current && 'seenCount' in row
+            ? { ...current, seenCount: row.seenCount, lastSeenAt: row.lastSeenAt }
+            : current;
+          if (!sameWire(comparable, row)) return;
           const file = e.original && fileKeyOf(uriOf(e.original));
           if (file) released.push(file);
-          j.entries[key] = { generation: e.generation, base: row };
+          if (saved && 'placements' in current) {
+            (write.collageStates ??= []).push({ ...saved, openedAt: current.openedAt });
+          }
+          j.entries[key] = { generation: e.generation, base };
           syncDirty[kind] = syncDirty[kind].filter((v) => v !== id);
         });
-        const write: TxWrite = { meta: { syncDirty, syncWriteV2: j } };
         if (conflicts)
           each(conflicts, (k, r) => {
             const key = keyOf(k, r);
@@ -1107,10 +1132,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
               });
             }
           });
-        if(write.books?.some(b=>b.id===got.meta.defaultBookId&&!b.isDefault)){
-          const defaults=new Map([...got.books,...write.books].map(b=>[b.id,b]));
-          write.meta!.defaultBookId=[...defaults.values()].find(b=>b.isDefault&&active(b))?.id??null;
-        }
+        if (write.books?.length) write.meta!.defaultBookId = nextDefaultBookId(got, write.books);
         finish(j);
         const live = new Set<string | null>();
         each(got, (_, r) => live.add(fileKeyOf(uriOf(r))));
@@ -1120,7 +1142,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         );
         return { write, result: undefined };
       });
-      if (conflicts?.books.length && !signal.aborted) await refreshSnapshot(signal);
+      if ((conflicts?.books.length || noOps?.size) && !signal.aborted) await refreshSnapshot(signal);
     },
     async applyRemoteChanges(incoming, cursor, syncedAt, userId, signal, sent, epoch) {
       await init();
@@ -1190,10 +1212,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
           if (sameCollage(merged, row)) collagesDirty.delete(row.bookId);
           return merged;
         });
-        const mergedBooks = new Map([...got.books, ...books].map((row) => [row.id, row]));
-        const defaults = [...mergedBooks.values()].filter((row) => active(row) && row.isDefault);
-        const defaultBookId = defaults.find(({ id }) => id === got.meta.defaultBookId)?.id
-          ?? defaults.sort((a, b) => a.createdAt - b.createdAt || byId(a, b))[0]?.id ?? null;
+        const defaultBookId = nextDefaultBookId(got, books);
         const meta = {
           defaultBookId,syncWriteV2:j,
           syncDirty: { books: [...booksDirty], items: [...itemsDirty], attachments: [...attachmentsDirty], collageStates: [...collagesDirty] },
