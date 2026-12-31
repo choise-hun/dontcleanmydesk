@@ -6,6 +6,7 @@ import { fillRandom } from '@/platform/random';
 
 import { type AttachmentKind, checkFile, classifyText, classifyUrl } from './capture';
 import {
+  autoMergeCollage,
   journal,
   recordLocal,
   initialize,
@@ -1138,7 +1139,12 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
             const key = keyOf(k, r);
             const e = (j.entries[key] ??= { generation: 0, base: 'unknown' });
             const local = got[k].find((v) => rowId(v) === rowId(r));
-            if (local && syncDirty[k].includes(rowId(r))) {
+            const collage = local && syncDirty[k].includes(rowId(r)) ? autoMergeCollage(local, r) : null;
+            if (collage && 'placements' in r) {
+              (write.collageStates ??= []).push(collage);
+              j.entries[key] = { generation: e.generation + 1, base: r };
+              if (sameCollage(collage, r)) syncDirty[k] = syncDirty[k].filter((id) => id !== rowId(r));
+            } else if (local && syncDirty[k].includes(rowId(r))) {
               hold(e, local);
               e.remote = r;
             } else if ('isDefault' in r && (!local || local.updatedAt <= r.updatedAt)) {
@@ -1160,7 +1166,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
         );
         return { write, result: undefined };
       });
-      if ((conflicts?.books.length || noOps?.size) && !signal.aborted) await refreshSnapshot(signal);
+      if ((conflicts?.books.length || conflicts?.collageStates.length || noOps?.size) && !signal.aborted) await refreshSnapshot(signal);
     },
     async applyRemoteChanges(incoming, cursor, syncedAt, userId, signal, sent, epoch) {
       await init();
@@ -1185,6 +1191,11 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
           }
           if (before && dirty[k].includes(rowId(r))) {
             if (!sameWire(e.base, r)) {
+              if (autoMergeCollage(before, r)) {
+                j.entries[key] = { generation: e.generation + 1, base: r };
+                (clean[k] as (typeof r)[]).push(r);
+                return;
+              }
               hold(e, before);
               e.remote = r;
               j.block ??= 'review';
