@@ -1139,7 +1139,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
             const key = keyOf(k, r);
             const e = (j.entries[key] ??= { generation: 0, base: 'unknown' });
             const local = got[k].find((v) => rowId(v) === rowId(r));
-            const collage = local && syncDirty[k].includes(rowId(r)) ? autoMergeCollage(local, r) : null;
+            const collage = local && syncDirty[k].includes(rowId(r)) ? autoMergeCollage(local, r, e.base) : null;
             if (collage && 'placements' in r) {
               (write.collageStates ??= []).push(collage);
               j.entries[key] = { generation: e.generation + 1, base: r };
@@ -1191,7 +1191,7 @@ export function createNotesRepo(db: LocalDb, deps: { now(): number; random(bytes
           }
           if (before && dirty[k].includes(rowId(r))) {
             if (!sameWire(e.base, r)) {
-              if (autoMergeCollage(before, r)) {
+              if (autoMergeCollage(before, r, e.base)) {
                 j.entries[key] = { generation: e.generation + 1, base: r };
                 (clean[k] as (typeof r)[]).push(r);
                 return;

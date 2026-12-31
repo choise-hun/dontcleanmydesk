@@ -207,9 +207,10 @@ export function proposal(review: Review, fields: string[] | null): Row | null {
 
 /**
  * 콜라주는 조각마다 나중 것을 쓴다(FR-SYN-04). 서버도 같은 시각이면 저장된 조각을 남기므로 서버 값에 맞춰야 반복 전송이 없다.
- * 한쪽만 삭제됐으면 null이다. 되살릴지는 사용자가 정한다.
+ * 기준 불명(unknown)이거나 한쪽만 삭제됐으면 null이다. 확인이나 되살릴지는 사용자가 정한다.
  */
-export function autoMergeCollage(local: Row, remote: Row): CollageState | null {
+export function autoMergeCollage(local: Row, remote: Row, base: Base): CollageState | null {
+  if (base === 'unknown') return null;
   if (!('placements' in local) || !('placements' in remote)) return null;
   if ((local.deletedAt === null) !== (remote.deletedAt === null)) return null;
   return mergeCollageState(local, remote);
@@ -314,7 +315,7 @@ export function compare(
     const current = remote && sameWire(local, remote) && !uploading(local) && safe(local);
     const unchanged = e.base === 'absent' ? !remote : sameWire(e.base, remote);
     const autoFields = mergeFields(e.base, local, remote);
-    const collage = remote && autoMergeCollage(local, remote);
+    const collage = remote && autoMergeCollage(local, remote, e.base);
     // 응답을 받지 못한 전송(실패 기록 전에 끝난 flight 포함)은 방금 읽은 서버 행과 기준이 맞으면 이어서 보낸다.
     const blocked =
       (!!j.uncertain && !j.lost) || j.block === 'paused' || (j.reason !== undefined && [400, 403, 413].includes(j.reason));

@@ -1095,6 +1095,76 @@ describe('V3~6 write v2', () => {
       expect(fx.read().collageStates[0].deletedAt).toBeNull();
       fx.stop();
     });
+    it.each(['review', 'pull'] as const)('기준 불명(unknown) 콜라주는 %s 경로에서도 자동 병합하지 않고 검토로 남긴다', async (mode) => {
+      const fx = setup();
+      const mine = await fx.repo.addTextItem('이 기기');
+      const localState = await fx.repo.saveCollageState('default', { placements: [placement(mine.id)], lastCycleAt: NOW });
+      const serverState = {
+        ...localState,
+        updatedAt: localState.updatedAt + 50,
+        placements: [placement(mine.id, { x: 0.4, updatedAt: localState.updatedAt + 50 })],
+      };
+      if (mode === 'review') {
+        await fx.adapter.transact(['meta'], { meta: ['syncWriteV2'] }, ({ meta }) => {
+          const j = meta.syncWriteV2 as { entries: Record<string, { base: unknown; generation: number; held?: boolean }> };
+          return {
+            write: {
+              meta: {
+                syncWriteV2: {
+                  ...j,
+                  block: 'review',
+                  entries: {
+                    ...j.entries,
+                    'collageStates:default': { ...j.entries['collageStates:default'], base: 'unknown', held: true },
+                  },
+                },
+              },
+            },
+            result: null,
+          };
+        });
+        fx.pull.mockImplementation(() => json({ ...emptyRows, books: fx.read().books, items: fx.read().items, collageStates: [serverState], nextCursor: 9, hasMore: false }));
+        await fx.login();
+        expect(fx.engine.getStatus()).toMatchObject({ writeBlock: 'review' });
+        const reviews = await fx.engine.review();
+        expect(reviews.some((r) => r.kind === 'collageStates' && r.base === 'unknown')).toBe(true);
+        expect(fx.engine.getStatus()).toMatchObject({ writeBlock: 'review' });
+        expect(fx.read().collageStates[0].placements[0].x).toBe(localState.placements[0].x);
+      } else {
+        await fx.adapter.transact(['meta'], { meta: ['syncUserId', 'syncWriteV2'] }, ({ meta }) => {
+          const j = meta.syncWriteV2 as { entries: Record<string, { base: unknown; generation: number; held?: boolean }> };
+          return {
+            write: {
+              meta: {
+                syncUserId: 'A',
+                syncWriteV2: {
+                  ...j,
+                  owner: 'A',
+                  block: null,
+                  entries: { ...j.entries, 'collageStates:default': { ...j.entries['collageStates:default'], base: 'unknown' } },
+                },
+              },
+            },
+            result: null,
+          };
+        });
+        await fx.repo.applyRemoteChanges(
+          { books: [], items: [], attachments: [], collageStates: [serverState] },
+          9,
+          NOW + 60,
+          'A',
+          new AbortController().signal,
+        );
+        const meta = (await fx.adapter.transact(['meta'], { meta: ['syncWriteV2'] }, ({ meta }) => ({ write: {}, result: meta.syncWriteV2 }))) as {
+          block: string | null;
+          entries: Record<string, { held?: boolean; base: unknown }>;
+        };
+        expect(meta.block).toBe('review');
+        expect(meta.entries['collageStates:default']).toMatchObject({ held: true, base: 'unknown' });
+        expect(fx.read().collageStates[0].placements[0].x).toBe(localState.placements[0].x);
+      }
+      fx.stop();
+    });
   });
   it('DEF-045 전송 중 다시 고친 메모에 다른 기기 변경이 겹치면 덮지도 보내지도 않는다', async () => {
     const fx = setup();
