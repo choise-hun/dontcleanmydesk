@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// D-P3: 콜라주(Skia·CanvasKit·matter.js) 청크는 precache에서 뺀다(불변식 6).
+// D-P3: 무거운 그래픽·물리 청크는 precache에서 뺀다(불변식 6). Skia·matter.js는 WP-9-1에서 지웠고 다시 들어올 때를 막는 검사로 남긴다.
 const HEAVY_CONTENT = /canvaskit|skia|matter-js|matter\.js/i;
 // 로그인하지 않은 사람은 로그인 SDK를 받지 않는다. 처음 쓸 때 받아 런타임 캐시에 남는다.
 // 클래스 이름은 SDK를 부르는 앱 코드에도 있으므로 SDK 안에만 있는 문장으로 찾는다.

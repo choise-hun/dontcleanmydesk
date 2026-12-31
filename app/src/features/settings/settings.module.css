@@ -21,6 +21,7 @@
 .root :is(h1, h2, p, dl, dd) { margin: 0; }
 .root h1 { font-family: var(--font-mono); font-size: 12px; font-weight: 700; line-height: 1.5; }
 .root h2 { font-size: 16px; }
+.root .title { font-family: inherit; font-size: 16px; }
 /* 화면이 바뀐 것을 화면 낭독기에 알리려고 초점을 옮긴다. 누르는 요소가 아니므로 테두리는 숨긴다. */
 .root h2:focus { outline: none; }
 .root :is(a, button, input):focus-visible {

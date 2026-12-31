@@ -7,8 +7,19 @@ import { readAuthItem } from '@/platform/authPort.web';
 
 const SYNC_AUTH_LOCK = 'collage-sync-auth';
 
+// 구 화면(어질러진 방)의 저장소. 화면을 없애면서 남은 자료도 지운다(2026-12-31 사용자 결정).
+// 구버전 탭이 열려 있으면 그 탭이 닫힌 뒤 브라우저가 지운다. 기다리지 않으므로 앱 시작을 막지 않는다.
+function dropLegacyDb() {
+  try {
+    indexedDB.deleteDatabase('messy-room');
+  } catch {
+    // 저장소를 쓸 수 없는 브라우저는 홈이 따로 알린다.
+  }
+}
+
 export function setupPwa() {
   if (typeof document === 'undefined') return;
+  dropLegacyDb();
   if (!document.querySelector('link[rel="manifest"]')) {
     const link = document.createElement('link');
     link.rel = 'manifest';

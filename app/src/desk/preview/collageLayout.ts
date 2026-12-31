@@ -1,4 +1,4 @@
-// WP-1-1 콜라주 미리보기 순수 배치·밀도·좌표 변환 모듈 (H-ARCH-09: 시드 주입 순수 함수 + collageConfig 일원화)
+// 콜라주 순수 배치·밀도·좌표 변환 모듈 (H-ARCH-09: 시드 주입 순수 함수 + collageConfig 일원화)
 import { clamp, seededRng } from '../../core/random';
 import type { ItemType } from '../../core/types';
 import { cardDims } from '../geometry';
@@ -39,9 +39,7 @@ export interface PiecePose {
   readonly z: number;
 }
 
-export type LightMode = 'afternoon' | 'morning' | 'night';
 export type FixtureMode = 'default' | 'empty' | 'performance';
-export type PaperMode = 'plain' | 'grid';
 
 export interface DensityResult {
   unit: number;
@@ -67,20 +65,6 @@ export const collageConfig = {
   singlePagePeekRatio: 0.09,
   singlePageRightMarginRatio: 0.05,
   singlePageHeightRatioH: 0.74,
-  // 무책상 A/B 확정: 단색 기본 UI 바탕(#f0eeea) + 양면 노트(#faf9f6) + 저채도 웜 차콜 2단 접촉 그림자(#1f1d1b)
-  palette: {
-    backdrop: '#f0eeea',
-    paper: '#faf9f6',
-    paperEdge: '#e6e3dc',
-    paperBorder: '#dbd8d0',
-    paperCrease: '#5c5a55',
-    gridLine: '#1d1d1f',
-    shadow: '#1f1d1b',
-    ink: '#1d1d1f',
-    muted: '#5c5a55',
-    accent: '#c4622d',
-  },
-  gridStepPx: 18,
   // §3 배치 제약
   edgeFraction: 0.3,
   maxRotationDeg: 12,
@@ -89,22 +73,6 @@ export const collageConfig = {
   maxOcclusion: 0.7,
   maxRetries: 10,
   occlusionSamples: 12,
-  physics: {
-    tickMs: 1000 / 60,
-    frictionAir: 0.16,
-    restitution: 0,
-    driverMass: 1,
-    targetMass: 3.6,
-    dragThreshold: 8,
-    sampleWindowMs: 80,
-    maxThrowSpeed: 19,
-    maxDragStep: 8,
-    wallMargin: 0.15,
-    stopSpeed: 0.05,
-    stopTicks: 10,
-    maxCatchupTicks: 4,
-  },
-  lift: { scale: 0.06, shadowX: 4, shadowY: 8, blur: 5 },
 } as const;
 
 export const SKIN_BY_TYPE: Record<ItemType, SkinKind> = {
@@ -203,13 +171,6 @@ export function toCanvasPoint(spread: Spread, point: Point2D): Point2D {
   return {
     x: spread.cx + point.x * spread.width,
     y: spread.cy + point.y * spread.width,
-  };
-}
-
-export function toSpreadPoint(spread: Spread, point: Point2D): Point2D {
-  return {
-    x: (point.x - spread.cx) / spread.width,
-    y: (point.y - spread.cy) / spread.width,
   };
 }
 

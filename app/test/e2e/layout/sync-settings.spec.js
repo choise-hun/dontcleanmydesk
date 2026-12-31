@@ -766,8 +766,6 @@ test('E-62 비로그인 로컬 저장·설정 이용과 기기 움직임 설정 
   await openHome(page);
   await page.locator('#homeMoreBtn').press('Enter');
   await page.getByRole('menuitem', { name: '새 노트 만들기' }).press('ArrowDown');
-  await expect(page.locator('#homeMenuLegacy')).toBeFocused();
-  await page.locator('#homeMenuLegacy').press('ArrowDown');
   await expect(page.locator('#homeMenuSettings')).toBeFocused();
   await page.locator('#homeMenuSettings').press('Enter');
   await expect(page.locator('#settingsLogin')).toHaveAttribute('href', '/login');
