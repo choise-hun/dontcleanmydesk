@@ -384,3 +384,35 @@ BUILD SUCCESSFUL in 18s
 | [`chatgpt-codex-connector[bot]`](https://github.com/choise-hun/dontcleanmydesk/pull/61#discussion_r5106651258) (`9248595`, P1) | 반영 | `WP-7R-4_구현명세.md` §4.2-4(DEF-046)의 `unknown` 기준 콜라주 검토 예외 누락 확인. `autoMergeCollage(local, remote, base)`에 `base === 'unknown'` 가드를 추가하고 `compare`·`markSynced`·`applyRemoteChanges` 3곳에 전달, `syncEngine.test.ts`에 `review`·`pull` 회귀 테스트 2건 추가 후 `typecheck`·`lint`·`vitest run`(28파일 393/393)·`node --test`(19/19) 통과. |
 
 - 이전 head(`9248595`) CI: 4/4 통과 (`pr-wait.sh 61` 확인). P1 수정 반영 후 최신 head CI·리뷰는 `pr-wait.sh 61` 재실행으로 확인한다.
+
+---
+
+## §6 R-2 전체 수용 실증 (2026-12-31, `main` `5b70885`)
+
+- **대상:** 기준 `main` `5b70885` (PR #58~#62 머지 확인), 문서 게시 브랜치 `step/WP-7R-4-accept` ([진행 §12.5](../진행_WP-7R.md) · [명세 §7](../명세/WP-7R-4_구현명세.md))
+- **판정:** **R-2 전체 수용 보류 유지, 일반 신규 표지 OFF 유지.** R1~R3 통과, R4는 네 표지 낭독까지 확인했고 iPhone 직접 손 조작 및 VoiceOver 두 번 두드리기 선택이 남았다. 표지·동기화의 새 결함은 없으나 앱 전체의 iOS VoiceOver 역할/상태 영어 낭독 문제(D3)를 새로 발견했다.
+- **환경:** 합성 계정·격리 서버(운영 접속·배포 없음), 웹 4종 빌드(ON·OFF·시험용 ON·구버전 `b7e06ce`), iOS 시뮬레이터(XCUITest·VoiceOver 자막), Android API 35 에뮬레이터(TalkBack 15)
+- **원본 증거:** `~/Documents/RemoteBuild/evidence/20261231-WP-7R-4-accept/` (`README.md`에 읽는 순서 및 무효 자료 구분 명시)
+
+### 1. R1~R4 실증 판정표
+
+| 항목 | 판정 | 확인한 내용·한계 | 원본 증거 |
+| --- | --- | --- | --- |
+| R1 (V8 양방향) | **통과** | `5b70885` ON 빌드로 iOS→웹(cursor 18→24)·웹→iOS(30→36) 양방향 왕복. 네 표지·속지·이미지·이름 변경 재시작 후 서버 일치, 대기 0건. ZIP 4개 이미지 크기·해시 일치, 타 계정 파일 403, 버전 없는 `cover-1` push OFF/ON 서버 모두 412 | `v8.log`, `omega-*`, `sigma-*`, `*.zip`, `v8.sh`, `verify.py` |
+| R2 웹 (V4) | **통과** | 구 빌드(`b7e06ce`) 오프라인 재시작 → 412, 서버 불변·미전송분과 파일 유지 → 같은 주소에서 새 빌드 교체(IndexedDB v3→v4) → 설정 화면 "이 기기 이름 반영" → 이름만 변경, 표지·사진·속지 유지 | `v4web.log`, `v4web-review.png`, `v4web.js`, `gweb-A.json` |
+| R2 iOS (V4) | **통과(한계 있음)** | 구 앱 코드 412 → 같은 앱 데이터에 새 코드 교체 → 확인 전 push 0 → 보류 해결 뒤 push 1회·대기 0, 표지·속지·이미지 유지. 단, 보류 해결은 설정 화면이 아니라 **엔진 API 호출**로 수행 | `gios-old.json`, `gios-new.json`, `newios.tsx` |
+| R3 (V7 E2E) | **통과** | `zine-write.spec.js` ON 10/10·OFF 10/10, `write-review` ON 1/1 | `r3-on.log`, `r3-off.log`, `r3-on/`, `r3-off/` |
+| R4 iOS 터치 | **자동 터치 통과** | 시뮬레이터 XCUITest로 네 표지 각각 선택 → 저장 → 앱 재시작 → 재편집 유지(터치 영역 87×44). **사람 손 조작 아님** | `uit/run.log`, `uit/r.xcresult`, `uit/ios-*.png`, `uit/T.swift` |
+| R4 iOS VoiceOver | **낭독 확인, 선택 미확인** | 쓸기 초점 이동 시 백지·콘크리트·슬레이트·먹과 선택 여부 낭독 확인(자막). 두 번 두드리기 선택은 시험 도구가 VoiceOver에 전달 못함(iOS 설정 앱에서도 동일 무반응, 앱 결함 증거 아님). `uit/act1`·`uit/key1`은 VoiceOver 우회로 **무효** | `uit/flick1/sheet.png`, `uit/syn1/sheet.png`, `uit/ctl1/full.png`, `uit/V.swift`, `uit/H.m` |
+| R4 Android TalkBack | **통과** | API 35, TalkBack 15. 한 번 만지면 이름·선택 여부 낭독, 두 번 두드리면 선택(네 표지 모두). `먹` 선택 직후 "선택 안됨" 1회 표시됐으나 8회 반복 미재현. `tbs/`·`tb3.sh`·`tb4.sh`는 `adb input` 우회로 **무효** | `hw1~hw3/`, `hw*.py` |
+
+### 2. 점검 시 실행·미실행 범위
+
+- **실행:** PR #62 MERGED 확인 및 `main` `5b70885` ff-only 동기화, 데이터 계층 타깃 단위 테스트 `cd app && node_modules/.bin/vitest run src/data/{sqliteDb,syncEngine,notes,localDb,v1Client,exportZip}.test.ts` **192/192 통과(rc 0)**, 위 R1~R4 실증, 4단계 문서 링크·인코딩(UTF-8/LF)·`git diff --check` 검증.
+- **미실행:** 제품 코드·설정 변경이 없어 앱·서버 전체 회귀는 실행하지 않음(4c·관문·WP-9-1 전체 회귀 기록 유지). 낭독은 자막·음성 출력 기록으로 확인했으며 사람이 직접 듣지 않음. Android 로그인·동기화, iPhone 실기기 손 조작 및 VoiceOver 두 번 두드리기 선택, 운영 프록시·운영 배포 미실행.
+
+### 3. 새로 찾은 문제와 대기 결정
+
+- **새로 찾은 문제(미수정, D3 대기):** iOS VoiceOver가 표지 이름은 한국어로, 역할·상태는 `radio button, checked`·`Button`·`Heading`처럼 영어로 낭독(같은 기기 설정 앱은 "버튼"). 앱 번들에 `ko.lproj`·`CFBundleLocalizations`가 없고 `CFBundleDevelopmentRegion`이 `en`인 것이 원인으로 추정되며 앱 전체에 해당한다(`app.json` 변경 필요).
+- **남은 확인(iPhone 표지 ON 빌드):** ① 네 표지 손 조작 선택·저장 후 재실행 유지 ② VoiceOver 쓸기 낭독 및 두 번 두드리기 "선택됨" 전환.
+- **대기 중인 사용자 결정 ([진행 §12.5](../진행_WP-7R.md)):** R5(R-2 수용 시점), D3(iOS 낭독 언어 수정 시점), D2(개방 순서 O1~O5 시점). 일반 신규 표지 OFF·R-2 보류·12/14 사진 가로 이탈(`−0.159px`) 미수정·WP-8 미착수·배포 금지를 유지한다.
