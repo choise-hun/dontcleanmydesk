@@ -8,7 +8,11 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.choisehun.dontcleanmydesk",
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "CFBundleDevelopmentRegion": "ko",
+        "CFBundleLocalizations": ["ko"]
+      }
     },
     "android": {
       "package": "com.choisehun.dontcleanmydesk",
@@ -39,6 +43,7 @@
     },
     "plugins": [
       "./scripts/withExtensionPlists",
+      "./scripts/withKoreanVoiceOver",
       "./scripts/withShareInbox",
       "expo-router",
       "expo-sqlite",

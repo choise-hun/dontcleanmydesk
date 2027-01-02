@@ -122,3 +122,43 @@
 12/14 사진 가로 이탈 −0.159px은 [진행 §11.1](../진행_WP-7R.md)의 별도 사용자 결정이다. 이 작업의 수정·통과 조건에 넣지 않는다.
 
 **§4.2.5 시안 확정 (2026-12-30)** [A 설정에서 펼치기](../시안/WP-7R-4b_시안.html) 사용자 결정. 차선 없음, B 순차·C 목록 미채택. iOS 설정 펼침 방식으로 한 건 비교 → 선택 → 결과 → 미선택 변경 폐기 재확인. 기본값(AI) 잉크/종이, 15px 본문, 직각, 44px 이상.
+
+## 8. R5·D3·D2 결정과 WP-7R-4-D3 수정 명세
+
+- **결정** 2027-01-02 15:34 KST 사용자 채팅 응답. R5는 아래 iPhone R4 두 항목 모두 통과 후 R-2 수용, D3는 별도 수정해 그 확인 빌드에 포함, D2는 첫 출시 준비 WP-9-2에서 [진행 §12.5](../진행_WP-7R.md)의 O1~O5 순으로 개방한다. 운영 배포 승인은 별도다.
+- **담당 제안** 시니어 · 복잡도 중 · ① 아니오 ② 아니오 ③ 예. iOS 앱과 React Native 리소스의 언어 선택을 함께 확인해야 하므로 설정과 검증을 한 단위로 묶는다. 선행 PR #63 머지 완료. 이번 승인은 방향·명세까지이며 아래 계약·불변식·배정에 따른 구현 착수는 대기한다.
+- **읽을 규칙 문서** AGENTS.md, CLAUDE.md 프로젝트 불변식, .team_docs/문서_운영.md §2·4~6, 협업_시니어주니어.md §1.2·4.1, 프롬프트_템플릿_4단계.md §0·4, rules/frontend-state.md, rules/testing-security.md.
+
+### 8.1 목표
+
+한국어 iPhone에서 표지 이름과 라디오 역할·선택 상태, 일반 버튼과 제목의 역할을 VoiceOver로 한국어로 듣는다. 앱 전체 기본 언어 설정의 효과와 표지 선택 동작을 구분해 판정한다.
+
+### 8.2 계약과 전제
+
+| 전제 | 현재 근거 | 변경 또는 유지 |
+| --- | --- | --- |
+| P1 | app/app.json:9–12에 iOS 언어 선언 없음. :40–43 확장 플러그인 사용. app/node_modules/@expo/config-types/build/ExpoConfig.d.ts:395에서 infoPlist 지원 | 본 앱의 expo.ios.infoPlist에 CFBundleDevelopmentRegion = "ko", CFBundleLocalizations = ["ko"] 지정안. 생성 파일 직접 편집 없이 새 산출물에서 확인. 기기 언어·음성은 강제 변경하지 않는다 |
+| P2 | app/src/features/books/BookSheet.tsx:185–190 및 cover.ts:20–22의 표지 색 그룹, radio, checked, 이름, 선택 처리 | 모두 유지. 화면·컴포넌트 이동, CSS·DOM·셀렉터·부모 렌더 변경 없음. 서버 DTO·오류 구조 변경도 없어 해당 전제는 적용 대상 없음 |
+| P3 | app/node_modules/react-native/React/ 아래 Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm:1587–1610 및 I18n/RCTLocalizedString.mm:71–78에서 번들 조회 실패 시 영어 기본값 사용 가능 | 설정만으로 낭독이 바뀌는지는 미확인. 이전 빌드의 영어 낭독은 진행 §12.5 참조 |
+
+### 8.3 불변식
+
+- 제품 변경은 app/app.json의 본 앱 iOS 언어 선언에 한정한다. 공유 확장·위젯 설정, 권한·식별자·서명, Android·웹, API·DB·동기화·복원, UI·테스트 식별자와 기존 오류를 유지한다.
+- 일반 신규 표지 OFF. 격리 검증용 빌드에서만 EXPO_PUBLIC_ZINE_WRITE_ENABLED=true를 쓴다. app/src/data/notes.ts:620–630의 기본 책상·보류 차단과 cover_invalid 유지. 운영 연결 없이 로컬 시험 노트를 쓴다.
+
+### 8.4 실패 모드
+
+- 이전 네이티브 산출물 재사용, 설정 누락·덮어쓰기, 번역 리소스 누락, 일반 버튼만 한국어이고 radio·checked는 영어인 경우 D3 통과 처리하지 않는다. 남은 영어와 번들 상태를 기록하고 별도 코드·의존성 변경은 승인 범위에서 분리한다.
+- 이미 선택된 항목 재탭, 초점 이동만 성공, 자막·자동 터치만 확인한 경우 선택 성공 증거에서 제외한다. 실기 설치 불가·미실행·실패는 R4 보류로 남긴다.
+
+### 8.5 검증 증거와 iPhone 절차
+
+1. **D3 전후** 기존 자막·설정(진행 §12.5)과 대조한다. Mac 격리 사본에서 Expo prebuild -p ios, pod install, Xcode 빌드(진행 §12의 기존 절차)를 거친다. 새 .app의 Info.plist 두 값과 번들 식별자, 확장·위젯 포함 여부, 언어 리소스를 확인한다. 기본 OFF에서 새 선택 미노출, 확인용 ON에서 네 항목 노출을 확인한다. 설치본의 빌드 식별값·기종·iOS·언어·실행 환경을 남긴다.
+2. **R4 손 조작** 해당 ON 빌드에서 VoiceOver를 끄고 일반 시험 노트의 표지를 현재와 다른 값으로 바꾼다. 백지가 기본이면 콘크리트 → 슬레이트 → 먹 → 백지 순으로 각각 저장 → 앱 완전 종료 → 재실행 → 같은 노트 재편집에서 선택과 표시가 유지되는지 기록한다.
+3. **R4 VoiceOver** 같은 iPhone에서 한국어 VoiceOver를 켜고 각 미선택 표지로 쓸어 이동한다. 이름·역할·상태를 직접 듣고 두 번 두드린 뒤 새 항목 선택과 이전 항목 해제를 다시 초점 이동해 확인한다. 네 이름별 실제 낭독과 선택 전후를 기록하고 일반 버튼·제목도 비교한다. 한국어 표현이 달라도 의미로 판정한다.
+4. **판정** 표지별 손 조작과 VoiceOver 결과를 각각 남기고 두 항목 모두 통과하면 R5에 따라 R-2 수용을 기록한다. D3 한국어 낭독 결과도 별도 기록한다. 현재 새 빌드·실기·타깃 검사 모두 미실행. 수용만으로 일반 개방하거나 배포하지 않는다.
+
+### 8.6 후속 승인 범위 보완 및 D3 판정 (2027-01-02)
+
+- §8.4에서 분리한 React Native 0.88.0 `RCTI18nStrings.bundle/ko.lproj/Localizable.strings` 누락 키(`-klAA4UZ`, `fQm6AybK`, `pOmNq0xe`) 보완을 사용자 후속 승인으로 범위에 포함했다([진행 §12.8](../진행_WP-7R.md)). `app/app.json` 본 앱 `ko` 선언과 함께 Expo config plugin(`app/scripts/withKoreanVoiceOver.js`)·빌드 단계 스크립트(`app/scripts/ios/korean-voiceover.sh`)·타깃 테스트(`app/test/ios_voiceover.test.js`)를 추가했으며, `node_modules`·원본 Pods·서명 완료 파일·의존성 버전은 수정하지 않는다.
+- 실제 iPhone 17(iOS 27.2.1 `ko-KR`, 개인 팀 개발 서명 시험본 · App Groups 제외) 자동 검증에서 **D3 실기 VoiceOver 출력 기준 통과**를 확인했다([결과 §7](../결과/WP-7R-4_새표지쓰기.md)). 실제 사람의 손 조작과 음성 청취는 미확인이므로 R5에 따른 R-2 수용 보류·일반 신규 표지 OFF·WP-9-2 O1~O5 개방 순서·12/14 사진 가로 이탈 미수정·WP-8 미착수를 유지한다.

@@ -50,7 +50,7 @@
     "ios": "expo start --ios",
     "export:web": "expo export --platform web && node scripts/build-sw.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run src && node --test test/design_rules.test.js test/guardrail_checklist.test.js test/build_sw.test.js test/api_url_guard.test.js test/quick_memo.test.js",
+    "test": "vitest run src && node --test test/design_rules.test.js test/guardrail_checklist.test.js test/build_sw.test.js test/api_url_guard.test.js test/quick_memo.test.js test/ios_voiceover.test.js",
     "lint": "expo lint"
   },
   "private": true

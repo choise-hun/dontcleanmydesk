@@ -416,3 +416,68 @@ BUILD SUCCESSFUL in 18s
 - **새로 찾은 문제(미수정, D3 대기):** iOS VoiceOver가 표지 이름은 한국어로, 역할·상태는 `radio button, checked`·`Button`·`Heading`처럼 영어로 낭독(같은 기기 설정 앱은 "버튼"). 앱 번들에 `ko.lproj`·`CFBundleLocalizations`가 없고 `CFBundleDevelopmentRegion`이 `en`인 것이 원인으로 추정되며 앱 전체에 해당한다(`app.json` 변경 필요).
 - **남은 확인(iPhone 표지 ON 빌드):** ① 네 표지 손 조작 선택·저장 후 재실행 유지 ② VoiceOver 쓸기 낭독 및 두 번 두드리기 "선택됨" 전환.
 - **대기 중인 사용자 결정 ([진행 §12.5](../진행_WP-7R.md)):** R5(R-2 수용 시점), D3(iOS 낭독 언어 수정 시점), D2(개방 순서 O1~O5 시점). 일반 신규 표지 OFF·R-2 보류·12/14 사진 가로 이탈(`−0.159px`) 미수정·WP-8 미착수·배포 금지를 유지한다.
+
+---
+
+## §7 WP-7R-4-D3 iOS 한국어 낭독 수정 및 실기 검증 (최소 step)
+
+- **대상:** 브랜치 `step/WP-7R-4-D3`, 기준 `main` `081afae` (PR #63 MERGED 확인), [명세 §8](../명세/WP-7R-4_구현명세.md), [진행 §12.6~12.8](../진행_WP-7R.md)
+- **판정:** **D3 실기 VoiceOver 출력 기준 통과** (최신 판정은 진행 §12.8 기준, §12.7의 `radio button`/`checked` 영어 잔존은 수정 전 기록). 단, **실제 사람의 손 조작·음성 청취는 미확인**이므로 R5에 따른 **R-2 수용 보류**, 일반 신규 표지 **OFF**, D2 개방은 **WP-9-2 O1~O5** 순서 유지.
+- **환경:** macOS + Xcode 27.3, React Native `0.88.0`, 실제 기기 iPhone 17 (`iOS 27.2.1`, `ko-KR`, 다크 모드, 개인 팀 개발 서명 Release 표지 ON · **App Groups 제외**), iOS 시뮬레이터 `DeskD3` (`iOS 27.2`, 기본 OFF 확인용), 운영 연결·배포 없음
+- **원본 증거:** `~/Documents/RemoteBuild/evidence/20270102-WP-7R-4-D3-mqquwR/iphone-ko/` (`koSwipe.txt`, `koSwipe-compare.png`, `persist.txt`, `reopened.png`, `node2.log`, `phone.verify`, `unsigned.verify`, `off.verify`, `ipa.sha256`, `restore.txt`, `T.swift`, `checkVO.py`), 무서명 확인용 IPA `~/Downloads/Desk-WP-7R-4-D3-ko-radio-ON-mqquwR.ipa` (SHA-256 `d1c572d5ce58f81f04e7bcdd22bcef921fcde4921074d882fdc605f5998deaa7`)
+
+### 1. 바꾼 파일
+
+| 경로 | 변경 | 담당 |
+| --- | --- | --- |
+| `app/app.json` | 본 앱 `expo.ios.infoPlist`에 `CFBundleDevelopmentRegion: "ko"`, `CFBundleLocalizations: ["ko"]` 추가 및 `./scripts/withKoreanVoiceOver` 플러그인 등록 | 시니어 |
+| `app/scripts/withKoreanVoiceOver.js` | 신규(20줄): 본 앱 타깃에 `Localize React Native VoiceOver in Korean` 빌드 단계를 `[CP] Embed Pods Frameworks` 앞에 1회만 삽입(중복 실행 방지) | 시니어 |
+| `app/scripts/ios/korean-voiceover.sh` | 신규(16줄): CocoaPods 빌드 중간 산출물(`RCTI18nStrings.bundle/ko.lproj/Localizable.strings`)에서 RN 0.88.0 누락 키 3개(`-klAA4UZ`=`라디오 버튼`, `fQm6AybK`=`선택됨`, `pOmNq0xe`=`선택 안 됨`)만 미존재 시 추가(기존 번역·타 키 보존, 원본 XCFramework·서명 앱 무수정) | 시니어 |
+| `app/test/ios_voiceover.test.js` | 신규(35줄): `app.json` `ko` 선언·플러그인 중복 없음·RN `0.88.0` 버전 고정 및 `withKoreanVoiceOver` 빌드 단계 순서·멱등성 단위 테스트 | 시니어 |
+| `app/package.json` | `scripts.test`에 `test/ios_voiceover.test.js` 연결(CI `npm test` 실행 포함, 의존성 변경 없음) | 주니어 4단계 |
+| `개발산출물/명세/WP-7R-4_구현명세.md` | §8 R5·D3·D2 결정·수정 명세(§12.6 보존) 및 §8.6 후속 승인 범위 보완·D3 판정 기록 | 시니어·주니어 |
+| `개발산출물/진행_WP-7R.md` | §12.6~12.8 결정·구현·실기 검증 및 4단계 마감 기록 | 시니어·주니어 |
+| `개발산출물/결과/WP-7R-4_새표지쓰기.md` | §7 WP-7R-4-D3 검증·증거·CI/리뷰 기록 추가 | 주니어 4단계 |
+| `개발산출물/인수인계_메모.md` | WP-7R-4-D3 마감 상태 및 다음 작업 시작 멘트 현행화 | 주니어 4단계 |
+
+### 2. 확인 명령과 출력 (타깃 검증 · 전체 회귀 미실행)
+
+```text
+# 주니어 4단계 타깃 검증 — app/ (2027-01-02, rc 0)
+# cd app && node --test test/ios_voiceover.test.js test/quick_memo.test.js && npm run typecheck && npm run lint
+✔ D3 본 앱 언어와 React Native 한국어 낭독 플러그인을 함께 유지한다
+✔ D3 번역 단계는 본 앱의 프레임워크 삽입 전에 한 번만 실행한다
+✔ QuickMemo uses one fixed small target on each platform
+✔ DEF-040 공유 확장 교체는 SDK 템플릿과 플러그인 순서가 맞을 때만 된다
+ℹ tests 4 / pass 4 / fail 0
+> tsc --noEmit (rc 0)
+> expo lint (rc 0)
+```
+
+- **주니어 독립 스크립트·번역 키 대조 (2027-01-02, rc 0):**
+  - `RCTViewComponentView.mm:1587–1610`의 `radio button`·`checked`·`unchecked` 원문 및 설명과 `korean-voiceover.sh` 키 3개 대조, `sh -n` 문법·UTF-8(BOM 없음)/LF·`git diff --check` 통과 확인.
+  - 임시 디렉터리에서 `korean-voiceover.sh` 5종 시나리오 실행: ① 빈 바이너리 plist에 3개 키 추가(출력 SHA-256 `a077070a53345be04a361f8943aa1abd65828d1e9944c471d811de1f45cea84f` — 시니어 `phone.verify`·`unsigned.verify`·`off.verify`와 바이트 일치) ② 재실행 바이트 동일 ③ 기존 번역(`fQm6AybK`)·타 키(`otherKey`) 보존 ④ 파일 누락 시 비정상 종료 ⑤ `PODS_XCFRAMEWORKS_BUILD_DIR` 미설정 시 비정상 종료.
+
+### 3. 실기·시뮬레이터 검증 대조 (원본 증거 기준)
+
+| 항목 | 대상·환경 | 판정 | 원본 증거 대조 내용 |
+| --- | --- | --- | --- |
+| 번들 언어·리소스 | Release `iphoneos`(서명·무서명 ON) 및 `iphonesimulator`(OFF) | **통과** | `phone.verify`·`unsigned.verify`·`off.verify`: `com.choisehun.dontcleanmydesk` 1.0.0(1), `ko`·`['ko']`, `ExpoWidgetsTarget`·`expo-sharing-extension` 포함, `Localizable.strings` 347 B(`a077070a...`, 3개 키) 일치 |
+| 기본 OFF 미노출 | 시뮬레이터 `DeskD3` (`iOS 27.2`, 기본 OFF) | **통과** | `koOff/testOff` rc 0: 신규 노트 기존 8번 표지 노출, 신규 4종 미노출 |
+| VoiceOver 낭독·쓸기·두 번 탭 | iPhone 17 (`iOS 27.2.1`, 개인 팀 서명 ON · App Groups 제외) | **통과(자동 출력 기준)** | `koSwipe.txt`·`koSwipe-compare.png`: ‘뒤로 버튼’, ‘노트 편집 머리말’ 유지. 콘크리트→슬레이트→먹→백지 4/4 쓸기 시 `라디오 버튼, 선택 안 됨`, 두 번 탭 후 `라디오 버튼, 선택됨`, 이전 항목 `선택 안 됨` 해제 확인(영어 `radio button`/`checked` 0건). `restore.txt` VO OFF 복구 확인 |
+| 저장·완전 종료·재실행·재편집 | iPhone 17 (동일 시험본, 시험 노트 `7082328`) | **통과(자동 조작 기준)** | `persist.txt`·`reopened.png`: 백지→콘크리트→슬레이트→먹→백지 4/4 저장·완전 종료·재실행·재편집 32개 값 및 미리보기·표지명·선택 테두리 일치 |
+| 사람 직접 손 조작·음성 청취 | iPhone 17 | **미확인** | 자동화(`XCUITest`/`XCUIVoiceOverService`) 출력 기준 통과와 구분. R5에 따른 R-2 수용 보류 유지 |
+
+### 4. 미실행·유지 사항
+
+- **전체 회귀 미실행 — 최소 step 마감(중간 step 끝에서 1회 일괄, 이번 최소 step에서는 실행하지 않음).**
+- **실제 사람의 손 조작·음성 청취 미확인.** 개인 팀 실기 시험본은 `CODE_SIGN_ENTITLEMENTS=`로 **App Groups 제외** 빌드이며 위젯·공유 연동은 검증 제외.
+- **유지:** R5에 따른 R-2 수용 보류, 일반 신규 표지 OFF, D2 개방은 WP-9-2 O1~O5 순서 유지, 12/14 사진 가로 이탈(`−0.159px`) 미수정, WP-8 미착수, 배포 금지.
+
+### 5. 리뷰·CI
+
+| 지적(링크) | 판단(반영/미반영/이미 해소/범위 밖) | 근거·검증 |
+| --- | --- | --- |
+| [`chatgpt-codex-connector[bot]`](https://github.com/choise-hun/dontcleanmydesk/pull/64#issuecomment-8304331232) (`2ba252d`) | 지적 없음 | `status: completed`, `has_any_findings: false`, `has_unresolved_findings: false`, 미해결 리뷰 스레드 0건 |
+
+- 코드 head(`2ba252d`) CI ([PR #64](https://github.com/choise-hun/dontcleanmydesk/pull/64)): [Actions run #53281974284](https://github.com/choise-hun/dontcleanmydesk/actions/runs/53281974284) — 통과 (`CI ok`·`Detect code changes`·`app` SUCCESS, `server` SKIPPED; `app` 잡에서 `typecheck`·`lint`·`npm test`(`ios_voiceover.test.js` 포함)·`export:web`·`expo export --platform ios --platform android` 전부 통과).
