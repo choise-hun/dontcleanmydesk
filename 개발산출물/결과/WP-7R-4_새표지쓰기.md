@@ -481,3 +481,19 @@ BUILD SUCCESSFUL in 18s
 | [`chatgpt-codex-connector[bot]`](https://github.com/choise-hun/dontcleanmydesk/pull/64#issuecomment-8304331232) (`2ba252d`) | 지적 없음 | `status: completed`, `has_any_findings: false`, `has_unresolved_findings: false`, 미해결 리뷰 스레드 0건 |
 
 - 코드 head(`2ba252d`) CI ([PR #64](https://github.com/choise-hun/dontcleanmydesk/pull/64)): [Actions run #53281974284](https://github.com/choise-hun/dontcleanmydesk/actions/runs/53281974284) — 통과 (`CI ok`·`Detect code changes`·`app` SUCCESS, `server` SKIPPED; `app` 잡에서 `typecheck`·`lint`·`npm test`(`ios_voiceover.test.js` 포함)·`export:web`·`expo export --platform ios --platform android` 전부 통과).
+
+## §8 R4 사람 실기 확인 및 R5 판정 (2027-01-02, PR #64 머지 후 main `5471099`)
+
+[명세 §8.5](../명세/WP-7R-4_구현명세.md) · [진행 §12.9](../진행_WP-7R.md). 확인 대상은 §7의 iPhone 17 D3 한국어 보완 ON 시험본이다. 사용자가 네 표지의 손 조작과 한국어 VoiceOver 직접 청취·두 번 탭을 묻는 두 질문에 “둘 다 확인으로 체크하고 다음 작업 세션 멘트”라고 답했다. 아래는 이 일괄 확인을 표지별로 정리한 것이다.
+
+| 표지 순서 | 손 조작으로 저장·완전 종료·재실행·같은 노트 재편집 후 선택과 표시 | 한국어 VoiceOver 직접 청취(이름·역할·상태) | 두 번 탭 후 재초점 시 새 선택·이전 선택 해제 |
+| --- | --- | --- | --- |
+| 콘크리트 | 유지 | 통과 | 새 항목 선택·이전 항목 해제 |
+| 슬레이트 | 유지 | 통과 | 새 항목 선택·이전 항목 해제 |
+| 먹 | 유지 | 통과 | 새 항목 선택·이전 항목 해제 |
+| 백지 | 유지 | 통과 | 새 항목 선택·이전 항목 해제 |
+
+- **D3 한국어 낭독 통과**. 네 표지의 이름·라디오 버튼 역할·선택 전후 상태와 일반 버튼·제목 비교를 포함한 사용자 확인이다. 표지별 실제 발화 원문은 별도로 제공되지 않았다. §7의 자동 출력 문구는 자동 검사 기록으로만 남긴다.
+- **R4 손 조작과 VoiceOver 모두 통과. R5에 따라 R-2 수용 확정**. §6의 R1~R3 판정과 검증 한계는 그대로 유지한다. 일반 신규 표지 OFF 유지. D2 개방(WP-9-2 O1~O5)과 운영 배포는 별도 승인이 필요하다. 12/14 사진 가로 이탈(−0.159px) 미수정, WP-8 미착수.
+- **4단계 문서 검증·미실행 범위 (`step/WP-7R-4-R5`, 최소 step):** 세 문서(`진행_WP-7R.md` §1·§12.9, `결과/WP-7R-4_새표지쓰기.md` §8, `인수인계_메모.md`)의 판정·상호참조·현재 상태 대조 완료, UTF-8(BOM 없음)·LF·`git diff --check` 통과. 제품 코드 변경 없는 문서 마감이므로 전체 회귀·빌드·실기 재실행은 미실행.
+- **리뷰·CI ([PR #65](https://github.com/choise-hun/dontcleanmydesk/pull/65), head `7349151`):** [Actions run #53283169631](https://github.com/choise-hun/dontcleanmydesk/actions/runs/53283169631) 통과(`CI ok`·`Detect code changes` SUCCESS, `app`·`server` SKIPPED — 문서 전용 변경). [`chatgpt-codex-connector[bot]`](https://github.com/choise-hun/dontcleanmydesk/pull/65#issuecomment-8304517633) `status: completed`, `has_any_findings: false`, `has_unresolved_findings: false`, 미해결 스레드 0건.
