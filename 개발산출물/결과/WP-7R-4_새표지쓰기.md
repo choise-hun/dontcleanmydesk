@@ -476,4 +476,8 @@ BUILD SUCCESSFUL in 18s
 
 ### 5. 리뷰·CI
 
-- 최신 head CI 및 자동 리뷰 결과는 `step/WP-7R-4-D3` PR 게시 후 `pr-wait.sh` 확인 결과로 기록한다.
+| 지적(링크) | 판단(반영/미반영/이미 해소/범위 밖) | 근거·검증 |
+| --- | --- | --- |
+| [`chatgpt-codex-connector[bot]`](https://github.com/choise-hun/dontcleanmydesk/pull/64#issuecomment-8304331232) (`2ba252d`) | 지적 없음 | `status: completed`, `has_any_findings: false`, `has_unresolved_findings: false`, 미해결 리뷰 스레드 0건 |
+
+- 코드 head(`2ba252d`) CI ([PR #64](https://github.com/choise-hun/dontcleanmydesk/pull/64)): [Actions run #53281974284](https://github.com/choise-hun/dontcleanmydesk/actions/runs/53281974284) — 통과 (`CI ok`·`Detect code changes`·`app` SUCCESS, `server` SKIPPED; `app` 잡에서 `typecheck`·`lint`·`npm test`(`ios_voiceover.test.js` 포함)·`export:web`·`expo export --platform ios --platform android` 전부 통과).
