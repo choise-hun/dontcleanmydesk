@@ -12,7 +12,7 @@
 | WP-7R-2 노트 생성·표지 편집 | 시니어 · 영속 값과 구버전 호환 | 새 표지·기존 이미지·동기화·복원 왕복 | PR #49 머지 ([결과](결과/WP-7R-2_노트_생성_표지_편집.md)). §3.1 미충족, 전체 수용 보류 |
 | WP-7R-3 펼침·상세·나머지 디자인 통일 | 시니어 · 좌표·노출·미디어·필터 | 흑백→원색·이동·목록·전 화면 대조 | PR #50 머지(`0122306`), 독립 관문 조건부 통과(§10) ([결과](결과/WP-7R-3_펼침_상세_디자인통일.md)) |
 | WP-7R-4 새 표지 쓰기 | 시니어 · §12의 4a~4c | [계약·증거 V1~9](명세/WP-7R-4_구현명세.md) | 4a~4c 머지 완료(PR #58~#60, `main` `e0b7eac`). 독립 관문 **조건부 통과**(§12.4), `DEF-044`~`DEF-048` 수정분 PR #61 머지. 개방·수용 조건과 R1~R4 실증 결과는 §12.5 ([결과 §5~6](결과/WP-7R-4_새표지쓰기.md)) |
-| WP-7R 관문 | 독립 적대적 리뷰 | 회귀·실기·시각 차이·미확인·결함 판정 | R-3 범위 조건부 통과(§10). R-2 전체 수용은 보류. §12.5의 R1~R3 통과, R4는 iPhone 직접 조작이 남았고 R5는 사용자 결정 |
+| WP-7R 관문 | 독립 적대적 리뷰 | 회귀·실기·시각 차이·미확인·결함 판정 | R-3 범위 조건부 통과(§10). R-2 전체 수용은 보류. §12.5의 R1~R3 통과, R4는 iPhone 직접 조작이 남았고 R5는 두 항목 통과 후 수용으로 확정(§12.6) |
 
 각 중간 Step마다 시니어 타깃 검증 후 주니어 4단계에서 전체 회귀와 승인된 Git 게시·CI·리뷰를 맡는다. 1단계에서는 구현·게시·배포를 제외했다. R-4의 전체 회귀는 4c 마감에서만 실행한다.
 
@@ -570,7 +570,7 @@ R-2 전체 수용과 일반 개방은 다른 결정이다. 수용은 아래 1번
 | R4 Android TalkBack | 통과 | API 35, TalkBack 15. 한 번 만지면 이름과 선택 여부를 읽고, 두 번 두드리면 선택된다. 네 표지 모두 확인. `먹` 선택 직후 "선택 안됨"이 한 번 표시됐으나 8회 반복에서 재현되지 않았다 |
 
 - 낭독은 자막과 음성 출력 기록으로 확인했고 사람이 소리를 듣지는 않았다. 빌드한 웹은 네 종류(ON, OFF, 시험용 ON, 구버전)다.
-- **새로 찾은 문제(수정하지 않음):** iOS VoiceOver가 표지 이름은 한국어로, 역할과 상태는 `radio button, checked`·`Button`·`Heading`처럼 영어로 읽는다. 같은 기기의 설정 앱은 "버튼"으로 읽는다. 앱 묶음에 `ko.lproj`가 없고 `CFBundleDevelopmentRegion`이 `en`이며 `CFBundleLocalizations`가 없어서로 보인다(수정해서 확인한 것은 아니다). 새 표지와 무관하게 앱 전체에 해당한다. `app.json` 변경이 필요해 사용자 결정을 기다린다(D3).
+- **새로 찾은 문제(수정하지 않음):** iOS VoiceOver가 표지 이름은 한국어로, 역할과 상태는 `radio button, checked`·`Button`·`Heading`처럼 영어로 읽는다. 같은 기기의 설정 앱은 "버튼"으로 읽는다. 앱 묶음에 `ko.lproj`가 없고 `CFBundleDevelopmentRegion`이 `en`이며 `CFBundleLocalizations`가 없어서로 보인다(수정해서 확인한 것은 아니다). 새 표지와 무관하게 앱 전체에 해당한다. `app.json` 변경이 필요해 당시 D3 결정을 요청했다(후속 §12.6).
 - **증거:** `~/Documents/RemoteBuild/evidence/20261231-WP-7R-4-accept/`(64MB, 읽는 순서와 무효 자료는 그 안의 `README.md`).
 - **남은 R4 확인(iPhone, 표지 ON 빌드):** ① 네 표지를 손으로 골라 저장하고 앱을 다시 켠 뒤 유지되는지 ② VoiceOver를 켜고 표지마다 쓸어서 이름을 듣고 두 번 두드려 "선택됨" 상태로 바뀌는지.
 
@@ -586,7 +586,7 @@ R-2 전체 수용과 일반 개방은 다른 결정이다. 수용은 아래 1번
 
 **중단:** 서버 OFF → 선택 OFF 빌드 순이다. 버전 강제·기준 검사·읽기·보류 복구는 유지한다. 서버 OFF는 로그인하지 않은 기기와 오프라인 기기에 닿지 않고, 설치된 앱은 새 빌드로 바꿔야 선택지가 사라진다. 웹 OFF 빌드가 퍼지는 시간은 `PEND-01`(nginx 캐시 헤더, 현재 설정 없음)에 달려 있어 O5 전에 처리한다.
 
-**사용자 결정** (D1은 2026-12-31 확정: 보류 유지, R1~R4 뒤 판정. 아래는 대기)
+**사용자 결정** (D1은 2026-12-31 확정: 보류 유지, R1~R4 뒤 판정. 당시 대기한 세 항목은 §12.6에서 확정)
 
 | 결정 | 권고 | 대안 |
 | --- | --- | --- |
@@ -597,3 +597,81 @@ R-2 전체 수용과 일반 개방은 다른 결정이다. 수용은 아래 1번
 - **증거 보관 주의:** V1~V9 원본은 `/tmp/wp74c`(2.2GB)에만 있어 재부팅이나 정리로 사라질 수 있다.
 - **점검 때 실행:** PR #62 MERGED 확인, `git pull --ff-only`로 `5b70885` 동기화(기존 미커밋 파일 21개 해시 동일), `node_modules/.bin/vitest run src/data/{sqliteDb,syncEngine,notes,localDb,v1Client,exportZip}.test.ts` 192/192(rc 0). 빌드·E2E·기기 확인은 위 R1~R4 실증에서 했다. 서버 시험 전체와 앱 전체 회귀는 실행하지 않았다.
 - **유지:** 12/14 사진 가로 이탈(−0.159px) 미수정, WP-8 미착수, 배포 금지. 제품 코드·설정 변경 없음.
+
+### 12.6 PR #63 이후 결정과 다음 행동 (2027-01-02)
+
+**시니어 · 복잡도 중 · 1단계** 15:34 KST 사용자 채팅 응답으로 세 항목 확정. [수정 명세 §8](명세/WP-7R-4_구현명세.md)이 후속 기준이다.
+
+| 결정 | 확정 내용 | 현재 상태 |
+| --- | --- | --- |
+| R5 | iPhone에서 네 표지 각각 손 조작·저장·재실행 유지와 VoiceOver 쓸기·두 번 두드려 선택을 모두 확인한 뒤 수용 | R1~R3 기존 증거 유지. R4 두 항목 미확인, R-2 보류 |
+| D3 | iOS 기본 언어 한국어 지정을 별도 수정해 R4 빌드에 포함 | WP-7R-4-D3 시니어 · 복잡도 중 제안. 명세 완료, 구현 승인 대기 |
+| D2 | 첫 출시 준비 WP-9-2에서 §12.5 O1~O5 순서대로 처리 | 일반 신규 표지 OFF. R-2 수용과 운영 배포 별도 승인 필요 |
+
+- **확인** gh pr view 63에서 step/WP-7R-4-accept → main MERGED(2027-01-01 09:09 KST). git fetch origin main 및 병합 커밋 포함·변경 경로 확인 후 git switch main, git pull --ff-only로 5b70885 → 081afae. 기존 계획·미추적 상위 명세 2개·server/bin/ 총 21파일 SHA-256 일치. 활성 진행 파일과 편집 충돌 없음. 계획:20–25의 이전 진행 상태는 PR #57~63과 차이가 있어 보존하고 현재 판정은 이 절을 따른다.
+- **명세 자체 검토** 상위 명세 §3.1과 4 명세 §7의 쓰기 경계 유지. 기본 선택인 백지 재탭과 영어 상태 낭독이 남는 반례를 §8.4~5에 반영했다. 서버는 server/src/main/kotlin/desk/room/v1/V1Auth.kt:101에서 true만 허용하며 docker-compose.yml:8–10에 전달 설정이 없다. O4 배선과 O5 전 PEND-01은 WP-9-2에서 처리한다.
+- **변경·미실행** 진행·인수인계·WP-7R-4 구현명세만 로컬 미커밋. 코드·설정 변경, 빌드·시험·실기·전체 회귀·독립 리뷰·게시·배포 미실행. 12/14 사진 가로 이탈(−0.159px) 미수정, WP-8 미착수.
+- **다음 행동** §8 계약·불변식·배정에 대한 구현 승인 후 시니어 0단계에서 D3와 타깃 검증을 수행한다. iPhone 직접 조작 결과는 §8.5대로 별도 기록한다. 주니어 4단계 게시 권한은 이번 결정에 포함되지 않는다.
+
+### 12.7 WP-7R-4-D3 구현 · 시니어 · 복잡도 중 · 0단계 (2027-01-02 KST)
+
+- 사용자 채팅으로 [§8](명세/WP-7R-4_구현명세.md) 계약·불변식·배정·구현 승인(15:39 작업 시 확인). §12.6의 구현 대기 해제. 로컬 구현·타깃 검증·진행 기록만 허용. 마감 종류는 WP-7R-4의 최소 step 보완. gh pr view 63 MERGED, git rev-parse HEAD origin/main 및 git ls-remote origin refs/heads/main 모두 081afae5677150b4351d1f97381bc932078f962f. 열린 PR 없음. 인수인계와 활성 작업 대조, 충돌 없음. 기존 변경·미추적 24파일 해시 대조 후 이 파일 끝에만 기록 추가. 결정 문서의 승인 대기 표시는 당시 기록으로 보존.
+- 열람한 규칙은 AGENTS.md, app/AGENTS.md, ~/config/rules/execution-principles.md, CLAUDE.md 프로젝트 불변식, .team_docs/ 문서_운영 §2·4~6, 협업_시니어주니어 §1.2·4.1, 프롬프트_템플릿_4단계 §0·4, rules/frontend-state.md, rules/testing-security.md. 상위 명세 §3.1:59–60 및 4 명세 §8 대조.
+- 제품 변경은 app/app.json:9–16 본 앱 ios.infoPlist 두 키만. 변경 전 한국어 선언 없음, 변경 후 HEAD JSON에 CFBundleDevelopmentRegion=ko, CFBundleLocalizations=["ko"]만 더한 객체와 Node deepStrictEqual 일치. @expo/config-types/build/ExpoConfig.d.ts:395. src/features/books/{BookSheet.tsx:185–190,cover.ts:20–22,useCoverSelection.ts:9–15}, src/data/notes.ts:620–630의 이름·radio·checked·기본 OFF·기본 책상/보류 차단·cover_invalid 유지. 권한·서명·확장 설정·UI·서버 변경 없음.
+- app에서 node_modules/.bin/vitest run src/data/notes.test.ts 85/85, npm run typecheck, npm run lint 모두 rc 0. D=~/Library/Caches/deskD3.mqquwR (Mac 로컬 임시 증거). 추적 앱 파일과 설치 의존성 복제, 기존 ios·DerivedData 재사용 없이 EXPO_NO_DOTENV=1, node_modules/.bin/expo prebuild -p ios --no-install, cd ios && pod install 성공. Xcode 27.3, DONTCLEANMYDESK.xcworkspace / DONTCLEANMYDESK, Release arm64 CODE_SIGNING_ALLOWED=NO. 첫 동시 빌드는 RNDeps 교체 경합으로 양쪽 실패(D/initial), 이후 의존성 교체를 순차 실행하고 로컬 주소 검사 실패 뒤 두 SDK의 재빌드는 일부 동시 진행. 위젯 기본 식별자 안내와 Pods 스크립트·RNReanimated 변환·ExpoAudio Sendable 경고 확인.
+- 로컬 주소 Release 보호 검사(app/scripts/api-url-guard.js:3–10)가 두 SDK에서 의도대로 차단(initial/guard-*.log). 로컬 시험 옵션 ALLOW_INSECURE_API_URL=1 추가, API 기본 http://localhost:8787 유지. D/build iphoneos(표지 true), D/build iphonesimulator(미설정), D/onbuild iphonesimulator(true) 각각 bash로 실행, **BUILD SUCCEEDED**(iphoneos.log, off.log, iphonesimulator.log). Hermes 전역 변수 경고 포함. D/verify.py 확인 결과 세 .app 모두 com.choisehun.dontcleanmydesk 1.0.0(1), ko·["ko"], ExpoWidgetsTarget 및 expo-sharing-extension 실행 파일 포함. RCTI18nStrings.bundle/ko.lproj 안 fbt_language_pack.bin 1784 B, Localizable.strings 64 B(사전 항목 0). 언어 폴더만으로 통과 판정하지 않음.
+- iPhone용 무서명 Release ON은 ~/Downloads/Desk-WP-7R-4-D3-081afae-ko-ON-mqquwR.ipa, UUID 8DED4305-109D-3ECB-92ED-4EA4C4DE7508, SHA-256 c7212bb7fa9420ce5d241c5dec58ba8d2e4e6c54ecc74f6392e955b9df206bff. D/package로 ditto 압축·unzip -tq·추출 후 diff -qr 원본 일치. 시뮬레이터 ON과 IPA main.jsbundle 전체 cmp는 다름. D/bundlediff에서 경로 길이 14 B 차이 관련 3바이트, 내장 빌드 경로, 마지막 20 B 외 동일. 앞 32 B는 ON끼리 일치하고 OFF와 다름. 실제 iPhone 실행 증거로 사용하지 않음.
+- 격리 DeskD3 iPhone Duo iOS 27.2(24B91016s), AppleLanguages ko-KR. 최초 bootstatus Data Migration Failed 표시 후 홈·설정·앱 기동과 설치본을 직접 확인. simctl install, get_app_container 후 D/offinstalled.verify와 off.verify 일치. ON UUID 37FC16BC-08DD-3FCE-BBAB-B55A9683710B, D/compare에서 설치본 본체·JS·plist·두 확장 실행 파일 cmp 일치. 실기기용 IPA와 별개의 시뮬레이터 빌드.
+- 기존 R4 uit 재사용. D/uit/run으로 xcodebuild test-without-building U/T/testOff rc 0(일반 신규 노트 기본 표지 8 확인, 네 이름 모두 없음). testOn 첫 실행은 키보드 위 스크롤 실패(onview.png). 격리 시험 도구에서 스크롤 위치만 바꿔 testOn 재실행 rc 0(on2.log). 백지 기본 선택, 콘크리트 → 슬레이트 → 먹 → 백지 자동 탭. 로그 16개 값에서 매번 해당 항목만 checked, 나머지 3개 unchecked 확인. 87×44. 자동 탭을 R4 실기 증거로 세지 않음.
+
+#### R4 실기 기록지 · 두 항목 모두 미실행
+
+- Mac에서 iPhone 17 iOS 27.2.1 페어링 확인. 로컬 Xcode 프로비저닝 프로파일 없음. 서명·등록·기존 설치본 변경 없이 이전 §12의 iPhone 확인 방식인 LiveContainer용 무서명 IPA 준비까지 수행했다. 일반 iOS 직접 설치용 서명본이 아니다. 실기에서는 별도 로컬 시험 컨테이너에서 위 IPA 식별값, 기종·iOS·언어·실행 방식·일시를 기록한다. 운영 로그인·동기화 없이 일반 시험 노트 하나를 만든다. 기존 노트나 기본 책상은 사용하지 않는다.
+- VoiceOver OFF에서 초기 백지를 확인한 뒤 아래 순서대로 같은 노트의 표지를 바꾼다. 매번 저장 → 앱 완전 종료 → 재실행 → 같은 노트 재편집 후 표시와 선택을 각각 기록한다. 초기값이 다르면 첫 대상과 겹치지 않게 순서를 바꾼다.
+- 같은 iPhone의 한국어 VoiceOver에서 각 미선택 항목으로 쓸어 이동하고 실제 이름·역할·상태를 듣는다. 두 번 두드리고 이전 항목과 새 항목에 다시 초점을 보내 두 상태를 기록한다. 일반 버튼·제목 실제 낭독도 별도 기입한다. 한국어 표현은 의미로 판단한다. 재탭·초점만 이동·자막·자동 터치는 실기 선택 증거에서 제외한다.
+
+| 대상 | 손 조작·저장·재실행 표시/선택 | 실제 낭독 전→후·이전 항목 해제 |
+| --- | --- | --- |
+| 콘크리트 | 미확인 | 미확인 |
+| 슬레이트 | 미확인 | 미확인 |
+| 먹 | 미확인 | 미확인 |
+| 백지 | 미확인 | 미확인 |
+
+#### D3 판정과 재개
+
+- **D3 부분 개선, 한국어 낭독 기준 미통과.** §12.5의 Button·Heading이 이번 시뮬레이터 VoiceOver 자막에서 ‘뒤로, 버튼’·‘새 노트, 머리말’로 바뀌었다. 백지는 ‘백지, radio button, checked’, 콘크리트·슬레이트·먹은 각 이름 뒤 ‘radio button, unchecked’가 남았다. 실제 음성 직접 청취·실기 선택은 미검증이다. D/uit에서 설정 스위치 위치·화면 재진입 보정(caption·enable 실패 → caption2·enable2 성공), 최초 제스처 알림이 가린 flick2 등은 제외. 알림 해제 후 bash run back Reader/testForward(왼쪽 쓸기 24회) rc 0. 자막 f02~05, f22~23 확인. 시뮬레이터 종료. 보존한 증거 ~/Documents/RemoteBuild/evidence/20270102-WP-7R-4-D3-mqquwR/uit/back/captions.png 및 같은 폴더의 원본 24장.
+- **반례 자체 점검 1회.** 일반 컨트롤 한국어만으로 통과시키면 위 영어 상태가 누락된다. react-native/React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm:1587–1610이 역할·상태 문구를 별도로 조합하고 I18n/RCTLocalizedString.mm:71–78은 조회 실패 시 기본값을 쓸 수 있다. 한국어 strings가 비어 있는 것과 실제 영어 출력을 확인했으나 런타임의 구체적 실패 지점은 미확정. RN 번역 리소스·코드 보완은 §8.4에 따라 별도 승인 범위다.
+- 변경은 app/app.json, 이 진행 파일만 미커밋. 기존 23파일 해시 및 이 파일 기존 본문 일치. git diff --check 통과. 전체 회귀·독립 리뷰·결과 파일·커밋·push·PR 생성·CI·머지·배포 미실행. R1~R3 유지, R4 두 항목 모두 통과 전 R-2 보류. 일반 신규 표지 OFF, WP-9-2 O1~O5 개방 순서 유지. 12/14 사진 가로 이탈(−0.159px) 미수정, WP-8 미착수.
+- **다음 행동** 위 IPA로 R4 기록지 확인, D3 잔여 영어 별도 판단. 주니어 4단계는 게시 승인 후 step/WP-7R-4-D3에서 이번 두 파일과 §12.6 결정 문서의 게시 범위를 대조한다. 기존 계획·상위 명세·server/bin/ 제외. D3 미통과와 R4 미확인을 완료로 바꾸지 않는다.
+
+#### 2027-01-02 18:27 KST 이후 · iPhone 직접 설치 추가 요청
+
+- 사용자 채팅으로 Xcode 직접 설치·조작 앱 설치 및 직접 검증 승인. iPhone 17 iOS 27.2.1 개발자 모드 활성, 기존 동일 번들 ID 앱 없음. D/phone에서 Xcode 개인 팀 자동 개발 서명. 생성된 프로파일 3개 모두 App Groups 배열이 비어 원본 서명은 application-groups 불일치로 실패(sign.log). 저장소·기존 무서명 IPA 유지. 격리 시험용에 한해 bash sign <기기> CODE_SIGN_ENTITLEMENTS= 로 빌드 성공(local.log). 본 앱과 확장 2개 App Groups 권한 미포함으로 위젯·공유 연동 검증 제외. codesign --verify --deep --strict 통과. phone.verify에서 UUID·ko 선언 동일, 표지 ON JS는 기존 IPA와 cmp 일치. 프로파일 만료 2027-01-09 UTC.
+- 조작용 XCUITest U-Runner(local.wp74r.U.xctrunner) 서명·설치·프로세스 실행 확인. D/phone/T.swift에 새 시험 노트 하나로 네 선택 각각 저장·재실행·재편집·이전 상태 해제 검사 준비, build-for-testing 성공. 첫 testReady는 Timed out while enabling automation mode. 본 앱 devicectl install은 무료 개발 프로파일 앱 3개 한도(MIInstallerErrorDomain 13, install.log)로 차단. 기존 앱 삭제 없이 사용자에게 자리 확보 방법 확인 요청.
+- 18:30 재시도도 testReady rc 65, 동일 자동화 활성화 시간 초과(ready.log, ready2.log). 기기 앱 목록에서 러너 포함 3개 유지, 본 앱 미설치. 실기 조작·VoiceOver·직접 청취 미실행. 자리 확보와 기기 UI 자동화 승인 후 D/phone에서 bash install <기기>, bash run <기기> phone testPhone으로 재개. R4·R-2 보류 유지.
+
+#### 2027-01-02 18:32 KST 이후 · iPhone 17 재개 결과 (위 설치 차단 해소)
+
+- 사용자 삭제 및 UI 자동화 활성화 완료 통지 후 진행. D/phone에서 bash install <기기> 성공(install2.log). devicectl로 실기 설치·프로세스 실행과 앱 목록 DON'T CLEAN MY DESK 1.0.0(1) 확인. Xcode 27.3, iOS 27.2.1 ko-KR, 다크, 개인 팀 개발 서명 Release 표지 ON, App Groups 제외. 위 phone.verify와 동일. U-Runner와 본 앱 모두 기기에 설치. 로컬 시험 노트만 사용.
+- bash runner <기기> 및 bash run <기기> phone testPhone으로 백지 → 콘크리트 자동 탭·저장·완전 종료. 첫 실행에서 요청한 숫자 74082328이 실제 입력란에는 7082328로 표시돼 재진입 탐색 실패(첫 검사 실패, 별도 홈 검사와 실행 겹침). home/testHome에서 실제 이름 확인. 기존 시험 노트 7082328만 대상으로 resume/testResume rc 0. 콘크리트 재편집부터 슬레이트 → 먹 → 백지 각각 다른 값으로 선택·저장·terminate → launch → 같은 노트 재편집 성공. python3 check.py로 두 로그의 선택 전·후·재시작 9묶음 36개 checked/unchecked 확인. 재실행 스크린샷 4장 모두 미리보기·표지 이름·선택 테두리 일치. 실기 자동 조작 결과이며 §8.5의 손 조작과 구분한다.
+- 입력 별도 대조 typing/testTyping rc 0. 새 노트에 같은 74082328을 typeText 후 값 74082328 확인, 저장 없이 종료. 최초 누락은 재현되지 않아 원인 미확정. 사용자가 직접 입력한 결과로 해석하지 않는다.
+- 실기 VoiceOver는 Xcode 27.3 XCUIVoiceOverService의 currentSpeech·moveForward·moveBackward가 반환한 utterance로 확인했다. 최초 speech는 이름 뒤 쉼표를 예상한 검사 코드가 실제 공백과 달라 실패. 재시도 speech2는 편집 진입 지연으로 중단하고 testRestore로 초기 OFF 복구. 임시 러너의 구분자 처리와 종료 시 복원 절차를 보완했다. act/testActivateVO rc 0. 표지와 떨어진 동일 좌표 (115,130)에서 초점별 두 번 탭으로 선택 전환. python3 voVerify.py act에서 네 선택·이전 해제·종료 시 OFF 확인. 일반 역할은 ‘뒤로 버튼’, ‘노트 편집 머리말’. 네 표지는 이름 뒤 radio button, checked 또는 radio button, unchecked가 영어로 남아 **D3 한국어 기준 미통과**. 시스템의 낭독 문자열 확인이며 사람의 음성 청취와 구분한다.
+- **실기 쓸기·두 번 탭 자동 검사 통과**. swipe/testSwipe rc 0. VoiceOver에서 백지까지 이동한 뒤 실제 좌우 쓸기 이벤트와 동일한 표지 밖 좌표의 두 번 탭으로 콘크리트 → 슬레이트 → 먹 → 백지를 각각 선택했다. 네 번 모두 탭 직후 접근성 값은 checked이나 currentSpeech는 직전 unchecked였다. 화면 캡처 후 1.3초 추가 대기한 재조회에서는 모두 checked. 이 값으로 실제 음성 지연 시간을 추정하지 않는다. 좌우로 다시 쓸어 백지→콘크리트, 콘크리트→슬레이트, 슬레이트→먹, 먹→백지 각각 이전 항목 unchecked·새 항목 checked 확인. python3 voVerify.py swipe 통과. VO 종료·teardown·restore3/testRestore rc 0에서 초기 OFF 복귀 확인. 기기 언어·음성 변경 없음.
+- 실기 증거 ~/Documents/RemoteBuild/evidence/20270102-WP-7R-4-D3-mqquwR/iphone/에 reopened.png, swipe-compare.png(위 선택 전·아래 선택 후), 원본과 요약 로그, 러너 소스 보관. 기기에 시험 노트 7082328(백지)과 두 앱 유지. 원본 Xcode 로그·xcresult는 D/phone. R4 두 항목의 **실기 자동 검사**를 마쳤으며 §8.4~5의 사람 손 조작과 직접 청취는 미확인. R5에 따른 R-2 수용 보류, 일반 신규 표지 OFF. 제품 추가 변경·전체 회귀·Git 게시·CI·배포 없음. 12/14 사진 이탈 미수정, WP-8 미착수.
+
+### 12.8 WP-7R-4-D3 잔여 영어 수정 · 시니어 · 복잡도 중 · 0단계 (2027-01-02 KST)
+
+- §12.7 후 사용자 채팅 “권고대로 하고 주니어 4단계 멘트 다시 줘”로 §8.4에서 분리한 RN 낭독 보완과 실기 재검증 승인. §8.3의 app.json 단독 제한에서 아래 iOS 빌드 보완·타깃 테스트로 범위를 확장했다. 기존 §12.6 결정 문서는 그대로 보존. PR #63 머지 기준 main=origin/main 081afae, 열린 PR 없음. §12.7의 규칙·진행·인수인계 재대조. 커밋·게시·배포 권한 없음.
+- 원인: app/node_modules/react-native/React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm:1587–1610이 radio와 checked를 직접 문구로 만들고 I18n/RCTLocalizedString.h:20–28, RCTLocalizedString.mm:26–38,51–78이 프레임워크 안 RCTI18nStrings.bundle에서 키를 조회한다. 기존 한국어 Localizable.strings 사전은 비어 있음. JS accessibilityValue만 더하면 기존 문구에 합쳐진다(:1626–1636). RN 0.88.0의 FBXXHashUtils.h와 원문·설명으로 세 키 산출(K/keys.mm). JS·접근성 role/checked·UI·식별자·권한·서버·Android·웹·의존성 버전은 변경하지 않았다.
+- app/app.json 본 앱 ko 설정 및 플러그인 등록, app/scripts/withKoreanVoiceOver.js가 본 앱에 한 번만 [CP] Embed Pods Frameworks 전 단계를 배치. app/scripts/ios/korean-voiceover.sh는 CocoaPods가 복사한 XCFrameworkIntermediates의 한국어 사전에서 누락된 -klAA4UZ / fQm6AybK / pOmNq0xe만 라디오 버튼 / 선택됨 / 선택 안 됨으로 보완한다. node_modules·원본 Pods·서명 완료 파일은 수정하지 않는다. RN 버전 변경 시 키·경로와 실기 낭독 재대조 필요.
+- K=~/Library/Caches/deskD3.mqquwR/phone/ko. app/test/ios_voiceover.test.js 등록 전 검사 실패(red.log), cd app && node --test test/ios_voiceover.test.js test/quick_memo.test.js 4/4 성공, npm run typecheck·npm run lint rc 0. 자체 반례 점검 1회: K/check에서 빈 사전 → 키 3개, 재실행 바이트 동일, 기존 번역·다른 키 보존, 경로 누락 시 실패. 생성 프로젝트 재적용 시 중복 없이 1개. Xcode는 출력 미지정으로 매 빌드 실행 경고(중간 사전이 재생성될 수 있어 매번 확인). 위젯 기본 식별자 안내·기존 Pods/Swift/Hermes 경고 유지.
+- K/rebuild에서 격리 사본의 EXPO_NO_DOTENV=1 expo prebuild -p ios --no-install --clean → pod install → Xcode 27.3 xcodebuild Release arm64 iphoneos 표지 ON 및 별도 K/off iphonesimulator 기본 OFF 성공. 로컬 ALLOW_INSECURE_API_URL=1, 운영 연결 없음. 양쪽 CFBundleDevelopmentRegion=ko, CFBundleLocalizations=["ko"], 본 앱·두 확장 확인. 이전 대응 ON/OFF JS와 각각 cmp 동일. 새 ko.lproj/Localizable.strings 347 B SHA-256 a077070a53345be04a361f8943aa1abd65828d1e9944c471d811de1f45cea84f. 이전의 64 B 빈 파일과 구분. 시뮬레이터 DeskD3 iOS 27.2 bootstatus에 Data Migration Failed 표시가 있었으나 실제 설치 후 koOff/testOff rc 0, 신규 노트 기존 8번 표지 존재·네 신규 이름 미노출, 종료 확인.
+- K/install: 개인 팀 서명용 CODE_SIGN_ENTITLEMENTS= 시험본은 §12.7과 같이 App Groups 제외. codesign --verify --deep --strict, 실기 재설치·실행 성공. iPhone 17 iOS 27.2.1 ko-KR, com.choisehun.dontcleanmydesk 1.0.0(1), UUID 8DED4305-109D-3ECB-92ED-4EA4C4DE7508 유지. 서명본 K/signed.app. 별도 무서명 확인용 IPA ~/Downloads/Desk-WP-7R-4-D3-ko-radio-ON-mqquwR.ipa (SHA-256 d1c572d5ce58f81f04e7bcdd22bcef921fcde4921074d882fdc605f5998deaa7) 새로 생성. JS·한국어 파일 서명본과 동일, unzip -tq·추출 diff -qr·SHA-256 확인. §12.7의 기존 IPA는 수정 전 자료.
+- **D3 실기 VoiceOver 출력 기준 통과**. K/tool에서 bash runner <기기>, bash run <기기> koSwipe testSwipe rc 0, K/checkVO.py 4/4. ‘뒤로 버튼’, ‘노트 편집 머리말’ 유지. 콘크리트 → 슬레이트 → 먹 → 백지 순으로 각 미선택 항목에 쓸어 이동했을 때 ‘이름 라디오 버튼, 선택 안 됨’, 표지 밖 (115,130) 두 번 탭 후 재초점 시 ‘이름 라디오 버튼, 선택됨’, 이전 항목은 ‘선택 안 됨’으로 확인했다. 영어 radio button/checked 잔존 없음. 즉시 currentSpeech 조회는 네 번 모두 직전 미선택 문구, 접근성 값은 이미 선택됨. 캡처 및 추가 1.3초 후 조회와 재초점은 모두 선택됨. 실제 발화 지연·음성 청취로 해석하지 않는다. 종료·teardown·restore/testRestore rc 0에서 VO 원래 OFF 확인.
+- 변경 후 실기 persist/testResume rc 0. 시험 노트 7082328의 백지에서 시작해 콘크리트 → 슬레이트 → 먹 → 백지 각각 저장 → 완전 종료 → 재실행 → 재편집. 선택 직후와 재실행 후 32개 값 및 네 미리보기·표지명·테두리 모두 일치. 실기 자동 조작 4/4. 기기에 표지 ON 확인본·러너·시험 노트(백지) 유지. 증거 ~/Documents/RemoteBuild/evidence/20270102-WP-7R-4-D3-mqquwR/iphone-ko/ (koSwipe.txt, koSwipe-compare.png, persist.txt, reopened.png, 원본·요약). 서명·무서명 검사, git diff --check 통과.
+- **다음 행동** 주니어 4단계 · 복잡도 중 · WP-7R-4 최소 step 보완. 게시 승인 시 step/WP-7R-4-D3에서 위 네 앱 파일과 이 진행 파일, §12.6 결정 문서·결과/인수인계 갱신분 대조. 계획·미추적 상위 명세 2개·server/bin/ 제외. 이전 §12.7 D3 영어 판정을 이 절로 갱신한다. 사람의 직접 손 조작·음성 청취는 미확인으로 R5에 따른 R-2 보류. 일반 신규 OFF·12/14 사진 이탈 미수정·WP-8 미착수 유지. 별도 독립 리뷰·전체 회귀·결과 파일 갱신·Git 게시·CI·머지·배포 미실행. 제품·진행 변경 미커밋.
+- **주니어 4단계 대조·보완·마감 (2027-01-02, 최소 step, `step/WP-7R-4-D3`):**
+  - 시니어 변경 5파일(`app/app.json`, `app/scripts/withKoreanVoiceOver.js`, `app/scripts/ios/korean-voiceover.sh`, `app/test/ios_voiceover.test.js`, `진행_WP-7R.md`)과 `~/Documents/RemoteBuild/evidence/20270102-WP-7R-4-D3-mqquwR/iphone-ko/` 증거(`koSwipe.txt`, `koSwipe-compare.png`, `persist.txt`, `reopened.png`, `phone.verify`, `unsigned.verify`, `off.verify`, `ipa.sha256`, `restore.txt`, `node2.log`) 대조 완료.
+  - 누락 보완: `app/package.json`의 `scripts.test`에 `test/ios_voiceover.test.js`가 빠져 있어 CI `npm test`에 포함되도록 1줄 연결(의존성 변경 없음).
+  - 독립 타깃 검증: `cd app && node --test test/ios_voiceover.test.js test/quick_memo.test.js && npm run typecheck && npm run lint` rc 0(4/4 통과). 임시 디렉터리에서 `korean-voiceover.sh` 5종 시나리오(빈 plist 3키 추가 SHA-256 `a077070a...` 일치, 재실행 바이트 동일, 기존 번역·타 키 보존, 경로/환경 누락 실패) 통과. `sh -n`·UTF-8/LF·`git diff --check` 통과. 전체 회귀 미실행 — 최소 step 마감.
+  - 결과 §7·명세 §8.6·인수인계 메모 갱신 후 `step/WP-7R-4-D3` 브랜치에 승인 파일만 커밋·push·main 대상 PR 생성 및 `pr-wait.sh` 확인 진행(`계획/상용_서비스_계획.md`, 미추적 상위 명세 2개, `server/bin/` 제외). 머지·배포 금지.
